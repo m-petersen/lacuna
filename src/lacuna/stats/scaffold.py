@@ -8,8 +8,14 @@ command.sh, and provenance.json.
 
 from __future__ import annotations
 
+import json
 import logging
+import shlex
+import shutil
+from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 
 from lacuna.stats.design import Design
 from lacuna.stats.discovery import FeatureInfo
@@ -84,3 +90,169 @@ def resolve_inputs(
             "--session-id/--label or a session_id design column:\n  " + "\n  ".join(ambiguous)
         )
     return inputs
+
+
+# provenance keys that must match for a scaffold to be reused without --overwrite
+CONSISTENCY_KEYS = ("analysis", "feature", "desc", "kind", "subjects", "source_files")
+
+
+@dataclass
+class ScaffoldResult:
+    """A built scaffold, ready for execution."""
+
+    scaffold_dir: Path
+    tool: str
+
+
+def build_command(
+    tool: str,
+    *,
+    scaffold_dir: Path | None = None,
+    nshuffles: int | None = None,
+    nthreads: int | None = None,
+    threshold: float | None = None,
+    extra_args: str | None = None,
+    force: bool = False,
+) -> list[str]:
+    """Build the mrclusterstats/vectorstats argv.
+
+    With ``scaffold_dir=None`` paths are relative (for command.sh, which
+    cds into the scaffold); otherwise absolute (for direct execution).
+    The output prefix keeps its trailing slash so MRtrix writes into
+    ``results/`` instead of prefixing filenames with ``results``.
+    """
+
+    def p(name: str) -> str:
+        return str(scaffold_dir / name) if scaffold_dir is not None else name
+
+    cmd = [tool, p("input_files.txt"), p("design_matrix.txt"), p("contrasts.txt")]
+    if tool == "mrclusterstats":
+        cmd.append(p("mask.nii.gz"))
+    cmd.append(p("results") + "/")
+    if nshuffles is not None:
+        cmd += ["-nshuffles", str(nshuffles)]
+    if nthreads is not None:
+        cmd += ["-nthreads", str(nthreads)]
+    if threshold is not None:
+        cmd += ["-threshold", str(threshold)]
+    if force:
+        cmd.append("-force")
+    if extra_args:
+        cmd += shlex.split(extra_args)
+    return cmd
+
+
+def _validate_voxel_grids(inputs: Inputs) -> None:
+    """All input images must share shape and affine."""
+    import nibabel as nib
+
+    ref_subject, ref_path = inputs[0]
+    ref = nib.load(ref_path)
+    for subject, path in inputs[1:]:
+        img = nib.load(path)
+        if img.shape != ref.shape or not np.allclose(img.affine, ref.affine):
+            raise StatisticsError(
+                f"Input image grid mismatch: {subject} ({path.name}, shape "
+                f"{img.shape}) differs from {ref_subject} ({ref_path.name}, "
+                f"shape {ref.shape}). All inputs must share shape and affine."
+            )
+
+
+def build_scaffold(
+    feature: FeatureInfo,
+    design: Design,
+    inputs: Inputs,
+    contrasts_path: str | Path,
+    output_dir: str | Path,
+    *,
+    mask_path: str | Path | None = None,
+    nshuffles: int | None = None,
+    nthreads: int | None = None,
+    threshold: float | None = None,
+    extra_args: str | None = None,
+    design_file: str | Path | None = None,
+    overwrite: bool = False,
+) -> ScaffoldResult:
+    """Materialize the MRtrix-ready scaffold directory."""
+    from lacuna import __version__
+
+    output_dir = Path(output_dir)
+    tool = feature.tool
+    if feature.kind == "voxel" and mask_path is None:
+        raise StatisticsError("A brain mask is required for voxel-level statistics")
+    if feature.kind == "parcel" and threshold is not None:
+        raise StatisticsError("--threshold applies to mrclusterstats (voxel features) only")
+
+    options = {
+        "nshuffles": nshuffles,
+        "nthreads": nthreads,
+        "threshold": threshold,
+        "extra_args": extra_args,
+    }
+    provenance = {
+        "lacuna_version": __version__,
+        "analysis": feature.analysis,
+        "feature": feature.token,
+        "desc": feature.desc,
+        "kind": feature.kind,
+        "tool": tool,
+        "subjects": [s for s, _ in inputs],
+        "source_files": {s: str(p.resolve()) for s, p in inputs},
+        "design_file": str(Path(design_file).resolve()) if design_file else None,
+        "options": options,
+    }
+    prov_path = output_dir / "provenance.json"
+    if prov_path.exists() and not overwrite:
+        existing = json.loads(prov_path.read_text())
+        mismatched = [k for k in CONSISTENCY_KEYS if existing.get(k) != provenance[k]]
+        if mismatched:
+            raise StatisticsError(
+                f"Existing scaffold at {output_dir} was built for a different "
+                f"analysis (fields differ: {', '.join(mismatched)}). "
+                f"Use --overwrite to rebuild it."
+            )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    if feature.kind == "voxel":
+        _validate_voxel_grids(inputs)
+        (output_dir / "input_files.txt").write_text(
+            "\n".join(str(p.resolve()) for _, p in inputs) + "\n"
+        )
+        shutil.copyfile(mask_path, output_dir / "mask.nii.gz")
+    else:
+        vector_files = _write_vector_data(inputs, output_dir)
+        (output_dir / "input_files.txt").write_text(
+            "\n".join(str((output_dir / f).resolve()) for f in vector_files) + "\n"
+        )
+
+    np.savetxt(output_dir / "design_matrix.txt", design.matrix, fmt="%.10g")
+    shutil.copyfile(contrasts_path, output_dir / "contrasts.txt")
+    (output_dir / "results").mkdir(exist_ok=True)
+
+    cmd = build_command(
+        tool,
+        nshuffles=nshuffles,
+        nthreads=nthreads,
+        threshold=threshold,
+        extra_args=extra_args,
+    )
+    script = (
+        "#!/usr/bin/env bash\n"
+        "# Generated by lacuna statistics — safe to edit and rerun.\n"
+        "set -euo pipefail\n"
+        'cd "$(dirname "$0")"\n'
+        f"{shlex.join(cmd)}\n"
+    )
+    script_path = output_dir / "command.sh"
+    script_path.write_text(script)
+    script_path.chmod(script_path.stat().st_mode | 0o755)
+
+    provenance["command"] = shlex.join(cmd)
+    prov_path.write_text(json.dumps(provenance, indent=2))
+
+    return ScaffoldResult(scaffold_dir=output_dir, tool=tool)
+
+
+def _write_vector_data(inputs: Inputs, output_dir: Path) -> list[str]:
+    raise NotImplementedError  # implemented in the parcel-scaffold task
