@@ -35,8 +35,12 @@ def synth_derivatives(tmp_path):
     root = tmp_path / "derivatives"
     for i, sub in enumerate(["sub-01", "sub-02", "sub-03"]):
         anat = root / sub / "anat"
-        write_nifti(anat / f"{sub}_space-MNI152NLin6Asym_method-fnm_desc-tmap_statmap.nii.gz", seed=i)
-        write_nifti(anat / f"{sub}_space-MNI152NLin6Asym_method-fnm_desc-rmap_statmap.nii.gz", seed=10 + i)
+        write_nifti(
+            anat / f"{sub}_space-MNI152NLin6Asym_method-fnm_desc-tmap_statmap.nii.gz", seed=i
+        )
+        write_nifti(
+            anat / f"{sub}_space-MNI152NLin6Asym_method-fnm_desc-rmap_statmap.nii.gz", seed=10 + i
+        )
         write_parcelstats(anat / f"{sub}_atlas-testatlas_method-fd_parcelstats.tsv", seed=20 + i)
         write_parcelstats(
             anat / f"{sub}_atlas-testatlas_method-afnm_desc-afnmstatistics_parcelstats.tsv",

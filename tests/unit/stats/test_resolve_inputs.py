@@ -21,9 +21,9 @@ def _feature(derivs, analysis, token, desc=None):
 class TestResolveInputs:
     def test_design_order_preserved(self, synth_derivatives, tmp_path):
         design_path = tmp_path / "d.tsv"
-        pd.DataFrame(
-            {"participant_id": ["sub-03", "sub-01"], "intercept": [1, 1]}
-        ).to_csv(design_path, sep="\t", index=False)
+        pd.DataFrame({"participant_id": ["sub-03", "sub-01"], "intercept": [1, 1]}).to_csv(
+            design_path, sep="\t", index=False
+        )
         design = load_design(design_path)
         inputs = resolve_inputs(_feature(synth_derivatives, "fnm", "tmap"), design)
         assert [s for s, _ in inputs] == ["sub-03", "sub-01"]
@@ -45,6 +45,22 @@ class TestResolveInputs:
         feature = _feature(synth_derivatives, "fnm", "tmap")
         with pytest.raises(StatisticsError, match="[Aa]mbiguous"):
             resolve_inputs(feature, design)
+
+    def test_filter_matches_no_candidates_raises_distinct_error(
+        self, synth_derivatives, design_tsv
+    ):
+        # sub-01 has two candidate sessions, but neither matches the requested filter
+        anat = synth_derivatives / "sub-01" / "anat"
+        write_nifti(
+            anat / "sub-01_ses-02_space-MNI152NLin6Asym_method-fnm_desc-tmap_statmap.nii.gz"
+        )
+        design = load_design(design_tsv)
+        feature = _feature(synth_derivatives, "fnm", "tmap")
+        with pytest.raises(StatisticsError, match="sub-01") as excinfo:
+            resolve_inputs(feature, design, session_id="03")
+        message = str(excinfo.value)
+        assert "--session-id" in message or "--label" in message
+        assert "remove" not in message.lower()
 
     def test_session_filter_disambiguates(self, synth_derivatives, design_tsv):
         anat = synth_derivatives / "sub-01" / "anat"

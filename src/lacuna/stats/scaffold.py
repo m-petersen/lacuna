@@ -36,10 +36,12 @@ def resolve_inputs(
     """
     missing: list[str] = []
     ambiguous: list[str] = []
+    filtered_out: list[str] = []
     inputs: Inputs = []
 
     for i, subject in enumerate(design.subjects):
         candidates = feature.files.get(subject, [])
+        had_candidates = bool(candidates)
         if len(candidates) > 1:
             filtered = candidates
             if session_id is not None:
@@ -48,9 +50,16 @@ def resolve_inputs(
                 filtered = [c for c in filtered if c[1].get("ses") == design.session_ids[i]]
             if label is not None:
                 filtered = [c for c in filtered if c[1].get("label") == label]
+            rejected = candidates
             candidates = filtered
+        else:
+            rejected = candidates
         if not candidates:
-            missing.append(subject)
+            if had_candidates:
+                names = ", ".join(c[0].name for c in rejected)
+                filtered_out.append(f"{subject}: {names}")
+            else:
+                missing.append(subject)
         elif len(candidates) > 1:
             names = ", ".join(c[0].name for c in candidates)
             ambiguous.append(f"{subject}: {names}")
@@ -64,10 +73,14 @@ def resolve_inputs(
             f"Use 'lacuna check {feature.analysis}' to inspect completeness, or "
             f"remove these subjects from the design file."
         )
+    if filtered_out:
+        raise StatisticsError(
+            "--session-id/--label filters (or the design's session_id column) matched "
+            "none of the candidate files for some subjects:\n  " + "\n  ".join(filtered_out)
+        )
     if ambiguous:
         raise StatisticsError(
             "Ambiguous feature files for some subjects — disambiguate with "
-            "--session-id/--label or a session_id design column:\n  "
-            + "\n  ".join(ambiguous)
+            "--session-id/--label or a session_id design column:\n  " + "\n  ".join(ambiguous)
         )
     return inputs
