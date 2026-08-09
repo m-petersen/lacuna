@@ -8,6 +8,15 @@ While Lacuna is in alpha, minor releases may include breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- **`lacuna statistics`**: group-level permutation statistics on lacuna
+  outputs via MRtrix3 — `mrclusterstats` for voxel maps (FNM/SNM),
+  `vectorstats` for parcel data (FD/AFNM) — with feature discovery
+  (`lacuna statistics <dir>`), design-TSV-driven subject selection,
+  MRtrix-ready scaffold directories (`--prepare-only`), and parcel
+  results annotated with region names.
+
 ## [0.1.0] - 2026-06-12
 
 First public alpha release.
