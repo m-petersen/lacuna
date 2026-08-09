@@ -1,0 +1,159 @@
+"""Integration tests running real vectorstats/mrclusterstats (requires MRtrix3).
+
+Pins the actual MRtrix output behavior the unit tests can only assume:
+results land in results/ (output-prefix handling), significance files
+use the 1mpvalue naming, and annotation produces valid p-values.
+"""
+
+import nibabel as nib
+import numpy as np
+import pandas as pd
+import pytest
+
+from lacuna.cli.main import main
+
+pytestmark = [pytest.mark.integration, pytest.mark.requires_mrtrix]
+
+N_SUBJECTS = 8
+AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
+
+
+def _make_derivatives(root, rng):
+    for i in range(N_SUBJECTS):
+        sub = f"sub-{i + 1:02d}"
+        anat = root / sub / "anat"
+        anat.mkdir(parents=True)
+        img = nib.Nifti1Image(rng.random((6, 6, 6)).astype("float32"), AFFINE)
+        nib.save(img, anat / f"{sub}_space-MNI152NLin6Asym_method-fnm_desc-tmap_statmap.nii.gz")
+        pd.DataFrame({"region": [f"r{j}" for j in range(6)], "value": rng.random(6)}).to_csv(
+            anat / f"{sub}_atlas-testatlas_method-fd_parcelstats.tsv", sep="\t", index=False
+        )
+
+
+@pytest.fixture
+def stats_inputs(tmp_path):
+    rng = np.random.default_rng(42)
+    derivs = tmp_path / "derivatives"
+    _make_derivatives(derivs, rng)
+    design = tmp_path / "design.tsv"
+    pd.DataFrame(
+        {
+            "participant_id": [f"sub-{i + 1:02d}" for i in range(N_SUBJECTS)],
+            "intercept": [1] * N_SUBJECTS,
+            "group": [0, 0, 0, 0, 1, 1, 1, 1],
+        }
+    ).to_csv(design, sep="\t", index=False)
+    contrasts = tmp_path / "contrasts.txt"
+    contrasts.write_text("0 1\n0 -1\n")
+    mask = tmp_path / "mask.nii.gz"
+    nib.save(nib.Nifti1Image(np.ones((6, 6, 6), dtype="uint8"), AFFINE), mask)
+    return derivs, design, contrasts, mask, tmp_path
+
+
+def test_vectorstats_end_to_end(stats_inputs):
+    derivs, design, contrasts, _, tmp_path = stats_inputs
+    out = tmp_path / "stats_parcel"
+    exit_code = main(
+        [
+            "statistics",
+            str(derivs),
+            "fd",
+            "testatlas",
+            str(out),
+            "--design",
+            str(design),
+            "--contrasts",
+            str(contrasts),
+            "--nshuffles",
+            "100",
+        ]
+    )
+    assert exit_code == 0
+    results = list((out / "results").iterdir())
+    assert results, "vectorstats produced no output files"
+    # pin the 1mpvalue naming convention our annotation relies on
+    assert any("1mpvalue" in f.name for f in results)
+    annotated = out / "results" / "annotated.tsv"
+    assert annotated.is_file()
+    df = pd.read_csv(annotated, sep="\t")
+    assert list(df["region"])[:2] == ["r0", "r1"]
+    pcols = [c for c in df.columns if "pvalue" in c]
+    assert pcols
+    for c in pcols:
+        assert df[c].between(0.0, 1.0).all()
+
+
+def test_mrclusterstats_end_to_end(stats_inputs):
+    derivs, design, contrasts, mask, tmp_path = stats_inputs
+    out = tmp_path / "stats_voxel"
+    exit_code = main(
+        [
+            "statistics",
+            str(derivs),
+            "fnm",
+            "tmap",
+            str(out),
+            "--design",
+            str(design),
+            "--contrasts",
+            str(contrasts),
+            "--mask",
+            str(mask),
+            "--nshuffles",
+            "100",
+        ]
+    )
+    assert exit_code == 0
+    results = list((out / "results").iterdir())
+    assert results, "mrclusterstats produced no output files"
+    # output-prefix handling: files must be IN results/, not results-prefixed
+    # siblings of it
+    assert not list(out.glob("results?*"))
+
+
+def test_rerun_with_overwrite(stats_inputs):
+    derivs, design, contrasts, _, tmp_path = stats_inputs
+    out = tmp_path / "stats_rerun"
+    argv = [
+        "statistics",
+        str(derivs),
+        "fd",
+        "testatlas",
+        str(out),
+        "--design",
+        str(design),
+        "--contrasts",
+        str(contrasts),
+        "--nshuffles",
+        "100",
+    ]
+    assert main(argv) == 0
+    # rerun without --overwrite fails inside MRtrix (existing outputs);
+    # with --overwrite it must succeed via -force
+    assert main(argv + ["--overwrite"]) == 0
+
+
+def test_annotated_pvalues_not_all_significant(stats_inputs):
+    """Random data at n=8 should not produce uniformly significant FWE p-values."""
+    derivs, design, contrasts, _, tmp_path = stats_inputs
+    out = tmp_path / "stats_sanity"
+    exit_code = main(
+        [
+            "statistics",
+            str(derivs),
+            "fd",
+            "testatlas",
+            str(out),
+            "--design",
+            str(design),
+            "--contrasts",
+            str(contrasts),
+            "--nshuffles",
+            "100",
+        ]
+    )
+    assert exit_code == 0
+    df = pd.read_csv(out / "results" / "annotated.tsv", sep="\t")
+    fwe_cols = [c for c in df.columns if "fwe" in c.lower() and "pvalue" in c]
+    if fwe_cols:
+        assert (df[fwe_cols[0]] > 0.05).any()

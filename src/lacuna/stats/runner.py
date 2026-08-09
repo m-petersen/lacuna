@@ -93,7 +93,17 @@ def annotate_vectorstats_results(scaffold_dir: str | Path) -> Path | None:
             continue
         try:
             values = np.loadtxt(path, ndmin=1)
-        except (ValueError, OSError) as e:
+        except ValueError:
+            # MRtrix writes some per-element result files as a single
+            # comma-separated row (e.g. fwe_1mpvalue_*.csv) rather than
+            # one value per line; retry with an explicit comma delimiter
+            # before giving up (verified against MRtrix 3.0.3 output).
+            try:
+                values = np.loadtxt(path, delimiter=",", ndmin=1)
+            except (ValueError, OSError) as e:
+                logger.debug(f"Skipping unparseable results file {path.name}: {e}")
+                continue
+        except OSError as e:
             logger.debug(f"Skipping unparseable results file {path.name}: {e}")
             continue
         values = np.atleast_1d(np.squeeze(values))

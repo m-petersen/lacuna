@@ -105,3 +105,20 @@ class TestAnnotateVectorstatsResults:
 
     def test_no_results_returns_none(self, fake_scaffold):
         assert annotate_vectorstats_results(fake_scaffold) is None
+
+    def test_comma_separated_single_row_parsed(self, fake_scaffold):
+        # MRtrix 3.0.3 writes some per-element result files (e.g.
+        # fwe_1mpvalue_*) as a single comma-separated row instead of one
+        # value per line.
+        (fake_scaffold / "results" / "fwe_1mpvalue_t1.csv").write_text("0.99,0.2,0.0\n")
+        df = pd.read_csv(annotate_vectorstats_results(fake_scaffold), sep="\t")
+        assert "fwe_pvalue_t1" in df.columns
+        np.testing.assert_allclose(df["fwe_pvalue_t1"], [0.01, 0.8, 1.0], atol=1e-12)
+
+    def test_multi_row_csv_skipped(self, fake_scaffold):
+        # e.g. betas.csv: one comma-separated row per design factor —
+        # 2D data is not a per-element column, must not be misjoined.
+        self._write_result(fake_scaffold, "Zstat_t1.csv", [1.0, 2.0, 3.0])
+        (fake_scaffold / "results" / "betas.csv").write_text("1.0,2.0,3.0\n4.0,5.0,6.0\n")
+        df = pd.read_csv(annotate_vectorstats_results(fake_scaffold), sep="\t")
+        assert "betas" not in df.columns

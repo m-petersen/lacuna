@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shlex
 import shutil
 from dataclasses import dataclass
@@ -143,6 +144,21 @@ def build_command(
     return cmd
 
 
+def _relpath(path: Path, output_dir: Path) -> str:
+    """Path relative to ``output_dir``, for entries in MRtrix file lists.
+
+    mrclusterstats/vectorstats resolve each line in a file list (e.g.
+    ``input_files.txt``) against the directory containing the list file
+    itself — even lines that already look absolute get that directory
+    naively prepended, producing an invalid double path (verified against
+    MRtrix 3.0.3). Writing paths relative to ``output_dir`` (where
+    ``input_files.txt`` lives, and where command.sh ``cd``s before
+    running) is the only form MRtrix loads correctly regardless of
+    whether the source file lives inside or outside the scaffold.
+    """
+    return os.path.relpath(path.resolve(), output_dir.resolve())
+
+
 def _validate_voxel_grids(inputs: Inputs) -> None:
     """All input images must share shape and affine."""
     ref_subject, ref_path = inputs[0]
@@ -241,14 +257,13 @@ def build_scaffold(
         mask_img = nib.load(mask_path)
         _validate_mask_grid(mask_img, inputs)
         (output_dir / "input_files.txt").write_text(
-            "\n".join(str(p.resolve()) for _, p in inputs) + "\n"
+            "\n".join(_relpath(p, output_dir) for _, p in inputs) + "\n"
         )
         nib.save(mask_img, output_dir / "mask.nii.gz")
     else:
         vector_files = _write_vector_data(inputs, output_dir)
-        (output_dir / "input_files.txt").write_text(
-            "\n".join(str((output_dir / f).resolve()) for f in vector_files) + "\n"
-        )
+        # already relative to output_dir (e.g. "data/sub-01.txt")
+        (output_dir / "input_files.txt").write_text("\n".join(vector_files) + "\n")
 
     np.savetxt(output_dir / "design_matrix.txt", design.matrix, fmt="%.10g")
     shutil.copyfile(contrasts_path, output_dir / "contrasts.txt")

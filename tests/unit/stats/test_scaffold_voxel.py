@@ -1,6 +1,7 @@
 """Tests for voxel (mrclusterstats) scaffold construction."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -80,12 +81,17 @@ class TestBuildScaffoldVoxel:
         assert (out / "provenance.json").is_file()
         assert (out / "results").is_dir()
 
-    def test_input_files_absolute_in_design_order(self, voxel_setup):
+    def test_input_files_relative_in_design_order(self, voxel_setup):
+        # entries are relative to output_dir (not absolute): MRtrix 3.0.3
+        # naively prepends the list file's directory to every entry, so an
+        # absolute entry there resolves to a bogus double path.
         feature, design, inputs, contrasts, mask, out = voxel_setup
         build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask)
         lines = (out / "input_files.txt").read_text().strip().splitlines()
         assert len(lines) == 3
-        assert all(line.startswith("/") for line in lines)
+        assert all(not Path(line).is_absolute() for line in lines)
+        for line, (_, src) in zip(lines, inputs, strict=True):
+            assert (out / line).resolve() == src.resolve()
         assert "sub-01" in lines[0] and "sub-03" in lines[2]
 
     def test_design_matrix_numeric(self, voxel_setup):
