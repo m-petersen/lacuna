@@ -309,8 +309,13 @@ def _write_vector_data(inputs: Inputs, output_dir: Path) -> list[str]:
                 f"{ref_subject}. vectorstats requires identical elements across "
                 f"subjects."
             )
+        try:
+            values = df["value"].to_numpy(dtype=float)
+        except ValueError as e:
+            raise StatisticsError(f"Non-numeric value(s) in {tsv_path}: {e}") from e
+
         rel_path = f"data/{subject}.txt"
-        np.savetxt(output_dir / rel_path, df["value"].to_numpy(dtype=float), fmt="%.10g")
+        np.savetxt(output_dir / rel_path, values, fmt="%.10g")
         rel_paths.append(rel_path)
 
     pd.DataFrame({"index": range(len(ref_regions)), "region": ref_regions}).to_csv(

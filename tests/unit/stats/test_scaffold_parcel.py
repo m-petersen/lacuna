@@ -67,3 +67,17 @@ class TestBuildScaffoldParcel:
         feature, design, inputs, contrasts, out = parcel_setup
         with pytest.raises(StatisticsError, match="threshold"):
             build_scaffold(feature, design, inputs, contrasts, out, threshold=3.0)
+
+    def test_missing_columns_raises(self, parcel_setup):
+        feature, design, inputs, contrasts, out = parcel_setup
+        pd.DataFrame({"name": ["a"], "val": [1.0]}).to_csv(inputs[1][1], sep="\t", index=False)
+        with pytest.raises(StatisticsError, match="columns"):
+            build_scaffold(feature, design, inputs, contrasts, out)
+
+    def test_non_numeric_values_raise(self, parcel_setup):
+        feature, design, inputs, contrasts, out = parcel_setup
+        pd.DataFrame({"region": REGIONS, "value": ["a", "b", "c"]}).to_csv(
+            inputs[1][1], sep="\t", index=False
+        )
+        with pytest.raises(StatisticsError, match="[Nn]on-numeric"):
+            build_scaffold(feature, design, inputs, contrasts, out)
