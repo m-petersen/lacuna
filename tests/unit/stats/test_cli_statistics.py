@@ -150,6 +150,29 @@ class TestPrepareOnly:
         )
         assert exit_code == 0
 
+    def test_mask_rejected_for_parcel(
+        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, capsys
+    ):
+        mask = write_nifti(tmp_path / "mask.nii.gz", seed=99)
+        exit_code = main(
+            [
+                "statistics",
+                str(synth_derivatives),
+                "fd",
+                "testatlas",
+                str(tmp_path / "out"),
+                "--design",
+                str(design_tsv),
+                "--contrasts",
+                str(contrasts_txt),
+                "--mask",
+                str(mask),
+                "--prepare-only",
+            ]
+        )
+        assert exit_code == 1
+        assert "--mask" in capsys.readouterr().err
+
     def test_missing_subject_lists_and_hints(
         self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, capsys
     ):

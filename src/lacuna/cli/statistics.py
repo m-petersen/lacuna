@@ -97,6 +97,9 @@ def _run(args: argparse.Namespace) -> int:
     mask_path = None
     if feature.kind == "voxel":
         mask_path = resolve_mask(inputs, args.mask)
+    elif args.mask is not None:
+        print("Error: --mask applies to voxel features (mrclusterstats) only.", file=sys.stderr)
+        return 1
 
     result = build_scaffold(
         feature,

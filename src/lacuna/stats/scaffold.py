@@ -9,7 +9,6 @@ command.sh, and provenance.json.
 from __future__ import annotations
 
 import json
-import logging
 import os
 import shlex
 import shutil
@@ -22,8 +21,6 @@ import numpy as np
 from lacuna.stats.design import Design
 from lacuna.stats.discovery import FeatureInfo
 from lacuna.stats.errors import StatisticsError
-
-logger = logging.getLogger(__name__)
 
 # resolved inputs: (subject_id, file path), in design row order
 Inputs = list[tuple[str, Path]]
@@ -251,6 +248,17 @@ def build_scaffold(
             )
 
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    if overwrite:
+        data_dir = output_dir / "data"
+        if data_dir.is_dir():
+            shutil.rmtree(data_dir)
+        elements_path = output_dir / "elements.tsv"
+        if elements_path.exists():
+            elements_path.unlink()
+        stale_mask_path = output_dir / "mask.nii.gz"
+        if stale_mask_path.exists():
+            stale_mask_path.unlink()
 
     if feature.kind == "voxel":
         _validate_voxel_grids(inputs)

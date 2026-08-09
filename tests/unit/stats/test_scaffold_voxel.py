@@ -155,6 +155,36 @@ class TestBuildScaffoldVoxel:
         build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask, overwrite=True)
         assert not stale.exists()
 
+    def test_overwrite_clears_stale_cross_kind_artifacts(
+        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path
+    ):
+        out = tmp_path / "stats_out"
+        design = load_design(design_tsv)
+
+        parcel_feature = next(
+            f
+            for f in discover_features(synth_derivatives)
+            if (f.analysis, f.token, f.desc) == ("fd", "testatlas", None)
+        )
+        parcel_inputs = resolve_inputs(parcel_feature, design)
+        build_scaffold(parcel_feature, design, parcel_inputs, contrasts_txt, out)
+        assert (out / "data").is_dir()
+        assert (out / "elements.tsv").is_file()
+
+        voxel_feature = next(
+            f
+            for f in discover_features(synth_derivatives)
+            if (f.analysis, f.token) == ("fnm", "tmap")
+        )
+        voxel_inputs = resolve_inputs(voxel_feature, design)
+        mask = write_nifti(tmp_path / "mask.nii.gz", seed=99)
+        build_scaffold(
+            voxel_feature, design, voxel_inputs, contrasts_txt, out, mask_path=mask, overwrite=True
+        )
+        assert not (out / "data").exists()
+        assert not (out / "elements.tsv").exists()
+        assert (out / "mask.nii.gz").is_file()
+
     def test_rerun_consistent_ok_inconsistent_raises(self, voxel_setup, tmp_path):
         feature, design, inputs, contrasts, mask, out = voxel_setup
         build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask)
