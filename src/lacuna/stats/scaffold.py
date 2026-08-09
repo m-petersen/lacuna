@@ -322,3 +322,58 @@ def _write_vector_data(inputs: Inputs, output_dir: Path) -> list[str]:
         output_dir / "elements.tsv", sep="\t", index=False
     )
     return rel_paths
+
+
+def resolve_mask(inputs: Inputs, mask_path: str | Path | None) -> Path:
+    """Return the analysis mask for voxel statistics.
+
+    A user-supplied mask is validated against the input grid. Without
+    one, the bundled brain mask for the inputs' space (from the filename
+    ``space-`` entity) and resolution (from the affine) is downloaded
+    via the asset registry — any failure there asks for ``--mask``.
+    """
+    import nibabel as nib
+
+    from lacuna.io.bids import _parse_bids_filename
+
+    _, first_path = inputs[0]
+    first = nib.load(first_path)
+
+    def _grid_matches(img) -> bool:
+        return img.shape[:3] == first.shape[:3] and np.allclose(img.affine, first.affine)
+
+    if mask_path is not None:
+        mask_path = Path(mask_path)
+        if not mask_path.is_file():
+            raise StatisticsError(f"Mask file not found: {mask_path}")
+        if not _grid_matches(nib.load(mask_path)):
+            raise StatisticsError(
+                f"Mask {mask_path} does not match the input image grid "
+                f"(shape {first.shape}). Provide a mask on the same grid."
+            )
+        return mask_path
+
+    space = _parse_bids_filename(first_path.name).get("space")
+    if not space:
+        raise StatisticsError(
+            f"Cannot infer coordinate space from {first_path.name} (no space- "
+            f"entity); provide --mask explicitly."
+        )
+    resolution = float(first.header.get_zooms()[0])
+
+    from lacuna.assets.masks import loader as mask_loader
+
+    try:
+        bundled = mask_loader.load_brain_mask(space, resolution)
+    except Exception as e:
+        raise StatisticsError(
+            f"No bundled brain mask available for space={space}, "
+            f"resolution={resolution:g}mm ({e}); provide --mask explicitly."
+        ) from e
+    if not _grid_matches(nib.load(bundled)):
+        raise StatisticsError(
+            f"Bundled brain mask for {space} {resolution:g}mm does not match "
+            f"the input image grid (shape {first.shape}); provide --mask "
+            f"explicitly."
+        )
+    return Path(bundled)
