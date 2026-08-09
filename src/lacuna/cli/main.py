@@ -270,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         return _handle_bidsify_command(args)
     elif args.command == "prepare":
         return _handle_prepare_command(args)
+    elif args.command == "statistics":
+        return _handle_statistics_command(args)
     elif args.command == "tutorial":
         return _handle_tutorial_command(args)
     elif args.command == "check":
@@ -591,6 +593,13 @@ def _handle_prepare_command(args: Namespace) -> int:
     from lacuna.cli.prepare import handle_prepare_command
 
     return handle_prepare_command(args)
+
+
+def _handle_statistics_command(args: Namespace) -> int:
+    """Handle the statistics command (delegates to lacuna.cli.statistics)."""
+    from lacuna.cli.statistics import handle_statistics_command
+
+    return handle_statistics_command(args)
 
 
 def _handle_bidsify_command(args: Namespace) -> int:

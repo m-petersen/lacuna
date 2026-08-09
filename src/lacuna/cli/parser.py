@@ -63,7 +63,8 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
             "  collect   Aggregate results across subjects\n"
             "  info      Display available resources (atlases, connectomes)\n"
             "  tutorial  Setup tutorial data for learning Lacuna\n"
-            "  check     Validate inputs and check output completeness\n\n"
+            "  check     Validate inputs and check output completeness\n"
+            "  statistics Group-level permutation statistics on outputs (MRtrix3)\n\n"
             "Examples:\n"
             "  lacuna tutorial ./my_tutorial\n"
             "  lacuna bidsify /raw /bids --space MNI152NLin6Asym\n"
@@ -72,6 +73,7 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
             "  lacuna run fnm /bids /output --connectome-path /path/to/gsp1000_batches\n"
             "  lacuna collect /output\n"
             "  lacuna info atlases\n"
+            "  lacuna statistics /output fnm tmap /stats --design design.tsv --contrasts contrasts.txt\n"
         ),
     )
 
@@ -98,6 +100,7 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
     _build_prepare_parser(subparsers)
     _build_tutorial_parser(subparsers)
     _build_check_parser(subparsers)
+    _build_statistics_parser(subparsers)
 
     return parser
 
@@ -1366,4 +1369,154 @@ def _build_check_input_parser(subparsers) -> None:
         type=Path,
         metavar="PATH",
         help="Write paths with errors to a file (one per line).",
+    )
+
+
+def _build_statistics_parser(subparsers) -> None:
+    """Add the top-level `statistics` subcommand parser."""
+    stats_parser = subparsers.add_parser(
+        "statistics",
+        help="Group-level permutation statistics on lacuna outputs (MRtrix3)",
+        description=(
+            "Group-level statistical inference on lacuna outputs using MRtrix3\n"
+            "permutation testing: mrclusterstats for voxel maps, vectorstats for\n"
+            "parcel data. The tool is chosen automatically from the feature.\n\n"
+            "The design TSV selects the subjects: first column participant_id,\n"
+            "optional session_id column, remaining columns are numeric covariates\n"
+            "used as-is (add an intercept column of ones yourself; MRtrix does\n"
+            "not add one). The contrast file is a plain MRtrix numeric matrix.\n\n"
+            "Run without <analysis> to list available features:\n"
+            "  lacuna statistics /output\n\n"
+            "Examples:\n"
+            "  lacuna statistics /output fnm tmap /stats \\\n"
+            "      --design design.tsv --contrasts contrasts.txt --nshuffles 5000\n"
+            "  lacuna statistics /output fd schaefer2018parcels400networks17 /stats \\\n"
+            "      --design design.tsv --contrasts contrasts.txt\n"
+            "  lacuna statistics /output snm disconnectionpct /stats \\\n"
+            "      --design design.tsv --contrasts contrasts.txt --prepare-only"
+        ),
+        formatter_class=RawDescriptionHelpFormatter,
+    )
+
+    stats_parser.add_argument(
+        "derivatives_dir",
+        type=Path,
+        help="Directory with lacuna outputs (sub-* folders at top level)",
+    )
+    stats_parser.add_argument(
+        "analysis",
+        nargs="?",
+        choices=["fd", "fnm", "snm", "afnm"],
+        help="Analysis whose outputs to test. Omit to list available features.",
+    )
+    stats_parser.add_argument(
+        "feature",
+        nargs="?",
+        help=(
+            "Feature to test: a desc token for voxel maps (e.g. tmap, "
+            "disconnectionpct) or an atlas name for parcel data. Run without "
+            "<analysis> to see valid tokens."
+        ),
+    )
+    stats_parser.add_argument(
+        "output_dir",
+        nargs="?",
+        type=Path,
+        help="Output directory for the statistics scaffold and results",
+    )
+
+    g_model = stats_parser.add_argument_group("Model specification")
+    g_model.add_argument(
+        "--design",
+        type=Path,
+        metavar="TSV",
+        help=(
+            "Design TSV: participant_id column (subject selector), optional "
+            "session_id, then numeric covariates in model order"
+        ),
+    )
+    g_model.add_argument(
+        "--contrasts",
+        type=Path,
+        metavar="FILE",
+        help="MRtrix contrast matrix (numeric text file, one row per contrast)",
+    )
+    g_model.add_argument(
+        "--mask",
+        type=Path,
+        metavar="NIFTI",
+        help=(
+            "Analysis mask for voxel statistics (default: bundled brain mask "
+            "matching the inputs' space and grid)"
+        ),
+    )
+    g_model.add_argument(
+        "--desc",
+        type=str,
+        metavar="DESC",
+        help="Disambiguate parcel features when one atlas has multiple desc types",
+    )
+
+    g_stat = stats_parser.add_argument_group("Statistics options")
+    g_stat.add_argument(
+        "--nshuffles",
+        type=int,
+        metavar="N",
+        help="Number of permutations (default: MRtrix default, 5000)",
+    )
+    g_stat.add_argument(
+        "--nthreads",
+        type=int,
+        metavar="N",
+        help="Number of threads for MRtrix3 (default: MRtrix default)",
+    )
+    g_stat.add_argument(
+        "--threshold",
+        type=float,
+        metavar="VALUE",
+        help=(
+            "Cluster-forming threshold for standard cluster-based analysis "
+            "(disables TFCE; mrclusterstats only)"
+        ),
+    )
+    g_stat.add_argument(
+        "--extra-args",
+        type=str,
+        metavar="ARGS",
+        help=(
+            "Extra arguments passed verbatim to the MRtrix command, e.g. "
+            "--extra-args '-ftests ftests.txt -errors ise'"
+        ),
+    )
+
+    g_other = stats_parser.add_argument_group("Other options")
+    g_other.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="Build the MRtrix-ready directory (with command.sh) but do not run",
+    )
+    g_other.add_argument(
+        "--session-id",
+        type=str,
+        metavar="SESSION",
+        help="Session to use when subjects have multiple sessions (without ses- prefix)",
+    )
+    g_other.add_argument(
+        "--label",
+        type=str,
+        metavar="LABEL",
+        help="Mask label to use when subjects have multiple labels (e.g. wmh)",
+    )
+    g_other.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Rebuild an existing scaffold and overwrite existing MRtrix outputs",
+    )
+    g_other.add_argument(
+        "-v",
+        "--verbose",
+        dest="verbose_count",
+        action="count",
+        default=0,
+        help="Increase verbosity (-v=INFO, -vv=DEBUG)",
     )
