@@ -1,5 +1,6 @@
 """Tests for brain mask resolution (user-supplied or bundled default)."""
 
+import numpy as np
 import pytest
 
 from lacuna.stats.errors import StatisticsError
@@ -27,6 +28,11 @@ class TestResolveMask:
 
     def test_user_mask_grid_mismatch_raises(self, voxel_inputs, tmp_path):
         mask = write_nifti(tmp_path / "mask.nii.gz", seed=9, shape=(4, 4, 4))
+        with pytest.raises(StatisticsError, match="mask"):
+            resolve_mask(voxel_inputs, mask)
+
+    def test_user_mask_affine_mismatch_raises(self, voxel_inputs, tmp_path):
+        mask = write_nifti(tmp_path / "mask.nii.gz", seed=9, affine=np.diag([1.0, 1.0, 1.0, 1.0]))
         with pytest.raises(StatisticsError, match="mask"):
             resolve_mask(voxel_inputs, mask)
 

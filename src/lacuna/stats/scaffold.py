@@ -157,11 +157,16 @@ def _validate_voxel_grids(inputs: Inputs) -> None:
             )
 
 
+def _grids_match(img, ref) -> bool:
+    """True if ``img`` shares shape (first 3 dims) and affine with ``ref``."""
+    return img.shape[:3] == ref.shape[:3] and np.allclose(img.affine, ref.affine)
+
+
 def _validate_mask_grid(mask_img, inputs: Inputs) -> None:
     """The mask must share shape and affine with the input images."""
     ref_subject, ref_path = inputs[0]
     ref = nib.load(ref_path)
-    if mask_img.shape[:3] != ref.shape[:3] or not np.allclose(mask_img.affine, ref.affine):
+    if not _grids_match(mask_img, ref):
         raise StatisticsError(
             f"Mask grid mismatch: mask shape {mask_img.shape[:3]} differs from "
             f"input image {ref_subject} ({ref_path.name}, shape {ref.shape}). "
@@ -332,21 +337,16 @@ def resolve_mask(inputs: Inputs, mask_path: str | Path | None) -> Path:
     ``space-`` entity) and resolution (from the affine) is downloaded
     via the asset registry — any failure there asks for ``--mask``.
     """
-    import nibabel as nib
-
     from lacuna.io.bids import _parse_bids_filename
 
     _, first_path = inputs[0]
     first = nib.load(first_path)
 
-    def _grid_matches(img) -> bool:
-        return img.shape[:3] == first.shape[:3] and np.allclose(img.affine, first.affine)
-
     if mask_path is not None:
         mask_path = Path(mask_path)
         if not mask_path.is_file():
             raise StatisticsError(f"Mask file not found: {mask_path}")
-        if not _grid_matches(nib.load(mask_path)):
+        if not _grids_match(nib.load(mask_path), first):
             raise StatisticsError(
                 f"Mask {mask_path} does not match the input image grid "
                 f"(shape {first.shape}). Provide a mask on the same grid."
@@ -370,7 +370,7 @@ def resolve_mask(inputs: Inputs, mask_path: str | Path | None) -> Path:
             f"No bundled brain mask available for space={space}, "
             f"resolution={resolution:g}mm ({e}); provide --mask explicitly."
         ) from e
-    if not _grid_matches(nib.load(bundled)):
+    if not _grids_match(nib.load(bundled), first):
         raise StatisticsError(
             f"Bundled brain mask for {space} {resolution:g}mm does not match "
             f"the input image grid (shape {first.shape}); provide --mask "
