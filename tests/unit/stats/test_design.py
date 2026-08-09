@@ -66,6 +66,12 @@ class TestLoadDesign:
         with pytest.raises(StatisticsError, match="covariate"):
             load_design(path)
 
+    def test_empty_design_raises(self, tmp_path):
+        path = tmp_path / "d.tsv"
+        pd.DataFrame({"participant_id": [], "x": []}).to_csv(path, sep="\t", index=False)
+        with pytest.raises(StatisticsError, match="no data rows|empty"):
+            load_design(path)
+
     def test_warns_without_constant_column(self, tmp_path, caplog):
         path = tmp_path / "d.tsv"
         pd.DataFrame({"participant_id": ["sub-01", "sub-02"], "group": [0, 1]}).to_csv(

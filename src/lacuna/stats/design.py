@@ -49,6 +49,8 @@ def load_design(path: str | Path) -> Design:
             f"Design file {path} must have a 'participant_id' column "
             f"(found: {', '.join(df.columns)})"
         )
+    if len(df) == 0:
+        raise StatisticsError(f"Design file {path} has no data rows (empty)")
 
     subjects = [s if s.startswith("sub-") else f"sub-{s}" for s in df["participant_id"].astype(str)]
     duplicates = sorted({s for s in subjects if subjects.count(s) > 1})

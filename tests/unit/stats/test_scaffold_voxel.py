@@ -128,6 +128,27 @@ class TestBuildScaffoldVoxel:
         with pytest.raises(StatisticsError, match="grid|shape|affine"):
             build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask)
 
+    def test_mask_grid_mismatch_raises(self, voxel_setup, tmp_path):
+        feature, design, inputs, contrasts, mask, out = voxel_setup
+        bad_mask = write_nifti(tmp_path / "bad_mask.nii.gz", seed=99, shape=(4, 4, 4))
+        with pytest.raises(StatisticsError, match="grid|shape|affine"):
+            build_scaffold(feature, design, inputs, contrasts, out, mask_path=bad_mask)
+
+    def test_corrupt_provenance_raises(self, voxel_setup):
+        feature, design, inputs, contrasts, mask, out = voxel_setup
+        build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask)
+        (out / "provenance.json").write_text("not valid json {{{")
+        with pytest.raises(StatisticsError, match="overwrite"):
+            build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask)
+
+    def test_overwrite_clears_stale_results(self, voxel_setup):
+        feature, design, inputs, contrasts, mask, out = voxel_setup
+        build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask)
+        stale = out / "results" / "stale_output.txt"
+        stale.write_text("old result")
+        build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask, overwrite=True)
+        assert not stale.exists()
+
     def test_rerun_consistent_ok_inconsistent_raises(self, voxel_setup, tmp_path):
         feature, design, inputs, contrasts, mask, out = voxel_setup
         build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask)

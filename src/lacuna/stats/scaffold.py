@@ -15,6 +15,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+import nibabel as nib
 import numpy as np
 
 from lacuna.stats.design import Design
@@ -144,8 +145,6 @@ def build_command(
 
 def _validate_voxel_grids(inputs: Inputs) -> None:
     """All input images must share shape and affine."""
-    import nibabel as nib
-
     ref_subject, ref_path = inputs[0]
     ref = nib.load(ref_path)
     for subject, path in inputs[1:]:
@@ -156,6 +155,18 @@ def _validate_voxel_grids(inputs: Inputs) -> None:
                 f"{img.shape}) differs from {ref_subject} ({ref_path.name}, "
                 f"shape {ref.shape}). All inputs must share shape and affine."
             )
+
+
+def _validate_mask_grid(mask_img, inputs: Inputs) -> None:
+    """The mask must share shape and affine with the input images."""
+    ref_subject, ref_path = inputs[0]
+    ref = nib.load(ref_path)
+    if mask_img.shape[:3] != ref.shape[:3] or not np.allclose(mask_img.affine, ref.affine):
+        raise StatisticsError(
+            f"Mask grid mismatch: mask shape {mask_img.shape[:3]} differs from "
+            f"input image {ref_subject} ({ref_path.name}, shape {ref.shape}). "
+            f"The mask must share shape and affine with the input images."
+        )
 
 
 def build_scaffold(
@@ -203,7 +214,13 @@ def build_scaffold(
     }
     prov_path = output_dir / "provenance.json"
     if prov_path.exists() and not overwrite:
-        existing = json.loads(prov_path.read_text())
+        try:
+            existing = json.loads(prov_path.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            raise StatisticsError(
+                f"Existing provenance.json at {prov_path} is corrupt ({e}). "
+                f"Use --overwrite to rebuild it."
+            ) from e
         mismatched = [k for k in CONSISTENCY_KEYS if existing.get(k) != provenance[k]]
         if mismatched:
             raise StatisticsError(
@@ -216,10 +233,12 @@ def build_scaffold(
 
     if feature.kind == "voxel":
         _validate_voxel_grids(inputs)
+        mask_img = nib.load(mask_path)
+        _validate_mask_grid(mask_img, inputs)
         (output_dir / "input_files.txt").write_text(
             "\n".join(str(p.resolve()) for _, p in inputs) + "\n"
         )
-        shutil.copyfile(mask_path, output_dir / "mask.nii.gz")
+        nib.save(mask_img, output_dir / "mask.nii.gz")
     else:
         vector_files = _write_vector_data(inputs, output_dir)
         (output_dir / "input_files.txt").write_text(
@@ -228,7 +247,10 @@ def build_scaffold(
 
     np.savetxt(output_dir / "design_matrix.txt", design.matrix, fmt="%.10g")
     shutil.copyfile(contrasts_path, output_dir / "contrasts.txt")
-    (output_dir / "results").mkdir(exist_ok=True)
+    results_dir = output_dir / "results"
+    if overwrite and results_dir.is_dir():
+        shutil.rmtree(results_dir)
+    results_dir.mkdir(exist_ok=True)
 
     cmd = build_command(
         tool,
@@ -236,6 +258,7 @@ def build_scaffold(
         nthreads=nthreads,
         threshold=threshold,
         extra_args=extra_args,
+        force=True,
     )
     script = (
         "#!/usr/bin/env bash\n"
