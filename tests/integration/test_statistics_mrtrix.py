@@ -130,6 +130,7 @@ def test_rerun_with_overwrite(stats_inputs):
     assert main(argv) == 0
     # rerun without --overwrite fails inside MRtrix (existing outputs);
     # with --overwrite it must succeed via -force
+    assert main(argv) != 0
     assert main(argv + ["--overwrite"]) == 0
 
 
@@ -155,5 +156,5 @@ def test_annotated_pvalues_not_all_significant(stats_inputs):
     assert exit_code == 0
     df = pd.read_csv(out / "results" / "annotated.tsv", sep="\t")
     fwe_cols = [c for c in df.columns if "fwe" in c.lower() and "pvalue" in c]
-    if fwe_cols:
-        assert (df[fwe_cols[0]] > 0.05).any()
+    assert fwe_cols
+    assert (df[fwe_cols[0]] > 0.05).any()

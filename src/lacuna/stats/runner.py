@@ -71,6 +71,26 @@ def run_scaffold(scaffold_dir: str | Path, *, verbose: bool = False, force: bool
             logger.info(f"Annotated results written to {annotated}")
 
 
+def _load_result_values(path: Path) -> np.ndarray | None:
+    """Load a numeric results file as a 1-D array, or None if unparseable.
+
+    Tries whitespace-delimited parsing first (one value per line, MRtrix's
+    usual format), then falls back to a comma-delimited single row (e.g.
+    ``fwe_1mpvalue_*.csv``, verified against MRtrix 3.0.3 output).
+    """
+    try:
+        return np.loadtxt(path, ndmin=1)
+    except ValueError:
+        try:
+            return np.loadtxt(path, delimiter=",", ndmin=1)
+        except (ValueError, OSError) as e:
+            logger.debug(f"Skipping unparseable results file {path.name}: {e}")
+            return None
+    except OSError as e:
+        logger.debug(f"Skipping unparseable results file {path.name}: {e}")
+        return None
+
+
 def annotate_vectorstats_results(scaffold_dir: str | Path) -> Path | None:
     """Join vectorstats result files with parcel names.
 
@@ -91,20 +111,8 @@ def annotate_vectorstats_results(scaffold_dir: str | Path) -> Path | None:
     for path in sorted((scaffold_dir / "results").iterdir()):
         if path.is_dir() or path.name == "annotated.tsv":
             continue
-        try:
-            values = np.loadtxt(path, ndmin=1)
-        except ValueError:
-            # MRtrix writes some per-element result files as a single
-            # comma-separated row (e.g. fwe_1mpvalue_*.csv) rather than
-            # one value per line; retry with an explicit comma delimiter
-            # before giving up (verified against MRtrix 3.0.3 output).
-            try:
-                values = np.loadtxt(path, delimiter=",", ndmin=1)
-            except (ValueError, OSError) as e:
-                logger.debug(f"Skipping unparseable results file {path.name}: {e}")
-                continue
-        except OSError as e:
-            logger.debug(f"Skipping unparseable results file {path.name}: {e}")
+        values = _load_result_values(path)
+        if values is None:
             continue
         values = np.atleast_1d(np.squeeze(values))
         if values.ndim != 1 or len(values) != n:
