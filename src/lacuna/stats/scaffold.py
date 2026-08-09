@@ -278,4 +278,42 @@ def build_scaffold(
 
 
 def _write_vector_data(inputs: Inputs, output_dir: Path) -> list[str]:
-    raise NotImplementedError  # implemented in the parcel-scaffold task
+    """Extract per-subject value vectors from parcelstats TSVs.
+
+    Writes ``data/<subject>.txt`` (one value per row — the vectorstats
+    input format) and ``elements.tsv`` mapping vector index to parcel
+    name. All subjects must share identical region names and order.
+    Returns the relative data file paths in input order.
+    """
+    import pandas as pd
+
+    data_dir = output_dir / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    ref_regions: list[str] | None = None
+    ref_subject = ""
+    rel_paths: list[str] = []
+    for subject, tsv_path in inputs:
+        df = pd.read_csv(tsv_path, sep="\t")
+        if not {"region", "value"} <= set(df.columns):
+            raise StatisticsError(
+                f"Parcelstats file {tsv_path} lacks 'region'/'value' columns "
+                f"(found: {', '.join(df.columns)})"
+            )
+        regions = df["region"].astype(str).tolist()
+        if ref_regions is None:
+            ref_regions, ref_subject = regions, subject
+        elif regions != ref_regions:
+            raise StatisticsError(
+                f"Parcel names/order in {tsv_path.name} ({subject}) differ from "
+                f"{ref_subject}. vectorstats requires identical elements across "
+                f"subjects."
+            )
+        rel_path = f"data/{subject}.txt"
+        np.savetxt(output_dir / rel_path, df["value"].to_numpy(dtype=float), fmt="%.10g")
+        rel_paths.append(rel_path)
+
+    pd.DataFrame({"index": range(len(ref_regions)), "region": ref_regions}).to_csv(
+        output_dir / "elements.tsv", sep="\t", index=False
+    )
+    return rel_paths
