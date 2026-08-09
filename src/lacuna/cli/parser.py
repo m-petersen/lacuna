@@ -64,7 +64,7 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
             "  info      Display available resources (atlases, connectomes)\n"
             "  tutorial  Setup tutorial data for learning Lacuna\n"
             "  check     Validate inputs and check output completeness\n"
-            "  statistics Group-level permutation statistics on outputs (MRtrix3)\n\n"
+            "  statistics  Group-level permutation statistics on outputs (MRtrix3)\n\n"
             "Examples:\n"
             "  lacuna tutorial ./my_tutorial\n"
             "  lacuna bidsify /raw /bids --space MNI152NLin6Asym\n"

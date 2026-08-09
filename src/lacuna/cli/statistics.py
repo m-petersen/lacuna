@@ -21,13 +21,24 @@ def handle_statistics_command(args: argparse.Namespace) -> int:
     except (StatisticsError, MRtrixError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        if getattr(args, "verbose_count", 0) >= 2:
+            import traceback
+
+            traceback.print_exc()
+        return 1
 
 
 def _run(args: argparse.Namespace) -> int:
+    from lacuna.cli.main import _setup_logging
     from lacuna.stats.design import load_contrasts, load_design
     from lacuna.stats.discovery import discover_features, format_overview
     from lacuna.stats.runner import run_scaffold
     from lacuna.stats.scaffold import build_scaffold, resolve_inputs, resolve_mask
+
+    log_level = max(25 - 5 * getattr(args, "verbose_count", 0), 10)
+    _setup_logging(log_level)
 
     features = discover_features(args.derivatives_dir)
 

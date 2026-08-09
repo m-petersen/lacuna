@@ -1,6 +1,6 @@
 """End-to-end CLI tests for `lacuna statistics` (no MRtrix needed)."""
 
-import pytest
+import pandas as pd
 
 from lacuna.cli.main import main
 
@@ -174,3 +174,68 @@ class TestPrepareOnly:
         err = capsys.readouterr().err
         assert "sub-03" in err
         assert "lacuna check snm" in err
+
+
+class TestExecuteAndNotes:
+    def test_execute_flags_plumbed(
+        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, monkeypatch
+    ):
+        recorded = {}
+
+        def fake_run_scaffold(scaffold_dir, *, verbose=False, force=False):
+            recorded["scaffold_dir"] = scaffold_dir
+            recorded["verbose"] = verbose
+            recorded["force"] = force
+
+        monkeypatch.setattr("lacuna.stats.runner.run_scaffold", fake_run_scaffold)
+
+        out = tmp_path / "stats_out"
+        exit_code = main(
+            [
+                "statistics",
+                str(synth_derivatives),
+                "fd",
+                "testatlas",
+                str(out),
+                "--design",
+                str(design_tsv),
+                "--contrasts",
+                str(contrasts_txt),
+                "--overwrite",
+                "-v",
+            ]
+        )
+        assert exit_code == 0
+        assert recorded["force"] is True
+        assert recorded["verbose"] is True
+
+    def test_excluded_subjects_note(self, synth_derivatives, contrasts_txt, tmp_path, capsys):
+        # Design covers only sub-01/sub-02; fd testatlas has outputs for all 3.
+        design_path = tmp_path / "design_two.tsv"
+        pd.DataFrame(
+            {
+                "participant_id": ["sub-01", "sub-02"],
+                "intercept": [1, 1],
+                "group": [0, 1],
+            }
+        ).to_csv(design_path, sep="\t", index=False)
+
+        out = tmp_path / "stats_out"
+        exit_code = main(
+            [
+                "statistics",
+                str(synth_derivatives),
+                "fd",
+                "testatlas",
+                str(out),
+                "--design",
+                str(design_path),
+                "--contrasts",
+                str(contrasts_txt),
+                "--prepare-only",
+            ]
+        )
+        assert exit_code == 0
+        captured_out = capsys.readouterr().out
+        assert "excluded" in captured_out
+        assert "sub-03" in captured_out
