@@ -1,0 +1,94 @@
+"""Tests for lacuna.stats.runner (execution mocked, annotation real)."""
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from lacuna.stats.runner import annotate_vectorstats_results, run_scaffold
+from lacuna.utils.mrtrix import MRtrixError
+
+
+@pytest.fixture
+def fake_scaffold(tmp_path):
+    """Minimal vectorstats scaffold with provenance."""
+    (tmp_path / "results").mkdir()
+    pd.DataFrame({"index": [0, 1, 2], "region": ["a", "b", "c"]}).to_csv(
+        tmp_path / "elements.tsv", sep="\t", index=False
+    )
+    (tmp_path / "provenance.json").write_text(
+        json.dumps(
+            {
+                "tool": "vectorstats",
+                "options": {
+                    "nshuffles": 100,
+                    "nthreads": None,
+                    "threshold": None,
+                    "extra_args": None,
+                },
+            }
+        )
+    )
+    return tmp_path
+
+
+class TestRunScaffold:
+    def test_builds_absolute_command_and_runs(self, fake_scaffold, monkeypatch):
+        recorded = {}
+        monkeypatch.setattr("lacuna.stats.runner.shutil.which", lambda t: f"/usr/bin/{t}")
+
+        def fake_run(cmd, **kwargs):
+            recorded["cmd"] = cmd
+
+        monkeypatch.setattr("lacuna.stats.runner.run_mrtrix_command", fake_run)
+        run_scaffold(fake_scaffold)
+        cmd = recorded["cmd"]
+        assert cmd[0] == "vectorstats"
+        assert cmd[1] == str(fake_scaffold / "input_files.txt")
+        assert cmd[-3:] == [f"{fake_scaffold}/results/", "-nshuffles", "100"]
+
+    def test_force_passed_on_overwrite(self, fake_scaffold, monkeypatch):
+        recorded = {}
+        monkeypatch.setattr("lacuna.stats.runner.shutil.which", lambda t: f"/usr/bin/{t}")
+        monkeypatch.setattr(
+            "lacuna.stats.runner.run_mrtrix_command",
+            lambda cmd, **kw: recorded.update(cmd=cmd),
+        )
+        run_scaffold(fake_scaffold, force=True)
+        assert "-force" in recorded["cmd"]
+
+    def test_missing_tool_raises(self, fake_scaffold, monkeypatch):
+        monkeypatch.setattr("lacuna.stats.runner.shutil.which", lambda t: None)
+        with pytest.raises(MRtrixError, match="vectorstats"):
+            run_scaffold(fake_scaffold)
+
+
+class TestAnnotateVectorstatsResults:
+    def _write_result(self, scaffold, name, values):
+        np.savetxt(scaffold / "results" / name, np.asarray(values))
+
+    def test_joins_results_with_regions(self, fake_scaffold):
+        self._write_result(fake_scaffold, "Zstat_t1.csv", [1.0, 2.0, 3.0])
+        self._write_result(fake_scaffold, "abs_effect_t1.csv", [0.1, 0.2, 0.3])
+        out = annotate_vectorstats_results(fake_scaffold)
+        df = pd.read_csv(out, sep="\t")
+        assert list(df["region"]) == ["a", "b", "c"]
+        assert "Zstat_t1" in df.columns
+        assert "abs_effect_t1" in df.columns
+
+    def test_1mpvalue_converted_to_pvalue(self, fake_scaffold):
+        self._write_result(fake_scaffold, "fwe_1mpvalue_t1.csv", [0.99, 0.2, 0.0])
+        df = pd.read_csv(annotate_vectorstats_results(fake_scaffold), sep="\t")
+        assert "fwe_pvalue_t1" in df.columns
+        assert "fwe_1mpvalue_t1" not in df.columns
+        np.testing.assert_allclose(df["fwe_pvalue_t1"], [0.01, 0.8, 1.0], atol=1e-12)
+
+    def test_wrong_length_files_skipped(self, fake_scaffold):
+        self._write_result(fake_scaffold, "Zstat_t1.csv", [1.0, 2.0, 3.0])
+        self._write_result(fake_scaffold, "weird.csv", [1.0, 2.0])
+        df = pd.read_csv(annotate_vectorstats_results(fake_scaffold), sep="\t")
+        assert "weird" not in df.columns
+
+    def test_no_results_returns_none(self, fake_scaffold):
+        assert annotate_vectorstats_results(fake_scaffold) is None
