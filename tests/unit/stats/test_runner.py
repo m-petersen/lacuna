@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from lacuna.stats.errors import StatisticsError
 from lacuna.stats.runner import annotate_vectorstats_results, run_scaffold
 from lacuna.utils.mrtrix import MRtrixError
 
@@ -61,6 +62,18 @@ class TestRunScaffold:
     def test_missing_tool_raises(self, fake_scaffold, monkeypatch):
         monkeypatch.setattr("lacuna.stats.runner.shutil.which", lambda t: None)
         with pytest.raises(MRtrixError, match="vectorstats"):
+            run_scaffold(fake_scaffold)
+
+    def test_corrupt_provenance_raises(self, fake_scaffold):
+        (fake_scaffold / "provenance.json").write_text("not valid json{")
+        with pytest.raises(StatisticsError):
+            run_scaffold(fake_scaffold)
+
+    def test_unknown_tool_raises(self, fake_scaffold):
+        (fake_scaffold / "provenance.json").write_text(
+            json.dumps({"tool": "bogustats", "options": {}})
+        )
+        with pytest.raises(StatisticsError, match="bogustats"):
             run_scaffold(fake_scaffold)
 
 

@@ -27,8 +27,24 @@ def run_scaffold(scaffold_dir: str | Path, *, verbose: bool = False, force: bool
     prov_path = scaffold_dir / "provenance.json"
     if not prov_path.is_file():
         raise StatisticsError(f"Not a statistics scaffold (no provenance.json): {scaffold_dir}")
-    provenance = json.loads(prov_path.read_text())
-    tool = provenance["tool"]
+    try:
+        provenance = json.loads(prov_path.read_text())
+    except json.JSONDecodeError as e:
+        raise StatisticsError(
+            f"Corrupt provenance.json in {scaffold_dir} ({e}). Rebuild the scaffold "
+            f"(--overwrite)."
+        ) from e
+    tool = provenance.get("tool")
+    if tool is None:
+        raise StatisticsError(
+            f"provenance.json in {scaffold_dir} is missing a 'tool' field. Rebuild "
+            f"the scaffold (--overwrite)."
+        )
+    if tool not in {"mrclusterstats", "vectorstats"}:
+        raise StatisticsError(
+            f"Unknown tool '{tool}' in provenance.json for {scaffold_dir} (expected "
+            f"'mrclusterstats' or 'vectorstats')."
+        )
     options = provenance.get("options", {})
 
     if shutil.which(tool) is None:
@@ -77,7 +93,8 @@ def annotate_vectorstats_results(scaffold_dir: str | Path) -> Path | None:
             continue
         try:
             values = np.loadtxt(path, ndmin=1)
-        except (ValueError, OSError):
+        except (ValueError, OSError) as e:
+            logger.debug(f"Skipping unparseable results file {path.name}: {e}")
             continue
         values = np.atleast_1d(np.squeeze(values))
         if values.ndim != 1 or len(values) != n:
