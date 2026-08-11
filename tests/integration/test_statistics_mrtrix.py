@@ -109,6 +109,57 @@ def test_mrclusterstats_end_to_end(stats_inputs):
     # output-prefix handling: files must be IN results/, not results-prefixed
     # siblings of it
     assert not list(out.glob("results?*"))
+    # all imaging outputs are standardized to NIfTI; mrclusterstats'
+    # hardcoded .mif outputs must be converted and removed
+    nifti_results = list((out / "results").glob("*.nii.gz"))
+    assert any("1mpvalue" in f.name for f in nifti_results)
+    assert not list((out / "results").glob("*.mif"))
+    assert not list((out / "results").glob("*.mif.gz"))
+    pvalue_file = next(f for f in nifti_results if "1mpvalue" in f.name)
+    img = nib.load(pvalue_file)
+    assert img.shape[:3] == (6, 6, 6)
+
+
+def test_mrclusterstats_prepare_only_command_sh_converts_to_nifti(stats_inputs):
+    # Validates the command.sh conversion block used for the prepare-only/
+    # HPC path: run it directly with bash and check the same NIfTI
+    # standardization applies.
+    import subprocess
+
+    derivs, design, contrasts, mask, tmp_path = stats_inputs
+    out = tmp_path / "stats_voxel_prepare"
+    exit_code = main(
+        [
+            "statistics",
+            str(derivs),
+            "fnm",
+            "tmap",
+            str(out),
+            "--design",
+            str(design),
+            "--contrasts",
+            str(contrasts),
+            "--mask",
+            str(mask),
+            "--nshuffles",
+            "100",
+            "--prepare-only",
+        ]
+    )
+    assert exit_code == 0
+    script = out / "command.sh"
+    assert script.is_file()
+    subprocess.run(["bash", str(script)], check=True)
+
+    results = list((out / "results").iterdir())
+    assert results, "mrclusterstats produced no output files"
+    nifti_results = list((out / "results").glob("*.nii.gz"))
+    assert any("1mpvalue" in f.name for f in nifti_results)
+    assert not list((out / "results").glob("*.mif"))
+    assert not list((out / "results").glob("*.mif.gz"))
+    pvalue_file = next(f for f in nifti_results if "1mpvalue" in f.name)
+    img = nib.load(pvalue_file)
+    assert img.shape[:3] == (6, 6, 6)
 
 
 def test_rerun_with_overwrite(stats_inputs):

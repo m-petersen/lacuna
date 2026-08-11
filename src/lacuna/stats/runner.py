@@ -65,10 +65,37 @@ def run_scaffold(scaffold_dir: str | Path, *, verbose: bool = False, force: bool
     )
     run_mrtrix_command(cmd, verbose=verbose)
 
-    if tool == "vectorstats":
+    if tool == "mrclusterstats":
+        convert_mif_results(scaffold_dir, verbose=verbose)
+    elif tool == "vectorstats":
         annotated = annotate_vectorstats_results(scaffold_dir)
         if annotated is not None:
             logger.info(f"Annotated results written to {annotated}")
+
+
+def convert_mif_results(scaffold_dir: str | Path, *, verbose: bool = False) -> list[Path]:
+    """Convert MRtrix .mif/.mif.gz images in results/ to .nii.gz.
+
+    mrclusterstats hardcodes .mif output names; lacuna standardizes all
+    imaging outputs to NIfTI. Each converted source file is removed.
+    Returns the list of created .nii.gz paths.
+    """
+    scaffold_dir = Path(scaffold_dir)
+    results_dir = scaffold_dir / "results"
+    sources = sorted(
+        p for p in results_dir.iterdir() if p.name.endswith(".mif") or p.name.endswith(".mif.gz")
+    )
+    created = []
+    for src in sources:
+        if src.name.endswith(".mif.gz"):
+            stem = src.name[: -len(".mif.gz")]
+        else:
+            stem = src.name[: -len(".mif")]
+        dst = src.with_name(f"{stem}.nii.gz")
+        run_mrtrix_command(["mrconvert", str(src), str(dst), "-force"], verbose=verbose)
+        src.unlink()
+        created.append(dst)
+    return created
 
 
 def _load_result_values(path: Path) -> np.ndarray | None:

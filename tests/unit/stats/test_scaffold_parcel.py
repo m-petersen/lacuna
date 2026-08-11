@@ -57,6 +57,13 @@ class TestBuildScaffoldParcel:
         assert "vectorstats" in (out / "command.sh").read_text()
         assert "mask" not in (out / "command.sh").read_text()
 
+    def test_command_sh_has_no_mif_conversion(self, parcel_setup):
+        # vectorstats outputs are CSVs — no .mif conversion needed for
+        # parcel-level scaffolds.
+        feature, design, inputs, contrasts, out = parcel_setup
+        build_scaffold(feature, design, inputs, contrasts, out)
+        assert "mrconvert" not in (out / "command.sh").read_text()
+
     def test_region_mismatch_raises(self, parcel_setup):
         feature, design, inputs, contrasts, out = parcel_setup
         write_parcelstats(inputs[1][1], regions=["regionA", "regionB", "OTHER"])

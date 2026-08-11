@@ -295,6 +295,17 @@ def build_scaffold(
         'cd "$(dirname "$0")"\n'
         f"{shlex.join(cmd)}\n"
     )
+    if feature.kind == "voxel":
+        # mrclusterstats hardcodes .mif output names; lacuna standardizes
+        # all imaging outputs to NIfTI.
+        script += (
+            "shopt -s nullglob\n"
+            "for f in results/*.mif results/*.mif.gz; do\n"
+            '    out="${f%.mif.gz}"\n'
+            '    out="${out%.mif}"\n'
+            '    mrconvert "$f" "${out}.nii.gz" -force && rm "$f"\n'
+            "done\n"
+        )
     script_path = output_dir / "command.sh"
     script_path.write_text(script)
     script_path.chmod(script_path.stat().st_mode | 0o755)

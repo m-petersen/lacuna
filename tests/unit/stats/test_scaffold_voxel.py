@@ -110,6 +110,16 @@ class TestBuildScaffoldVoxel:
         assert "-nshuffles 100" in script
         assert (out / "command.sh").stat().st_mode & 0o111
 
+    def test_command_sh_converts_mif_to_nifti(self, voxel_setup):
+        # mrclusterstats hardcodes .mif output names; command.sh must
+        # post-convert to .nii.gz so prepare-only/HPC runs also end up
+        # with NIfTI outputs.
+        feature, design, inputs, contrasts, mask, out = voxel_setup
+        build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask, nshuffles=100)
+        script = (out / "command.sh").read_text()
+        assert "mrconvert" in script
+        assert "nullglob" in script
+
     def test_provenance_content(self, voxel_setup):
         feature, design, inputs, contrasts, mask, out = voxel_setup
         build_scaffold(feature, design, inputs, contrasts, out, mask_path=mask, nshuffles=100)
