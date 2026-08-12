@@ -1,0 +1,53 @@
+"""The homogeneity layer: one Style object every renderer receives.
+
+Semantic colormaps (what the data MEANS picks the colors), a fixed view
+grammar, and shared conventions — so yabplot, nilearn, and niivue output
+read as one instrument.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+# what the data means -> colormap. Keys are semantics, not analyses.
+_SEMANTIC_CMAPS = {
+    "stat": "RdBu_r",  # signed statistics: t, Z, effect size, correlation
+    "load": "YlOrRd",  # non-negative loads: disconnection %, overlap %, TDI
+    "pvalue": "magma_r",  # significance maps (1-p or p)
+    "lesion": "autumn",  # binary lesion overlays
+}
+
+
+@dataclass(frozen=True)
+class Style:
+    """Shared rendering conventions for every lacuna figure."""
+
+    theme: str = "light"  # "light" | "dark"
+    surface_views: tuple[str, ...] = (
+        "left_lateral",
+        "left_medial",
+        "right_lateral",
+        "right_medial",
+    )
+    slice_display_mode: str = "z"  # nilearn display_mode for mosaics
+    slice_cuts: int = 7  # number of slices in a mosaic
+    dpi: int = 150
+    figsize_surface: tuple[float, float] = (10.0, 5.0)
+    lesion_color: str = "#D7263D"
+    extra: dict = field(default_factory=dict)
+
+
+def semantic_cmap(semantic: str) -> str:
+    """Colormap for a data semantic ('stat', 'load', 'pvalue', 'lesion')."""
+    return _SEMANTIC_CMAPS[semantic]
+
+
+def value_range(values: np.ndarray, *, signed: bool) -> tuple[float, float]:
+    """Display range: symmetric around 0 for signed data, [0, max] otherwise."""
+    finite = np.asarray(values)[np.isfinite(values)]
+    peak = float(np.max(np.abs(finite))) if finite.size else 0.0
+    if peak == 0.0:
+        return (-1.0, 1.0) if signed else (0.0, 1.0)
+    return (-peak, peak) if signed else (0.0, peak)
