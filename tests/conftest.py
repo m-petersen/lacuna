@@ -24,6 +24,21 @@ def _check_mrtrix_available():
         return False
 
 
+def _check_viz_available():
+    """True if yabplot is importable and PyVista can render offscreen."""
+    try:
+        import pyvista
+
+        pyvista.OFF_SCREEN = True
+        plotter = pyvista.Plotter(off_screen=True)
+        plotter.add_mesh(pyvista.Sphere())
+        plotter.screenshot(None, return_img=True)
+        import yabplot  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
 def _check_network_available():
     """Check whether OSF is reachable for on-demand asset downloads.
 
@@ -43,13 +58,15 @@ def _check_network_available():
 # Cache the availability checks to avoid repeated calls
 _MRTRIX_AVAILABLE = None
 _NETWORK_AVAILABLE = None
+_VIZ_AVAILABLE = None
 
 
 def pytest_configure(config):
     """Cache availability checks at pytest startup."""
-    global _MRTRIX_AVAILABLE, _NETWORK_AVAILABLE
+    global _MRTRIX_AVAILABLE, _NETWORK_AVAILABLE, _VIZ_AVAILABLE
     _MRTRIX_AVAILABLE = _check_mrtrix_available()
     _NETWORK_AVAILABLE = _check_network_available()
+    _VIZ_AVAILABLE = _check_viz_available()
 
 
 def pytest_collection_modifyitems(config, items):
@@ -65,6 +82,11 @@ def pytest_collection_modifyitems(config, items):
             if not _NETWORK_AVAILABLE:
                 item.add_marker(pytest.mark.skip(reason="network not available"))
 
+        # Skip tests marked with requires_viz if yabplot/offscreen GL are unavailable
+        if "requires_viz" in [m.name for m in item.iter_markers()]:
+            if not _VIZ_AVAILABLE:
+                item.add_marker(pytest.mark.skip(reason="viz extra or offscreen GL not available"))
+
 
 # Export helper functions for use in test files (for backward compatibility)
 requires_mrtrix_skipif = pytest.mark.skipif(
@@ -72,6 +94,9 @@ requires_mrtrix_skipif = pytest.mark.skipif(
 )
 requires_network_skipif = pytest.mark.skipif(
     not _check_network_available(), reason="network not available"
+)
+requires_viz_skipif = pytest.mark.skipif(
+    not _check_viz_available(), reason="viz extra or offscreen GL not available"
 )
 
 
