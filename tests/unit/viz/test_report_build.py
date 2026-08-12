@@ -4,6 +4,10 @@ Fixtures (``derivatives``, ``stats_scaffold``) come from
 ``tests/unit/viz/conftest.py`` and are available automatically.
 """
 
+import json
+
+from .conftest import AFFINE
+
 
 class TestDiscovery:
     def test_finds_subjects_and_lesions(self, derivatives):
@@ -82,3 +86,64 @@ class TestBuildReports:
 
         for match in re.findall(r'"url": "([^"]+)"', html):
             assert (derivatives / "reports" / match).resolve().is_file()
+
+
+class TestGroupReports:
+    def test_vectorstats_group_page(self, derivatives, stats_scaffold):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        pages = list((derivatives / "reports").glob("group_*_report.html"))
+        assert len(pages) == 1
+        html = pages[0].read_text()
+        assert "fd" in html and "testatlas" in html
+        assert "fwe_pvalue_t1" in html  # annotated columns shown
+        assert "0.040" in html  # significant value present
+        assert "vectorstats" in html  # provenance summary
+
+    def test_mrclusterstats_group_page(self, derivatives):
+        import nibabel as nib
+        import numpy as np
+
+        scaffold = derivatives / "stats_voxel"
+        results = scaffold / "results"
+        results.mkdir(parents=True)
+        (scaffold / "provenance.json").write_text(
+            json.dumps(
+                {
+                    "analysis": "fnm",
+                    "feature": "tmap",
+                    "kind": "voxel",
+                    "tool": "mrclusterstats",
+                    "subjects": ["sub-01", "sub-02"],
+                    "options": {},
+                    "command": "mrclusterstats ...",
+                }
+            )
+        )
+        rng = np.random.default_rng(1)
+        for name in ["Zstat_t1.nii.gz", "fwe_1mpvalue_t1.nii.gz"]:
+            nib.save(
+                nib.Nifti1Image(rng.random((5, 5, 5)).astype("float32"), AFFINE),
+                results / name,
+            )
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        page = next((derivatives / "reports").glob("group_*fnm*_report.html"))
+        html = page.read_text()
+        assert "Zstat_t1" in html
+        assert "1−p" in html or "1-p" in html  # the FWE map is labeled as 1-p
+
+
+class TestBundleMode:
+    def test_bundle_self_contained(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives, bundle=True)
+        page = derivatives / "reports" / "sub-01_report.bundle.html"
+        html = page.read_text()
+        assert "data:application/octet-stream;base64," in html
+        assert "niivue" in html.lower()  # JS inlined
+        # no external local references
+        assert 'src="assets/' not in html and 'href="assets/' not in html

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} — lacuna report{% endblock %}
+{% block content %}
+<h1>{{ heading }}</h1>
+<div class="provenance">
+<dl>
+{% for key, value in provenance_items %}
+<dt>{{ key }}</dt><dd>{{ value }}</dd>
+{% endfor %}
+</dl>
+</div>
+{% for section in sections %}
+<section class="report-section">
+  <h2>{{ section.heading }}</h2>
+  {{ section.body_html | safe }}
+</section>
+{% endfor %}
+{% endblock %}

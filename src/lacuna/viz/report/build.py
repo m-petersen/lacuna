@@ -21,6 +21,7 @@ import html
 import json
 import os
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -352,59 +353,66 @@ def build_reports(
     suffix = ".bundle.html" if bundle else ".html"
     thumbnails: dict[str, str | None] = {}
     subject_pages: dict[str, str] = {}
-
-    for subject_name, subj in sorted(inputs.subjects.items()):
-        if subject_filter and subject_name not in subject_filter:
-            continue
-
-        page_name = f"{subject_name}_report{suffix}"
-        subject_pages[subject_name] = page_name
-        page_path = reports_dir / page_name
-        if page_path.exists() and not overwrite:
-            warnings.append(
-                f"{subject_name}: {page_name} already exists, skipped (--overwrite to rebuild)"
-            )
-            pages.append(page_path)
-            continue
-
-        sections: list[dict] = []
-        thumb: str | None = None
-
-        if subj.lesion_mask is not None:
-            section, sec_thumb = _lesion_section(
-                subject_name, subj.lesion_mask, style, warnings, assets_dir, reports_dir, bundle
-            )
-            sections.append(section)
-            thumb = thumb or sec_thumb
-
-        for feature in subj.features:
-            section, sec_thumb = _feature_section(
-                subject_name, feature, style, warnings, assets_dir, reports_dir, bundle
-            )
-            sections.append(section)
-            thumb = thumb or sec_thumb
-
-        page_html = env.get_template("subject.html").render(
-            subject=subject_name,
-            sections=sections,
-            theme=style.theme,
-            bundle=bundle,
-            include_scripts=True,
-            force_inline_css=False,
-            **bundle_ctx,
-        )
-        page_path.write_text(page_html)
-        pages.append(page_path)
-        thumbnails[subject_name] = thumb
-
     group_page_names: list[str] = []
-    for run in inputs.statistics_runs:
-        group_page = _build_group_page(
-            run, env, reports_dir, style, warnings, bundle, overwrite, assets_dir, bundle_ctx
-        )
-        if group_page is not None:
-            pages.append(group_page)
-            group_page_names.append(group_page.name)
+
+    # In bundle mode, static figures are rendered into a scratch directory
+    # and immediately re-encoded as data URIs — no leftover PNGs land next
+    # to a "self-contained" report. In reference mode they are rendered
+    # straight into reports/assets/ and kept.
+    with tempfile.TemporaryDirectory(prefix="lacuna-report-") as scratch:
+        image_root = Path(scratch) if bundle else assets_dir
+
+        for subject_name, subj in sorted(inputs.subjects.items()):
+            if subject_filter and subject_name not in subject_filter:
+                continue
+
+            page_name = f"{subject_name}_report{suffix}"
+            subject_pages[subject_name] = page_name
+            page_path = reports_dir / page_name
+            if page_path.exists() and not overwrite:
+                warnings.append(
+                    f"{subject_name}: {page_name} already exists, skipped (--overwrite to rebuild)"
+                )
+                pages.append(page_path)
+                continue
+
+            sections: list[dict] = []
+            thumb: str | None = None
+
+            if subj.lesion_mask is not None:
+                section, sec_thumb = _lesion_section(
+                    subject_name, subj.lesion_mask, style, warnings, image_root, reports_dir, bundle
+                )
+                sections.append(section)
+                thumb = thumb or sec_thumb
+
+            for feature in subj.features:
+                section, sec_thumb = _feature_section(
+                    subject_name, feature, style, warnings, image_root, reports_dir, bundle
+                )
+                sections.append(section)
+                thumb = thumb or sec_thumb
+
+            page_html = env.get_template("subject.html").render(
+                subject=subject_name,
+                sections=sections,
+                theme=style.theme,
+                bundle=bundle,
+                include_scripts=True,
+                force_inline_css=False,
+                **bundle_ctx,
+            )
+            page_path.write_text(page_html)
+            pages.append(page_path)
+            thumbnails[subject_name] = thumb
+
+        for run in inputs.statistics_runs:
+            group_page = _build_group_page(
+                run, env, reports_dir, style, warnings, bundle, overwrite, image_root, bundle_ctx
+            )
+            if group_page is not None:
+                pages.append(group_page)
+                group_page_names.append(group_page.name)
 
     index_html = env.get_template("index.html").render(
         subjects=sorted(subject_pages),
@@ -424,6 +432,95 @@ def build_reports(
     return ReportResult(output_dir=reports_dir, pages=pages, warnings=warnings)
 
 
+def _render_group_vectorstats_table(df) -> str:
+    """HTML table for a vectorstats ``annotated.tsv``.
+
+    Rows are sorted by the first ``*pvalue*`` column ascending; every
+    numeric column is shown (``.3f``); rows with any pvalue < 0.05 get
+    the ``sig`` row class plus a visible badge.
+    """
+    import pandas as pd
+
+    numeric_cols = [c for c in df.columns if c != "index" and pd.api.types.is_numeric_dtype(df[c])]
+    pvalue_cols = [c for c in numeric_cols if "pvalue" in c.lower()]
+    sort_col = pvalue_cols[0] if pvalue_cols else (numeric_cols[0] if numeric_cols else None)
+    if sort_col is not None:
+        df = df.sort_values(sort_col, ascending=True)
+
+    label_col = "region" if "region" in df.columns else df.columns[0]
+    header_cells = "".join(f"<th>{html.escape(str(c))}</th>" for c in [label_col, *numeric_cols])
+
+    rows = []
+    for _, row in df.iterrows():
+        is_sig = any(pd.notna(row[c]) and row[c] < 0.05 for c in pvalue_cols)
+        row_class = " class='sig'" if is_sig else ""
+        cells = [f"<td>{html.escape(str(row[label_col]))}</td>"]
+        for col in numeric_cols:
+            value = row[col]
+            cells.append(f"<td class='num'>{value:.3f}</td>")
+        badge = '<span class="sig-badge">significant</span>' if is_sig else ""
+        rows.append(f"<tr{row_class}>{''.join(cells)}<td>{badge}</td></tr>")
+
+    return (
+        "<table class='group-table'>"
+        f"<thead><tr>{header_cells}<th></th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
+def _cluster_map_section(
+    scaffold_name: str,
+    nii_path: Path,
+    style: Style,
+    warnings: list[str],
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> dict:
+    """Section for one mrclusterstats output map (slices + niivue panel)."""
+    import nibabel as nib
+
+    stem = nii_path.name
+    for ext in (".nii.gz", ".nii"):
+        if stem.endswith(ext):
+            stem = stem[: -len(ext)]
+            break
+    is_pvalue = "1mpvalue" in nii_path.name
+    semantic = "pvalue" if is_pvalue else "stat"
+    heading = f"{stem} (FWE 1−p)" if is_pvalue else stem
+    slot = f"group {scaffold_name}: {stem}"
+
+    img = nib.load(str(nii_path))
+    container = VoxelMap(
+        name=stem, data=img, space="unknown", resolution=float(img.header.get_zooms()[0])
+    )
+    fig = _static_figure(
+        container,
+        "slices",
+        semantic,
+        warnings=warnings,
+        slot=f"{slot} slices",
+        style=style,
+        image_root=image_root,
+        reports_dir=reports_dir,
+        bundle=bundle,
+        rel_dir=f"group_{scaffold_name}",
+        filename=f"{stem}.png",
+    )
+    body = _img_html(fig, heading)
+    body += _niivue_panel(
+        container,
+        semantic,
+        warnings=warnings,
+        slot=f"{slot} niivue",
+        style=style,
+        source_file=nii_path,
+        reports_dir=reports_dir,
+        bundle=bundle,
+    )
+    return {"heading": heading, "body_html": body}
+
+
 def _build_group_page(
     run,
     env: jinja2.Environment,
@@ -432,13 +529,82 @@ def _build_group_page(
     warnings: list[str],
     bundle: bool,
     overwrite: bool,
-    assets_dir: Path,
+    image_root: Path,
     bundle_ctx: dict[str, str],
 ) -> Path | None:
     """Build the group report page for one statistics scaffold.
 
-    Implemented in full in the 7c sub-commit (vectorstats annotated
-    table + mrclusterstats cluster maps); see
-    ``docs/superpowers/plans/2026-08-11-viz-reports.md`` Task 7 Step 5.
+    vectorstats runs get a provenance summary + a sortable table of
+    ``results/annotated.tsv``; mrclusterstats runs get a slices figure +
+    niivue panel per cluster map in ``results/*.nii.gz``.
     """
-    raise NotImplementedError("group pages are implemented in 7c")
+    prov = run.provenance
+    analysis = prov.get("analysis", "unknown")
+    feature = prov.get("feature", "unknown")
+    tool = prov.get("tool", "unknown")
+
+    suffix = ".bundle.html" if bundle else ".html"
+    page_name = f"group_{analysis}-{feature}-{run.scaffold_dir.name}_report{suffix}"
+    page_path = reports_dir / page_name
+    if page_path.exists() and not overwrite:
+        warnings.append(
+            f"{run.scaffold_dir.name}: {page_name} already exists, skipped (--overwrite to rebuild)"
+        )
+        return page_path
+
+    heading = f"{analysis} / {feature} ({tool})"
+    provenance_items = [
+        (key, json.dumps(value) if isinstance(value, (dict, list)) else value)
+        for key, value in prov.items()
+    ]
+
+    results_dir = run.scaffold_dir / "results"
+    sections: list[dict] = []
+
+    if tool == "vectorstats":
+        annotated = results_dir / "annotated.tsv"
+        if annotated.is_file():
+            import pandas as pd
+
+            df = pd.read_csv(annotated, sep="\t")
+            sections.append(
+                {"heading": "Annotated results", "body_html": _render_group_vectorstats_table(df)}
+            )
+        else:
+            sections.append(
+                {
+                    "heading": "Annotated results",
+                    "body_html": _error_card(f"{annotated} not found"),
+                }
+            )
+    else:
+        nii_files = sorted(results_dir.glob("*.nii.gz"))
+        if not nii_files:
+            sections.append(
+                {"heading": "Cluster maps", "body_html": _error_card("no results found")}
+            )
+        for nii_path in nii_files:
+            sections.append(
+                _cluster_map_section(
+                    run.scaffold_dir.name,
+                    nii_path,
+                    style,
+                    warnings,
+                    image_root,
+                    reports_dir,
+                    bundle,
+                )
+            )
+
+    page_html = env.get_template("group.html").render(
+        heading=heading,
+        provenance_items=provenance_items,
+        sections=sections,
+        theme=style.theme,
+        bundle=bundle,
+        include_scripts=True,
+        force_inline_css=False,
+        **bundle_ctx,
+    )
+    page_path.write_text(page_html)
+    return page_path
