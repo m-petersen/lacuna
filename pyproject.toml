@@ -103,6 +103,7 @@ local_scheme = "no-local-version"
     "assets/*.js",
     "assets/*.css",
     "assets/*.html",
+    "templates/*.html",
 ]
 
 [tool.pytest.ini_options]

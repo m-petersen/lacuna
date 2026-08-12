@@ -43,6 +43,17 @@ class TestTable:
         html = render(pd_obj, "table", Style(), semantic="load")
         assert "<script>alert" not in html
 
+    def test_stat_semantic_sorts_by_magnitude(self):
+        pd_obj = ParcelData(name="stats", data={"a": -5.0, "b": 0.3})
+        html = render(pd_obj, "table", Style(), semantic="stat")
+        assert html.index("a") < html.index("b")
+        assert "neg" in html  # negative value gets the neg bar class
+
+    def test_nan_value_zero_width(self):
+        pd_obj = ParcelData(name="stats", data={"a": float("nan"), "b": 2.0})
+        html = render(pd_obj, "table", Style(), semantic="stat")
+        assert "nan%" not in html
+
 
 class TestSurfaceUnsupportedAtlas:
     def test_unsupported_atlas_raises_unavailable(self, parcel_data, tmp_path):

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}lacuna report{% endblock %}</title>
+{% if force_inline_css or bundle %}
+<style>{{ inline_css }}</style>
+{% else %}
+<link rel="stylesheet" href="assets/report.css">
+{% endif %}
+</head>
+<body class="theme-{{ theme }}">
+<header class="site-header"><a class="brand" href="index.html">lacuna</a></header>
+<main>
+{% block content %}{% endblock %}
+</main>
+{% if include_scripts %}
+{% if bundle %}
+<script>{{ inline_niivue_js }}</script>
+<script>{{ inline_report_js }}</script>
+{% else %}
+<script src="assets/niivue.umd.js"></script>
+<script src="assets/report.js"></script>
+{% endif %}
+{% endif %}
+</body>
+</html>

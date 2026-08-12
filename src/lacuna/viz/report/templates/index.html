@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}lacuna report index{% endblock %}
+{% block content %}
+<h1>lacuna report</h1>
+<h2>Subjects</h2>
+<ul class="subject-list">
+{% for subject in subjects %}
+<li>
+  <a href="{{ subject_pages[subject] }}">
+  {% if thumbnails.get(subject) %}
+    <img class="thumb" src="{{ thumbnails[subject] }}" alt="{{ subject }} thumbnail">
+  {% else %}
+    <div class="thumb placeholder"></div>
+  {% endif %}
+    <span>{{ subject }}</span>
+  </a>
+</li>
+{% endfor %}
+</ul>
+{% if group_pages %}
+<h2>Statistics</h2>
+<ul class="group-list">
+{% for page in group_pages %}
+<li><a href="{{ page }}">{{ page }}</a></li>
+{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

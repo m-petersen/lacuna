@@ -1,0 +1,444 @@
+"""Build HTML reports from discovered lacuna outputs.
+
+Per-subject pages show the lesion mask and every discovered feature
+(voxel maps as slice mosaics + an interactive niivue panel; parcel
+outputs as an HTML table + an attempted surface figure). A cohort index
+links every subject page. Every renderer call goes through
+``_safe_render`` so a missing backend, an unmapped atlas, or an
+unexpected renderer bug degrades to an inline error card instead of
+crashing the whole report.
+
+Statistics group pages (per scaffold discovered by
+``discover_report_inputs``) and ``--bundle`` (self-contained,
+single-file reports with data embedded as base64) are implemented in
+``_build_group_page`` / the bundle branches below.
+"""
+
+from __future__ import annotations
+
+import base64
+import html
+import json
+import os
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import jinja2
+
+import lacuna.viz.renderers  # noqa: F401  (triggers renderer registration)
+from lacuna.core.data_types import ParcelData, VoxelMap
+from lacuna.viz.errors import RendererUnavailable
+from lacuna.viz.registry import render
+from lacuna.viz.report.discovery import ReportInputs, discover_report_inputs
+from lacuna.viz.style import Style
+
+_ASSETS = Path(__file__).parent / "assets"
+
+
+@dataclass
+class ReportResult:
+    """What a ``build_reports`` call produced."""
+
+    output_dir: Path
+    pages: list[Path] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def _env() -> jinja2.Environment:
+    return jinja2.Environment(
+        loader=jinja2.PackageLoader("lacuna.viz.report", "templates"),
+        autoescape=jinja2.select_autoescape(["html"]),
+    )
+
+
+def _safe_render(warnings: list[str], slot: str, fn, *args, **kwargs):
+    """Run a renderer; on failure return an error-card dict instead of raising."""
+    try:
+        return {"ok": True, "value": fn(*args, **kwargs)}
+    except RendererUnavailable as e:
+        warnings.append(f"{slot}: {e}")
+        return {"ok": False, "error": str(e)}
+    except Exception as e:  # a renderer bug must not kill the report
+        warnings.append(f"{slot}: unexpected renderer error: {e}")
+        return {"ok": False, "error": f"unexpected renderer error: {e}"}
+
+
+def _error_card(message: str) -> str:
+    return f'<div class="degraded">Error: {html.escape(str(message))}</div>'
+
+
+def _to_src(path: Path, reports_dir: Path, bundle: bool) -> str:
+    """Where an ``<img>`` tag should point: a data URI when bundling,
+    otherwise a path relative to ``reports_dir``."""
+    if bundle:
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        return f"data:image/png;base64,{encoded}"
+    return os.path.relpath(path, reports_dir).replace(os.sep, "/")
+
+
+def _static_figure(
+    container,
+    kind: str,
+    semantic: str,
+    *,
+    warnings: list[str],
+    slot: str,
+    style: Style,
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+    rel_dir: str,
+    filename: str,
+    **kwargs,
+) -> dict:
+    """Render a static PNG (slices/surface/heatmap) via ``_safe_render``.
+
+    Returns ``{"ok": True, "src": ...}`` (relative path or data URI) or
+    ``{"ok": False, "error": ...}``.
+    """
+    out_path = image_root / rel_dir / filename
+    result = _safe_render(
+        warnings,
+        slot,
+        render,
+        container,
+        kind,
+        style,
+        output_path=out_path,
+        semantic=semantic,
+        **kwargs,
+    )
+    if not result["ok"]:
+        return {"ok": False, "error": result["error"]}
+    return {"ok": True, "src": _to_src(result["value"], reports_dir, bundle)}
+
+
+def _img_html(fig: dict, alt: str) -> str:
+    if fig["ok"]:
+        return f'<img src="{html.escape(fig["src"])}" alt="{html.escape(alt)}">'
+    return _error_card(fig["error"])
+
+
+def _niivue_panel(
+    container,
+    semantic: str,
+    *,
+    warnings: list[str],
+    slot: str,
+    style: Style,
+    source_file: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> str:
+    """Build a ``.nv-panel`` div with the niivue config as JSON.
+
+    Uses a single-quoted HTML attribute so the JSON's own double quotes
+    do not need escaping (only literal ``'`` in the JSON is escaped).
+    """
+    if bundle:
+        encoded = base64.b64encode(Path(source_file).read_bytes()).decode("ascii")
+        data_ref = f"data:application/octet-stream;base64,{encoded}"
+    else:
+        data_ref = os.path.relpath(source_file, reports_dir).replace(os.sep, "/")
+
+    result = _safe_render(
+        warnings, slot, render, container, "niivue", style, data_ref=data_ref, semantic=semantic
+    )
+    if not result["ok"]:
+        return _error_card(result["error"])
+
+    config = result["value"]
+    if bundle:
+        # niivue sniffs the volume format from the name's extension; the
+        # data URI itself carries no filename.
+        for volume in config.get("volumes", []):
+            name = volume.get("name") or "volume"
+            if not name.endswith(".nii.gz"):
+                volume["name"] = f"{name}.nii.gz"
+
+    config_json = json.dumps(config).replace("'", "&#39;")
+    return (
+        f"<div class=\"nv-panel\" data-nv-config='{config_json}'>"
+        "<canvas></canvas>"
+        '<p class="nv-fallback" hidden>Interactive view unavailable when opened directly '
+        "from disk — serve this folder (e.g. python -m http.server) or regenerate with "
+        "--bundle.</p></div>"
+    )
+
+
+def _lesion_section(
+    subject_name: str,
+    lesion_mask: Path,
+    style: Style,
+    warnings: list[str],
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> tuple[dict, str | None]:
+    import nibabel as nib
+
+    img = nib.load(str(lesion_mask))
+    container = VoxelMap(
+        name="lesion", data=img, space="unknown", resolution=float(img.header.get_zooms()[0])
+    )
+    fig = _static_figure(
+        container,
+        "slices",
+        "lesion",
+        warnings=warnings,
+        slot=f"{subject_name}: lesion",
+        style=style,
+        image_root=image_root,
+        reports_dir=reports_dir,
+        bundle=bundle,
+        rel_dir=subject_name,
+        filename="lesion.png",
+    )
+    body = _img_html(fig, "lesion mask")
+    thumb = fig["src"] if fig["ok"] else None
+    return {"heading": "Lesion", "body_html": body}, thumb
+
+
+def _feature_section(
+    subject_name: str,
+    feature,
+    style: Style,
+    warnings: list[str],
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> tuple[dict, str | None]:
+    path, entities = feature.files[subject_name][0]
+    heading = f"{feature.analysis} / {feature.token}"
+    slot = f"{subject_name}: {feature.analysis}-{feature.token}"
+    thumb: str | None = None
+
+    if feature.kind == "voxel":
+        import nibabel as nib
+
+        img = nib.load(str(path))
+        container = VoxelMap(
+            name=f"{feature.analysis}-{feature.token}",
+            data=img,
+            space=entities.get("space", "unknown"),
+            resolution=float(img.header.get_zooms()[0]),
+        )
+        fig = _static_figure(
+            container,
+            "slices",
+            "stat",
+            warnings=warnings,
+            slot=f"{slot} slices",
+            style=style,
+            image_root=image_root,
+            reports_dir=reports_dir,
+            bundle=bundle,
+            rel_dir=subject_name,
+            filename=f"{feature.token}.png",
+        )
+        body = _img_html(fig, heading)
+        body += _niivue_panel(
+            container,
+            "stat",
+            warnings=warnings,
+            slot=f"{slot} niivue",
+            style=style,
+            source_file=path,
+            reports_dir=reports_dir,
+            bundle=bundle,
+        )
+        thumb = fig["src"] if fig["ok"] else None
+    else:  # parcel
+        import pandas as pd
+
+        df = pd.read_csv(path, sep="\t")
+        data = dict(zip(df["region"], df["value"], strict=True))
+        container = ParcelData(
+            name=f"{feature.analysis}-{feature.token}",
+            data=data,
+            parcel_names=[feature.token],
+            aggregation_method="percent",
+        )
+        table_result = _safe_render(
+            warnings, f"{slot} table", render, container, "table", style, semantic="load"
+        )
+        body = table_result["value"] if table_result["ok"] else _error_card(table_result["error"])
+
+        fig = _static_figure(
+            container,
+            "surface",
+            "load",
+            warnings=warnings,
+            slot=f"{slot} surface",
+            style=style,
+            image_root=image_root,
+            reports_dir=reports_dir,
+            bundle=bundle,
+            rel_dir=subject_name,
+            filename=f"{feature.token}_surface.png",
+            atlas_name=feature.token,
+        )
+        body += _img_html(fig, f"{heading} surface")
+        thumb = fig["src"] if fig["ok"] else None
+
+    return {"heading": heading, "body_html": body}, thumb
+
+
+def _bundle_assets() -> dict[str, str]:
+    return {
+        "inline_css": (_ASSETS / "report.css").read_text(),
+        "inline_niivue_js": (_ASSETS / "niivue.umd.js").read_text(),
+        "inline_report_js": (_ASSETS / "report.js").read_text(),
+    }
+
+
+def build_reports(
+    root: str | Path,
+    *,
+    output_dir: str | Path | None = None,
+    bundle: bool = False,
+    style: Style | None = None,
+    subjects: list[str] | None = None,
+    overwrite: bool = False,
+) -> ReportResult:
+    """Build subject, index, and statistics group HTML reports.
+
+    Parameters
+    ----------
+    root:
+        A lacuna derivatives directory (``sub-*/`` outputs and/or
+        statistics scaffolds).
+    output_dir:
+        Where to write reports; defaults to ``<root>/reports``.
+    bundle:
+        If True, emit self-contained ``*_report.bundle.html`` pages with
+        every asset (CSS, JS, niivue volumes) inlined as data URIs —
+        shareable as a single file, no ``assets/`` directory needed.
+    style:
+        Rendering conventions (theme, colormaps, ...); defaults to
+        ``Style()``.
+    subjects:
+        If given, only build pages for these subject IDs (e.g.
+        ``["sub-01"]``); others are skipped entirely.
+    overwrite:
+        If False (default), an existing page is left untouched (with a
+        warning); if True, it is rebuilt.
+    """
+    root = Path(root)
+    style = style or Style()
+    inputs: ReportInputs = discover_report_inputs(root)
+
+    reports_dir = Path(output_dir) if output_dir else root / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    assets_dir = reports_dir / "assets"
+
+    warnings: list[str] = []
+    pages: list[Path] = []
+    env = _env()
+
+    bundle_ctx = _bundle_assets() if bundle else {}
+    # index.html is never a bundle deliverable itself, but it should
+    # render correctly regardless of whether assets/ was populated this
+    # run, so it always carries its own (small) inline stylesheet.
+    index_css = bundle_ctx.get("inline_css") or (_ASSETS / "report.css").read_text()
+
+    if not bundle:
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        for asset_name in ("report.css", "report.js", "niivue.umd.js"):
+            shutil.copyfile(_ASSETS / asset_name, assets_dir / asset_name)
+
+    subject_filter = set(subjects) if subjects else None
+    suffix = ".bundle.html" if bundle else ".html"
+    thumbnails: dict[str, str | None] = {}
+    subject_pages: dict[str, str] = {}
+
+    for subject_name, subj in sorted(inputs.subjects.items()):
+        if subject_filter and subject_name not in subject_filter:
+            continue
+
+        page_name = f"{subject_name}_report{suffix}"
+        subject_pages[subject_name] = page_name
+        page_path = reports_dir / page_name
+        if page_path.exists() and not overwrite:
+            warnings.append(
+                f"{subject_name}: {page_name} already exists, skipped (--overwrite to rebuild)"
+            )
+            pages.append(page_path)
+            continue
+
+        sections: list[dict] = []
+        thumb: str | None = None
+
+        if subj.lesion_mask is not None:
+            section, sec_thumb = _lesion_section(
+                subject_name, subj.lesion_mask, style, warnings, assets_dir, reports_dir, bundle
+            )
+            sections.append(section)
+            thumb = thumb or sec_thumb
+
+        for feature in subj.features:
+            section, sec_thumb = _feature_section(
+                subject_name, feature, style, warnings, assets_dir, reports_dir, bundle
+            )
+            sections.append(section)
+            thumb = thumb or sec_thumb
+
+        page_html = env.get_template("subject.html").render(
+            subject=subject_name,
+            sections=sections,
+            theme=style.theme,
+            bundle=bundle,
+            include_scripts=True,
+            force_inline_css=False,
+            **bundle_ctx,
+        )
+        page_path.write_text(page_html)
+        pages.append(page_path)
+        thumbnails[subject_name] = thumb
+
+    group_page_names: list[str] = []
+    for run in inputs.statistics_runs:
+        group_page = _build_group_page(
+            run, env, reports_dir, style, warnings, bundle, overwrite, assets_dir, bundle_ctx
+        )
+        if group_page is not None:
+            pages.append(group_page)
+            group_page_names.append(group_page.name)
+
+    index_html = env.get_template("index.html").render(
+        subjects=sorted(subject_pages),
+        subject_pages=subject_pages,
+        thumbnails=thumbnails,
+        group_pages=group_page_names,
+        theme=style.theme,
+        bundle=False,
+        include_scripts=False,
+        force_inline_css=True,
+        inline_css=index_css,
+    )
+    index_path = reports_dir / "index.html"
+    index_path.write_text(index_html)
+    pages.append(index_path)
+
+    return ReportResult(output_dir=reports_dir, pages=pages, warnings=warnings)
+
+
+def _build_group_page(
+    run,
+    env: jinja2.Environment,
+    reports_dir: Path,
+    style: Style,
+    warnings: list[str],
+    bundle: bool,
+    overwrite: bool,
+    assets_dir: Path,
+    bundle_ctx: dict[str, str],
+) -> Path | None:
+    """Build the group report page for one statistics scaffold.
+
+    Implemented in full in the 7c sub-commit (vectorstats annotated
+    table + mrclusterstats cluster maps); see
+    ``docs/superpowers/plans/2026-08-11-viz-reports.md`` Task 7 Step 5.
+    """
+    raise NotImplementedError("group pages are implemented in 7c")

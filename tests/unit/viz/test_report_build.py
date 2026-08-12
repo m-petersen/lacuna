@@ -31,3 +31,54 @@ class TestDiscovery:
         (tmp_path / "empty").mkdir()
         with pytest.raises(VizError, match="[Nn]o renderable"):
             discover_report_inputs(tmp_path / "empty")
+
+
+class TestBuildReports:
+    def test_subject_and_index_pages(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        result = build_reports(derivatives)
+        reports = derivatives / "reports"
+        assert (reports / "index.html").is_file()
+        assert (reports / "sub-01_report.html").is_file()
+        html = (reports / "sub-01_report.html").read_text()
+        assert "fnm" in html and "fd" in html  # one section per analysis
+        assert "parcel-table" in html  # fd table rendered
+        assert "data-nv-config" in html  # niivue panel present
+        assert (reports / "assets" / "report.css").is_file()
+        assert (reports / "assets" / "niivue.umd.js").is_file()
+        assert result.warnings is not None  # list, possibly empty
+
+    def test_index_links_subjects(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        index = (derivatives / "reports" / "index.html").read_text()
+        assert "sub-01_report.html" in index and "sub-02_report.html" in index
+
+    def test_renderer_failure_becomes_error_card(self, derivatives, monkeypatch):
+        from lacuna.core.data_types import VoxelMap
+        from lacuna.viz import registry as reg
+        from lacuna.viz.errors import RendererUnavailable
+        from lacuna.viz.report import build as build_mod
+
+        def boom(*a, **k):
+            raise RendererUnavailable("no GL for testing")
+
+        monkeypatch.setitem(reg._REGISTRY, (VoxelMap, "slices"), boom)
+
+        result = build_mod.build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "no GL for testing" in html  # degradation card, not a crash
+        assert any("no GL" in w for w in result.warnings)
+
+    def test_relative_references_resolve(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        # niivue volume URLs are relative to reports/ and the files exist
+        import re
+
+        for match in re.findall(r'"url": "([^"]+)"', html):
+            assert (derivatives / "reports" / match).resolve().is_file()
