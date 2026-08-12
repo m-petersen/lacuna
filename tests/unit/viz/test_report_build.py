@@ -87,6 +87,63 @@ class TestBuildReports:
         for match in re.findall(r'"url": "([^"]+)"', html):
             assert (derivatives / "reports" / match).resolve().is_file()
 
+    def test_incremental_rebuild_keeps_thumbnails(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        first_index = (derivatives / "reports" / "index.html").read_text()
+        first_thumb_count = first_index.count('<img class="thumb"')
+
+        # second run without overwrite: every subject page is skipped, but
+        # the index is always rewritten — thumbnails must survive.
+        build_reports(derivatives)
+        second_index = (derivatives / "reports" / "index.html").read_text()
+        second_thumb_count = second_index.count('<img class="thumb"')
+
+        assert first_thumb_count > 0
+        assert second_thumb_count == first_thumb_count
+
+    def test_niivue_config_ampersand_round_trips(self, tmp_path):
+        # A literal "&" in a referenced file path must survive the
+        # data-nv-config HTML attribute round trip (escape order matters:
+        # '&' before "'", else "&#39;" gets corrupted into "&amp;#39;").
+        import html as html_mod
+        import os
+        import re
+
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.core.data_types import VoxelMap
+        from lacuna.viz.report.build import _niivue_panel
+        from lacuna.viz.style import Style
+
+        img = nib.Nifti1Image(np.zeros((3, 3, 3), dtype="float32"), AFFINE)
+        container = VoxelMap(name="v", data=img, space="MNI152NLin6Asym", resolution=2.0)
+
+        source = tmp_path / "sub-01" / "anat" / "sub-01_desc-a&b_statmap.nii.gz"
+        source.parent.mkdir(parents=True)
+        nib.save(img, source)
+        reports_dir = tmp_path / "reports"
+        reports_dir.mkdir()
+
+        panel_html = _niivue_panel(
+            container,
+            "stat",
+            warnings=[],
+            slot="test",
+            style=Style(),
+            source_file=source,
+            reports_dir=reports_dir,
+            bundle=False,
+        )
+        match = re.search(r"data-nv-config='([^']*)'", panel_html)
+        assert match is not None
+        config = json.loads(html_mod.unescape(match.group(1)))
+        expected_url = os.path.relpath(source, reports_dir).replace(os.sep, "/")
+        assert config["volumes"][0]["url"] == expected_url
+        assert "&" in expected_url  # sanity: the test actually exercises escaping
+
 
 class TestGroupReports:
     def test_vectorstats_group_page(self, derivatives, stats_scaffold):

@@ -158,7 +158,11 @@ def _niivue_panel(
             if not name.endswith(".nii.gz"):
                 volume["name"] = f"{name}.nii.gz"
 
-    config_json = json.dumps(config).replace("'", "&#39;")
+    # Escape & before ' — escaping ' first would re-escape the literal
+    # "&" inside "&#39;" into "&amp;#39;", corrupting the entity. Browsers
+    # also decode legacy semicolon-less entities inside attribute values,
+    # so any literal "&" in a URL must be escaped regardless.
+    config_json = json.dumps(config).replace("&", "&amp;").replace("'", "&#39;")
     return (
         f"<div class=\"nv-panel\" data-nv-config='{config_json}'>"
         "<canvas></canvas>"
@@ -179,9 +183,15 @@ def _lesion_section(
 ) -> tuple[dict, str | None]:
     import nibabel as nib
 
+    from lacuna.io.bids import _parse_bids_filename
+
+    entities = _parse_bids_filename(lesion_mask.name)
     img = nib.load(str(lesion_mask))
     container = VoxelMap(
-        name="lesion", data=img, space="unknown", resolution=float(img.header.get_zooms()[0])
+        name="lesion",
+        data=img,
+        space=entities.get("space", "unknown"),
+        resolution=float(img.header.get_zooms()[0]),
     )
     fig = _static_figure(
         container,
@@ -286,6 +296,25 @@ def _feature_section(
     return {"heading": heading, "body_html": body}, thumb
 
 
+def _existing_thumbnail(assets_dir: Path, reports_dir: Path, subject_name: str) -> str | None:
+    """Recover a thumbnail for a subject whose page was skipped on an
+    incremental rebuild (``overwrite=False``) from previously rendered
+    PNGs under ``reports/assets/<subject>/`` — prefers ``lesion.png``,
+    else the first PNG in sorted order. Returns None if nothing was
+    rendered for this subject before (e.g. bundle mode, which never
+    keeps PNGs on disk)."""
+    subject_dir = assets_dir / subject_name
+    if not subject_dir.is_dir():
+        return None
+    lesion = subject_dir / "lesion.png"
+    if lesion.is_file():
+        return os.path.relpath(lesion, reports_dir).replace(os.sep, "/")
+    pngs = sorted(subject_dir.glob("*.png"))
+    if not pngs:
+        return None
+    return os.path.relpath(pngs[0], reports_dir).replace(os.sep, "/")
+
+
 def _bundle_assets() -> dict[str, str]:
     return {
         "inline_css": (_ASSETS / "report.css").read_text(),
@@ -374,6 +403,9 @@ def build_reports(
                     f"{subject_name}: {page_name} already exists, skipped (--overwrite to rebuild)"
                 )
                 pages.append(page_path)
+                thumbnails[subject_name] = (
+                    None if bundle else _existing_thumbnail(assets_dir, reports_dir, subject_name)
+                )
                 continue
 
             sections: list[dict] = []
@@ -443,6 +475,10 @@ def _render_group_vectorstats_table(df) -> str:
 
     numeric_cols = [c for c in df.columns if c != "index" and pd.api.types.is_numeric_dtype(df[c])]
     pvalue_cols = [c for c in numeric_cols if "pvalue" in c.lower()]
+    # "1mpvalue" columns are 1-p (FWE), so a low value means *less*
+    # significant — inverted from plain pvalue columns. Only plain
+    # pvalue columns drive the <0.05 significance flag.
+    sig_pvalue_cols = [c for c in pvalue_cols if "1mpvalue" not in c.lower()]
     sort_col = pvalue_cols[0] if pvalue_cols else (numeric_cols[0] if numeric_cols else None)
     if sort_col is not None:
         df = df.sort_values(sort_col, ascending=True)
@@ -452,7 +488,7 @@ def _render_group_vectorstats_table(df) -> str:
 
     rows = []
     for _, row in df.iterrows():
-        is_sig = any(pd.notna(row[c]) and row[c] < 0.05 for c in pvalue_cols)
+        is_sig = any(pd.notna(row[c]) and row[c] < 0.05 for c in sig_pvalue_cols)
         row_class = " class='sig'" if is_sig else ""
         cells = [f"<td>{html.escape(str(row[label_col]))}</td>"]
         for col in numeric_cols:
