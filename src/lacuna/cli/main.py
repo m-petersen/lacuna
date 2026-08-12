@@ -272,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
         return _handle_prepare_command(args)
     elif args.command == "statistics":
         return _handle_statistics_command(args)
+    elif args.command == "report":
+        return _handle_report_command(args)
     elif args.command == "tutorial":
         return _handle_tutorial_command(args)
     elif args.command == "check":
@@ -600,6 +602,13 @@ def _handle_statistics_command(args: Namespace) -> int:
     from lacuna.cli.statistics import handle_statistics_command
 
     return handle_statistics_command(args)
+
+
+def _handle_report_command(args: Namespace) -> int:
+    """Handle the report command (delegates to lacuna.cli.report)."""
+    from lacuna.cli.report import handle_report_command
+
+    return handle_report_command(args)
 
 
 def _handle_bidsify_command(args: Namespace) -> int:
@@ -1654,6 +1663,7 @@ def _run_analysis_workflow(config: RunConfig) -> int:
         if result == EXIT_SUCCESS:
             logger.info(f"Results saved to: {config.output_dir}")
             logger.info("Lacuna CLI completed successfully")
+            print(f"Next: lacuna report {config.output_dir}")
 
         return result
 

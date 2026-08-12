@@ -64,7 +64,8 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
             "  info      Display available resources (atlases, connectomes)\n"
             "  tutorial  Setup tutorial data for learning Lacuna\n"
             "  check     Validate inputs and check output completeness\n"
-            "  statistics  Group-level permutation statistics on outputs (MRtrix3)\n\n"
+            "  statistics  Group-level permutation statistics on outputs (MRtrix3)\n"
+            "  report     Build HTML reports from outputs\n\n"
             "Examples:\n"
             "  lacuna tutorial ./my_tutorial\n"
             "  lacuna bidsify /raw /bids --space MNI152NLin6Asym\n"
@@ -74,6 +75,7 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
             "  lacuna collect /output\n"
             "  lacuna info atlases\n"
             "  lacuna statistics /output fnm tmap /stats --design design.tsv --contrasts contrasts.txt\n"
+            "  lacuna report /output\n"
         ),
     )
 
@@ -101,6 +103,7 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
     _build_tutorial_parser(subparsers)
     _build_check_parser(subparsers)
     _build_statistics_parser(subparsers)
+    _build_report_parser(subparsers)
 
     return parser
 
@@ -1513,6 +1516,69 @@ def _build_statistics_parser(subparsers) -> None:
         help="Rebuild an existing scaffold and overwrite existing MRtrix outputs",
     )
     g_other.add_argument(
+        "-v",
+        "--verbose",
+        dest="verbose_count",
+        action="count",
+        default=0,
+        help="Increase verbosity (-v=INFO, -vv=DEBUG)",
+    )
+
+
+def _build_report_parser(subparsers) -> None:
+    """Add the top-level `report` subcommand parser."""
+    report_parser = subparsers.add_parser(
+        "report",
+        help="Build HTML reports from lacuna outputs (subject, cohort, statistics)",
+        description=(
+            "Generate HTML reports from a lacuna output directory: one page per\n"
+            "subject, a cohort index, and one page per statistics run found.\n"
+            "Static figures embedded; interactive views via niivue.\n\n"
+            "Requires the viz extra: pip install 'lacuna[viz]'\n\n"
+            "Examples:\n"
+            "  lacuna report /output\n"
+            "  lacuna report /output --bundle          # single-file shareable reports\n"
+            "  lacuna report /output --participant-label 001 002\n"
+        ),
+        formatter_class=RawDescriptionHelpFormatter,
+    )
+    report_parser.add_argument(
+        "derivatives_dir",
+        type=Path,
+        help="Directory with lacuna outputs (sub-* folders and/or statistics scaffolds)",
+    )
+    report_parser.add_argument(
+        "--output",
+        "-o",
+        type=Path,
+        metavar="DIR",
+        help="Report output directory (default: <derivatives_dir>/reports)",
+    )
+    report_parser.add_argument(
+        "--bundle",
+        action="store_true",
+        help="Emit self-contained single-file reports (data embedded; larger files)",
+    )
+    report_parser.add_argument(
+        "--participant-label",
+        "--participant_label",
+        nargs="+",
+        type=_drop_sub,
+        metavar="LABEL",
+        help="Only build reports for these subjects (without sub- prefix)",
+    )
+    report_parser.add_argument(
+        "--theme",
+        choices=["light", "dark"],
+        default="light",
+        help="Report color theme (default: light)",
+    )
+    report_parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Rebuild existing report pages",
+    )
+    report_parser.add_argument(
         "-v",
         "--verbose",
         dest="verbose_count",
