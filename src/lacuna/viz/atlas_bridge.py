@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from lacuna.viz.errors import RendererUnavailable
 
@@ -53,7 +54,7 @@ class AtlasMapping:
     """
 
     yabplot_atlas: str
-    category: str
+    category: Literal["cortical", "subcortical"]
     transform: Callable[[str], str]
 
 

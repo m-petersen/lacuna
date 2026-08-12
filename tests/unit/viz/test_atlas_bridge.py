@@ -69,6 +69,7 @@ class TestSupportedListing:
         assert "tian2020parcels16" in listed
         assert listed == sorted(listed)
 
+    @pytest.mark.requires_network
     def test_labels_match_yabplot_exactly(self):
         """Every mapped lacuna label must transform into a valid yabplot region."""
         yabplot = pytest.importorskip("yabplot")
