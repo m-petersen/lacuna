@@ -16,6 +16,12 @@ While Lacuna is in alpha, minor releases may include breaking changes.
   (`lacuna statistics <dir>`), design-TSV-driven subject selection,
   MRtrix-ready scaffold directories (`--prepare-only`), and parcel
   results annotated with region names.
+- **`lacuna report`**: HTML reports from lacuna outputs — per-subject
+  pages, a cohort index, and group pages for statistics runs; static
+  figures via yabplot (3-D surfaces/parcels) and nilearn (slice
+  mosaics), interactive volume viewing via embedded niivue;
+  `--bundle` produces single-file shareable reports. Requires the new
+  `lacuna[viz]` extra.
 
 ## [0.1.0] - 2026-06-12
 
