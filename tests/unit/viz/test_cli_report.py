@@ -16,9 +16,12 @@ class TestReportCommand:
         assert "reports" in out
 
     def test_warnings_reported_but_exit_zero(self, derivatives, capsys):
-        # yabplot surface renderers will typically degrade in CI — exit stays 0
+        # yabplot surface renderers typically degrade in CI (the testatlas
+        # fixture isn't a real yabplot atlas) — a "note:" line is printed
+        # but the command still exits 0.
         exit_code = main(["report", str(derivatives)])
         assert exit_code == 0
+        assert "note:" in capsys.readouterr().out
 
     def test_missing_dir_errors(self, tmp_path, capsys):
         exit_code = main(["report", str(tmp_path / "nope")])
@@ -32,7 +35,7 @@ class TestReportCommand:
 
 
 class TestStatisticsHint:
-    def test_statistics_prints_report_hint(self, derivatives, tmp_path, capsys, monkeypatch):
+    def test_statistics_prints_report_hint(self, derivatives, tmp_path, capsys):
         import pandas as pd
 
         design = tmp_path / "d.tsv"

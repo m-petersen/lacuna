@@ -11,7 +11,7 @@
 {% endif %}
 </head>
 <body class="theme-{{ theme }}">
-<header class="site-header"><a class="brand" href="index.html">lacuna</a></header>
+<header class="site-header">{% if bundle %}<span class="brand">lacuna</span>{% else %}<a class="brand" href="index.html">lacuna</a>{% endif %}</header>
 <main>
 {% block content %}{% endblock %}
 </main>

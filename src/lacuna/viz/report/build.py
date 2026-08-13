@@ -167,8 +167,8 @@ def _niivue_panel(
         f"<div class=\"nv-panel\" data-nv-config='{config_json}'>"
         "<canvas></canvas>"
         '<p class="nv-fallback" hidden>Interactive view unavailable when opened directly '
-        "from disk — serve this folder (e.g. python -m http.server) or regenerate with "
-        "--bundle.</p></div>"
+        "from disk — serve the output directory (e.g. python -m http.server from the "
+        "derivatives root) or regenerate with --bundle.</p></div>"
     )
 
 
