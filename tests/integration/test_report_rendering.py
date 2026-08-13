@@ -63,6 +63,20 @@ def test_end_to_end_report_generation(full_tree):
             assert (reports / src).is_file(), f"{page.name} references missing {src}"
 
 
+def test_report_js_awaits_attach_and_marks_loaded(full_tree):
+    # niivue 0.45's attachToCanvas is async: it must be awaited before
+    # loadVolumes or panels hang on the loading screen forever. Success
+    # is marked with data-nv-loaded="1" (headless browsers can't capture
+    # WebGL pixels, so DOM-marker assertions are the verification hook).
+    assert main(["report", str(full_tree)]) == 0
+    report_js = (full_tree / "reports" / "assets" / "report.js").read_text()
+    assert "await nv.attachToCanvas" in report_js
+    assert "await nv.loadVolumes" in report_js
+    assert report_js.index("await nv.attachToCanvas") < report_js.index("await nv.loadVolumes")
+    assert 'nvLoaded = "1"' in report_js
+    assert "setTimeout" in report_js  # watchdog fallback
+
+
 def test_bundle_report_has_no_local_references(full_tree):
     assert main(["report", str(full_tree), "--bundle", "--overwrite"]) == 0
     bundle = full_tree / "reports" / "sub-01_report.bundle.html"

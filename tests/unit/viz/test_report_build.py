@@ -144,6 +144,21 @@ class TestBuildReports:
         assert config["volumes"][0]["url"] == expected_url
         assert "&" in expected_url  # sanity: the test actually exercises escaping
 
+    def test_niivue_volume_names_carry_nifti_extension(self, derivatives):
+        # niivue 0.45 sniffs the volume format from getFileExt(name || url):
+        # the name wins over the url, and an extensionless name makes
+        # loadVolumes throw ("p is undefined") — panels then never render.
+        # So volume names need the .nii.gz suffix in reference mode too.
+        import re
+
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        names = re.findall(r'"name": "([^"]+)"', html)
+        assert names, "no niivue volume names found"
+        assert all(name.endswith(".nii.gz") for name in names), names
+
     def test_partial_rebuild_keeps_all_subjects_in_index(self, derivatives):
         from lacuna.viz.report.build import build_reports
 
@@ -195,6 +210,112 @@ class TestBuildReports:
         build_reports(root)
         html = (root / "reports" / "sub-01_report.html").read_text()
         assert '"colormap": "redyell"' in html  # load semantic, not stat
+
+    def test_fnm_pvalue_map_uses_pvalue_semantic(self, tmp_path):
+        # FNM writes p-map descs "pmap"/"pfdrmap"/"pfdrthresholdmap"; they
+        # must get the sequential pvalue colormap, not the diverging stat
+        # (red/blue) one.
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.viz.report.build import build_reports
+
+        root = tmp_path / "derivatives"
+        anat = root / "sub-01" / "anat"
+        anat.mkdir(parents=True)
+        rng = np.random.default_rng(0)
+        nib.save(
+            nib.Nifti1Image(rng.random((5, 5, 5)).astype("float32"), AFFINE),
+            anat / "sub-01_space-MNI152NLin6Asym_method-fnm_desc-pfdrmap_statmap.nii.gz",
+        )
+
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        assert '"colormap": "magma"' in html  # pvalue semantic, not blue2red
+        assert '"colormap": "blue2red"' not in html
+
+    def test_voxel_semantic_heuristic(self):
+        from lacuna.viz.report.build import _voxel_semantic
+
+        assert _voxel_semantic("tmap") == "stat"
+        assert _voxel_semantic("disconnectionpct") == "load"
+        # pvalue tokens win even over load keywords
+        for desc in ("pmap", "pfdrmap", "pfdrthresholdmap", "1mpvalue", "pvaluepct"):
+            assert _voxel_semantic(desc) == "pvalue", desc
+
+    def test_parcel_section_is_table_only(self, derivatives):
+        # The report no longer attempts the yabplot parcel surface (and so
+        # never emits its degradation card); the table alone is the section.
+        from lacuna.viz.report.build import build_reports
+
+        result = build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "parcel-table" in html
+        assert "_surface.png" not in html
+        assert not any("surface" in w for w in result.warnings)
+
+    def test_parcel_table_truncated_with_tsv_link(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        from .conftest import write_parcelstats
+
+        root = tmp_path / "derivatives"
+        regions = [f"region{i:02d}" for i in range(20)]
+        write_parcelstats(
+            root / "sub-01" / "anat" / "sub-01_atlas-testatlas_method-fd_parcelstats.tsv",
+            regions=regions,
+        )
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        assert html.count("<tr><td>region") == 15  # top 15 rows only
+        assert "showing top 15 of 20 regions" in html
+        assert "parcelstats.tsv" in html  # relative href to the source TSV
+        import re
+
+        match = re.search(r'href="([^"]*parcelstats\.tsv)"', html)
+        assert match is not None
+        assert (root / "reports" / match.group(1)).resolve().is_file()
+
+    def test_parcel_table_truncation_note_has_no_link_in_bundle(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        from .conftest import write_parcelstats
+
+        root = tmp_path / "derivatives"
+        regions = [f"region{i:02d}" for i in range(20)]
+        write_parcelstats(
+            root / "sub-01" / "anat" / "sub-01_atlas-testatlas_method-fd_parcelstats.tsv",
+            regions=regions,
+        )
+        build_reports(root, bundle=True)
+        html = (root / "reports" / "sub-01_report.bundle.html").read_text()
+        assert "showing top 15 of 20 regions" in html
+        assert 'href="../sub-01' not in html  # self-contained: no file link
+
+    def test_parcel_table_not_truncated_when_small(self, derivatives):
+        # 3 regions <= 15: full table, no truncation note
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "showing top" not in html
+
+    def test_lesion_section_uses_binary_semantic(self, derivatives, monkeypatch):
+        from lacuna.core.data_types import VoxelMap
+        from lacuna.viz import registry as reg
+        from lacuna.viz.report.build import build_reports
+
+        seen = {}
+        real = reg._REGISTRY[(VoxelMap, "slices")]
+
+        def spy(container, style, **kwargs):
+            if container.name == "lesion":
+                seen["semantic"] = kwargs.get("semantic")
+            return real(container, style, **kwargs)
+
+        monkeypatch.setitem(reg._REGISTRY, (VoxelMap, "slices"), spy)
+        build_reports(derivatives)
+        assert seen["semantic"] == "binary"
 
 
 class TestGroupReports:

@@ -16,9 +16,10 @@ class TestReportCommand:
         assert "reports" in out
 
     def test_warnings_reported_but_exit_zero(self, derivatives, capsys):
-        # yabplot surface renderers typically degrade in CI (the testatlas
-        # fixture isn't a real yabplot atlas) — a "note:" line is printed
-        # but the command still exits 0.
+        # A section-level failure (here: a corrupt NIfTI) prints a "note:"
+        # line but the command still exits 0.
+        bad_file = next((derivatives / "sub-01").rglob("*_statmap.nii.gz"))
+        bad_file.write_bytes(b"not a real nifti file")
         exit_code = main(["report", str(derivatives)])
         assert exit_code == 0
         assert "note:" in capsys.readouterr().out

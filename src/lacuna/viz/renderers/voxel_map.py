@@ -25,9 +25,14 @@ from lacuna.viz.style import Style, semantic_cmap, value_range
 # unlike "winter" which is a blue-only sequential map that never
 # reaches red). "redyell" (red -> orange -> yellow) is the closest
 # sequential match to YlOrRd's hue family, unlike "warm" which only
-# spans orange -> yellow and never reaches red.
+# spans orange -> yellow and never reaches red. "magma" exists in the
+# vendored bundle and matches the matplotlib pvalue family (magma_r),
+# keeping significance maps visually distinct from load maps. Binary
+# masks use "gray" (black -> white).
 _NIIVUE_CMAPS = {
     "stat": "blue2red",
+    "pvalue": "magma",
+    "binary": "gray",
 }
 _NIIVUE_CMAP_DEFAULT = "redyell"
 
@@ -56,6 +61,17 @@ def render_slices(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     data = np.asarray(container.data.dataobj)
     lo, hi = value_range(data, signed=_signed(semantic))
+    cmap = semantic_cmap(semantic)
+    vmin = None
+    if cmap == "lacuna_binary":
+        # binary masks: custom dark-gray -> white map (matplotlib has no
+        # built-in equivalent; semantic_cmap returns a sentinel name) with
+        # a fixed 0..1 range so the mask always reads as white on the
+        # anatomical background.
+        from matplotlib.colors import LinearSegmentedColormap
+
+        cmap = LinearSegmentedColormap.from_list("lacuna_binary", ["#404040", "#FFFFFF"])
+        vmin, hi = 0.0, 1.0
     # nilearn's colorbar tick formatter (get_cbar_ticks) runs its rounding
     # lambda through np.vectorize, whose otype-probing machinery spuriously
     # raises an "invalid value encountered" FPE flag on this numpy version
@@ -68,11 +84,14 @@ def render_slices(
             container.data,
             display_mode=style.slice_display_mode,
             cut_coords=style.slice_cuts,
-            cmap=semantic_cmap(semantic),
+            cmap=cmap,
+            vmin=vmin,
             vmax=hi,
             threshold=threshold,
             colorbar=True,
-            title=title or container.name,
+            # no title by default: in reports the HTML section heading
+            # already names the map, and nilearn's title bar duplicates it
+            title=title,
             black_bg=style.theme == "dark",
             annotate=True,
         )

@@ -12,11 +12,14 @@ from dataclasses import dataclass, field
 import numpy as np
 
 # what the data means -> colormap. Keys are semantics, not analyses.
+# "binary" maps to a sentinel name: matplotlib has no built-in dark-gray ->
+# white map, so the voxel renderer builds the actual colormap object from
+# this name (LinearSegmentedColormap "#404040" -> "#FFFFFF").
 _SEMANTIC_CMAPS = {
     "stat": "RdBu_r",  # signed statistics: t, Z, effect size, correlation
     "load": "YlOrRd",  # non-negative loads: disconnection %, overlap %, TDI
     "pvalue": "magma_r",  # significance maps (1-p or p)
-    "lesion": "autumn",  # binary lesion overlays
+    "binary": "lacuna_binary",  # binary masks (lesions)
 }
 
 
@@ -38,7 +41,7 @@ class Style:
 
 
 def semantic_cmap(semantic: str) -> str:
-    """Colormap for a data semantic ('stat', 'load', 'pvalue', 'lesion')."""
+    """Colormap for a data semantic ('stat', 'load', 'pvalue', 'binary')."""
     return _SEMANTIC_CMAPS[semantic]
 
 

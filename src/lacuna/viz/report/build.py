@@ -2,7 +2,7 @@
 
 Per-subject pages show the lesion mask and every discovered feature
 (voxel maps as slice mosaics + an interactive niivue panel; parcel
-outputs as an HTML table + an attempted surface figure). A cohort index
+outputs as a compact top-N HTML table). A cohort index
 links every subject page. Every renderer call goes through
 ``_safe_render`` so a missing backend, an unmapped atlas, or an
 unexpected renderer bug degrades to an inline error card instead of
@@ -36,6 +36,10 @@ from lacuna.viz.report.discovery import ReportInputs, discover_report_inputs
 from lacuna.viz.style import Style
 
 _ASSETS = Path(__file__).parent / "assets"
+
+# parcel/ROI report sections stay compact: top-N table rows, with a note
+# pointing at the full TSV when truncated
+_PARCEL_TABLE_TOP_N = 15
 
 
 @dataclass
@@ -151,13 +155,14 @@ def _niivue_panel(
         return _error_card(result["error"])
 
     config = result["value"]
-    if bundle:
-        # niivue sniffs the volume format from the name's extension; the
-        # data URI itself carries no filename.
-        for volume in config.get("volumes", []):
-            name = volume.get("name") or "volume"
-            if not name.endswith(".nii.gz"):
-                volume["name"] = f"{name}.nii.gz"
+    # niivue 0.45 sniffs the volume format from getFileExt(name || url) —
+    # the NAME wins over the URL, and an extensionless name makes its
+    # regex capture undefined and loadVolumes throw. So every volume name
+    # needs the .nii.gz suffix in BOTH modes, not just for data URIs.
+    for volume in config.get("volumes", []):
+        name = volume.get("name") or "volume"
+        if not name.endswith(".nii.gz"):
+            volume["name"] = f"{name}.nii.gz"
 
     # Escape & before ' — escaping ' first would re-escape the literal
     # "&" inside "&#39;" into "&amp;#39;", corrupting the entity. Browsers
@@ -175,10 +180,16 @@ def _niivue_panel(
 
 def _voxel_semantic(desc: str | None) -> str:
     """Colormap semantic for a voxel map based on its ``desc``/feature
-    token. Non-negative maps (disconnection percentages, overlap, TDI)
-    get the sequential "load" semantic; everything else (t/Z-stats,
-    effect sizes, ...) gets the diverging "stat" semantic."""
+    token. Significance maps (FNM writes descs "pmap"/"pfdrmap"/
+    "pfdrthresholdmap"; mrclusterstats writes "1mpvalue") get the
+    sequential "pvalue" semantic — checked first so a p-map never falls
+    through to the diverging red/blue stat colors. Non-negative maps
+    (disconnection percentages, overlap, TDI) get the sequential "load"
+    semantic; everything else (t/Z-stats, effect sizes, ...) gets the
+    diverging "stat" semantic."""
     desc_lower = (desc or "").lower()
+    if any(token in desc_lower for token in ("pval", "pmap", "pfdr", "1mp")):
+        return "pvalue"
     if any(token in desc_lower for token in ("disconnection", "tdi", "overlap", "pct")):
         return "load"
     return "stat"
@@ -219,7 +230,7 @@ def _lesion_section(
     fig = _static_figure(
         container,
         "slices",
-        "lesion",
+        "binary",
         warnings=warnings,
         slot=f"{slot} slices",
         style=style,
@@ -301,7 +312,9 @@ def _feature_section(
             bundle=bundle,
         )
         thumb = fig["src"] if fig["ok"] else None
-    else:  # parcel
+    else:  # parcel: compact table only (the "surface" renderer stays
+        # registered for API/GUI use, but reports don't call it — no
+        # yabplot attempt, no degradation card for unmapped atlases)
         load_result = _safe_render(
             warnings,
             f"{slot} load",
@@ -315,26 +328,25 @@ def _feature_section(
         container = load_result["value"]
 
         table_result = _safe_render(
-            warnings, f"{slot} table", render, container, "table", style, semantic="load"
+            warnings,
+            f"{slot} table",
+            render,
+            container,
+            "table",
+            style,
+            semantic="load",
+            top_n=_PARCEL_TABLE_TOP_N,
         )
         body = table_result["value"] if table_result["ok"] else _error_card(table_result["error"])
-
-        fig = _static_figure(
-            container,
-            "surface",
-            "load",
-            warnings=warnings,
-            slot=f"{slot} surface",
-            style=style,
-            image_root=image_root,
-            reports_dir=reports_dir,
-            bundle=bundle,
-            rel_dir=subject_name,
-            filename=f"{feature.token}_surface.png",
-            atlas_name=feature.token,
-        )
-        body += _img_html(fig, f"{heading} surface")
-        thumb = fig["src"] if fig["ok"] else None
+        total = len(container.data)
+        if table_result["ok"] and total > _PARCEL_TABLE_TOP_N:
+            note = f"showing top {_PARCEL_TABLE_TOP_N} of {total} regions — full data in "
+            if bundle:
+                note += "the TSV"
+            else:
+                href = os.path.relpath(path, reports_dir).replace(os.sep, "/")
+                note += f'<a href="{html.escape(href)}">the TSV</a>'
+            body += f'<p class="table-note">{note}</p>'
 
     return {"heading": heading, "body_html": body}, thumb
 

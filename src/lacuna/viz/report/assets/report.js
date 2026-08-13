@@ -6,8 +6,18 @@
 // anything goes wrong — most commonly because the page was opened via
 // file:// and the browser blocked the local fetch() niivue needs to
 // load the volume (regenerate with --bundle to avoid this).
+//
+// niivue 0.45's attachToCanvas() is async (it finishes the GL/font
+// setup); calling loadVolumes() before it resolves leaves the canvas
+// stuck on niivue's "loading" text forever. So each panel initializes
+// in an async function that awaits attachToCanvas BEFORE loadVolumes,
+// marks success with data-nv-loaded="1", and arms a watchdog timer
+// that shows the fallback if neither success nor an error arrives
+// (covers silently-hanging fetches, e.g. file:// in some browsers).
 (function () {
   "use strict";
+
+  var WATCHDOG_MS = 20000;
 
   function showFallback(panel) {
     var canvas = panel.querySelector("canvas");
@@ -16,7 +26,7 @@
     if (fallback) fallback.hidden = false;
   }
 
-  function initPanel(panel) {
+  async function initPanel(panel) {
     var canvas = panel.querySelector("canvas");
     var configAttr = panel.getAttribute("data-nv-config");
 
@@ -38,16 +48,20 @@
       return;
     }
 
+    var watchdog = setTimeout(function () {
+      if (panel.dataset.nvLoaded !== "1") showFallback(panel);
+    }, WATCHDOG_MS);
+
     try {
-      var nv = new niivue.Niivue({ show3Dcrosshair: true });
-      nv.attachToCanvas(canvas);
-      var result = nv.loadVolumes(config.volumes || []);
-      if (result && typeof result.catch === "function") {
-        result.catch(function () {
-          showFallback(panel);
-        });
-      }
+      var nv = new niivue.Niivue({ show3Dcrosshair: true, isResizeCanvas: true });
+      // attachToCanvas is async in niivue 0.45 — it MUST resolve before
+      // loadVolumes, or the volumes never draw.
+      await nv.attachToCanvas(canvas);
+      await nv.loadVolumes(config.volumes || []);
+      panel.dataset.nvLoaded = "1"; // success marker (also used by tests)
+      clearTimeout(watchdog);
     } catch (err) {
+      clearTimeout(watchdog);
       showFallback(panel);
     }
   }

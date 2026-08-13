@@ -120,6 +120,12 @@ tr.sig {
   background: var(--sig-bg);
 }
 
+.table-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 0.25rem 0 0.5rem;
+}
+
 .sig-badge {
   display: inline-block;
   margin-left: 0.4rem;

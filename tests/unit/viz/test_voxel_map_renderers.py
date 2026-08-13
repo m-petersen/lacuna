@@ -41,6 +41,20 @@ class TestSlices:
         out = render(voxel_map, "slices", Style(), output_path=tmp_path / "l.png", semantic="load")
         assert out.is_file()
 
+    def test_binary_semantic(self, tmp_path):
+        # binary masks render with the custom dark-gray -> white colormap
+        rng = np.random.default_rng(3)
+        data = (rng.random((91, 109, 91)) > 0.9).astype("float32")
+        mask = VoxelMap(
+            name="lesion",
+            data=nib.Nifti1Image(data, AFFINE_MNI2MM),
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+        )
+        out = render(mask, "slices", Style(), output_path=tmp_path / "b.png", semantic="binary")
+        assert out.is_file()
+        assert out.stat().st_size > 1000
+
 
 class TestNiivueConfig:
     def test_config_shape(self, voxel_map):
@@ -54,6 +68,15 @@ class TestNiivueConfig:
     def test_pure_no_files_written(self, voxel_map, tmp_path):
         render(voxel_map, "niivue", Style(), data_ref="x.nii.gz", semantic="stat")
         assert list(tmp_path.iterdir()) == []
+
+    def test_semantic_colormaps(self, voxel_map):
+        # niivue's own vocabulary (verified against the vendored bundle):
+        # stat -> blue2red (diverging), pvalue -> magma, binary -> gray,
+        # everything else -> redyell (sequential)
+        expected = {"stat": "blue2red", "pvalue": "magma", "binary": "gray", "load": "redyell"}
+        for semantic, cmap in expected.items():
+            cfg = render(voxel_map, "niivue", Style(), data_ref="x.nii.gz", semantic=semantic)
+            assert cfg["volumes"][0]["colormap"] == cmap, semantic
 
 
 @pytest.mark.requires_viz

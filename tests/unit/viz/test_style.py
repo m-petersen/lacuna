@@ -27,6 +27,11 @@ class TestSemanticCmap:
     def test_pvalue_maps(self):
         assert semantic_cmap("pvalue") == "magma_r"
 
+    def test_binary_maps(self):
+        # sentinel name; the voxel renderer builds the actual dark-gray ->
+        # white colormap object from it
+        assert semantic_cmap("binary") == "lacuna_binary"
+
     def test_unknown_semantic_raises(self):
         with pytest.raises(KeyError):
             semantic_cmap("sparkles")
