@@ -135,6 +135,34 @@ tr.sig {
   margin: 0.25rem 0 0.5rem;
 }
 
+.map-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 0.25rem 0;
+}
+
+/* folded ROI tables: collapsed by default, full table scrolls inside */
+details.roi-fold,
+details.design-fold {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.4rem 0.75rem;
+  margin: 0.5rem 0;
+  background: var(--card-bg);
+}
+
+details.roi-fold summary,
+details.design-fold summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.roi-fold .parcel-table-wrap {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
 .sig-badge {
   display: inline-block;
   margin-left: 0.4rem;
@@ -157,8 +185,10 @@ tr.sig {
 
 .nv-panel {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  height: 420px;
+  height: 460px;
   background: black;
   border-radius: 4px;
   overflow: hidden;
@@ -167,8 +197,42 @@ tr.sig {
 
 .nv-panel canvas {
   width: 100%;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   display: block;
+}
+
+/* per-panel viewer controls (added by report.js after volumes load);
+   the panel is black in both themes, so the row uses fixed dark colors */
+.nv-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  align-items: center;
+  padding: 0.35rem 0.75rem;
+  background: #111318;
+  color: #d1d5db;
+  font-size: 0.78rem;
+}
+
+.nv-controls label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.nv-controls select {
+  background: #1f2430;
+  color: #e5e7eb;
+  border: 1px solid #374151;
+  border-radius: 3px;
+  font-size: 0.78rem;
+  padding: 0.1rem 0.3rem;
+}
+
+.nv-controls input[type="range"] {
+  width: 7rem;
+  accent-color: #60a5fa;
 }
 
 .nv-fallback {

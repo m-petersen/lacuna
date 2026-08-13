@@ -20,7 +20,7 @@ import numpy as np
 _SEMANTIC_CMAPS = {
     "stat": "RdBu_r",  # signed statistics: t, Z, effect size, correlation
     "load": "YlOrRd",  # non-negative loads: disconnection %, overlap %, TDI
-    "pvalue": "magma_r",  # significance maps (1-p or p)
+    "pvalue": "magma",  # significance maps, shown as 1-p (bright = significant)
     "binary": "lacuna_binary",  # generic binary maps
     "lesion": "lacuna_lesion",  # lesion masks: light red on anatomy
 }

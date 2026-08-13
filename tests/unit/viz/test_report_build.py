@@ -6,6 +6,8 @@ Fixtures (``derivatives``, ``stats_scaffold``) come from
 
 import json
 
+import pytest
+
 from .conftest import AFFINE
 
 
@@ -211,31 +213,75 @@ class TestBuildReports:
         html = (root / "reports" / "sub-01_report.html").read_text()
         assert '"colormap": "redyell"' in html  # load semantic, not stat
 
-    def test_fnm_pvalue_map_uses_pvalue_semantic(self, tmp_path):
-        # FNM writes p-map descs "pmap"/"pfdrmap"/"pfdrthresholdmap"; they
-        # must get the sequential pvalue colormap, not the diverging stat
-        # (red/blue) one.
+    @staticmethod
+    def _pvalue_tree(tmp_path):
+        import nibabel as nib
+        import numpy as np
+
+        root = tmp_path / "derivatives"
+        anat = root / "sub-01" / "anat"
+        anat.mkdir(parents=True)
+        p = np.full((5, 5, 5), 0.5, dtype="float32")
+        p[1, 1, 1] = 0.01  # significant
+        p[2, 2, 2] = 0.04  # significant
+        p[0, 0, 0] = 0.0  # out-of-brain: stays 0, not "1 - 0"
+        nib.save(
+            nib.Nifti1Image(p, AFFINE),
+            anat / "sub-01_space-MNI152NLin6Asym_method-fnm_desc-pfdrmap_statmap.nii.gz",
+        )
+        return root
+
+    def test_subject_pvalue_map_derives_significance_volume(self, tmp_path):
+        # Raw p-maps are unreadable (significant = near-0 = dark; the
+        # non-significant mass paints a veil). The builder derives
+        # sig = 1-p where 0 < p <= 0.05, else 0, and BOTH views render
+        # the derived volume.
         import nibabel as nib
         import numpy as np
 
         from lacuna.viz.report.build import build_reports
 
-        root = tmp_path / "derivatives"
-        anat = root / "sub-01" / "anat"
-        anat.mkdir(parents=True)
-        rng = np.random.default_rng(0)
-        nib.save(
-            nib.Nifti1Image(rng.random((5, 5, 5)).astype("float32"), AFFINE),
-            anat / "sub-01_space-MNI152NLin6Asym_method-fnm_desc-pfdrmap_statmap.nii.gz",
-        )
-
+        root = self._pvalue_tree(tmp_path)
         build_reports(root)
+
+        sig_file = root / "reports" / "assets" / "sub-01" / "pfdrmap_sig.nii.gz"
+        assert sig_file.is_file()
+        sig = np.asarray(nib.load(sig_file).dataobj)
+        assert sig[1, 1, 1] == pytest.approx(0.99)
+        assert sig[2, 2, 2] == pytest.approx(0.96)
+        assert sig[0, 0, 0] == 0.0  # p == 0 excluded
+        assert sig[3, 3, 3] == 0.0  # non-significant zeroed
+
         html = (root / "reports" / "sub-01_report.html").read_text()
-        # pvalue semantic: the reversed-magma map report.js registers via
-        # nv.addColormap (bright = significant, matching the magma_r
-        # static slices), never the diverging stat map
-        assert '"colormap": "lacuna_magma_r"' in html
+        configs = _panel_configs(html)
+        assert configs
+        overlay = configs[0]["volumes"][-1]
+        # the niivue panel points at the DERIVED volume, forward magma,
+        # ramp spanning the significant range only
+        assert overlay["url"].endswith("pfdrmap_sig.nii.gz")
+        assert overlay["colormap"] == "magma"
+        assert overlay["cal_min"] == pytest.approx(0.95)
+        assert overlay["cal_max"] == pytest.approx(1.0)
+        # never the old reversed-magma custom map or the diverging stat map
+        assert "lacuna_magma_r" not in html
         assert '"colormap": "blue2red"' not in html
+        # the caption states the semantics
+        assert "significance (1−p), thresholded at p ≤ 0.05" in html
+
+    def test_subject_pvalue_map_bundle_embeds_derived_volume(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        root = self._pvalue_tree(tmp_path)
+        build_reports(root, bundle=True)
+        html = (root / "reports" / "sub-01_report.bundle.html").read_text()
+        configs = _panel_configs(html)
+        assert configs
+        overlay = configs[0]["volumes"][-1]
+        assert overlay["url"].startswith("data:application/octet-stream;base64,")
+        assert overlay["colormap"] == "magma"
+        assert overlay["cal_min"] == pytest.approx(0.95)
+        # no derived files leak next to the self-contained page
+        assert not (root / "reports" / "assets" / "sub-01").exists()
 
     def test_voxel_semantic_heuristic(self):
         from lacuna.viz.report.build import _voxel_semantic
@@ -257,7 +303,10 @@ class TestBuildReports:
         assert "_surface.png" not in html
         assert not any("surface" in w for w in result.warnings)
 
-    def test_parcel_table_truncated_with_tsv_link(self, tmp_path):
+    def test_parcel_table_folded_full_with_tsv_link(self, tmp_path):
+        # ROI tables fold into a collapsed <details>: the summary carries
+        # the token + region count, the body is the FULL table (no top-N
+        # truncation — the fold is the compactness) plus the TSV link
         from lacuna.viz.report.build import build_reports
 
         from .conftest import write_parcelstats
@@ -270,16 +319,19 @@ class TestBuildReports:
         )
         build_reports(root)
         html = (root / "reports" / "sub-01_report.html").read_text()
-        assert html.count("<tr><td>region") == 15  # top 15 rows only
-        assert "showing top 15 of 20 regions" in html
-        assert "parcelstats.tsv" in html  # relative href to the source TSV
+        assert '<details class="roi-fold">' in html
+        assert "<details open" not in html  # collapsed by default
+        assert "<summary>testatlas — 20 regions</summary>" in html
+        assert html.count("<tr><td>region") == 20  # ALL rows, no truncation
+        assert "showing top" not in html
+        assert 'class="parcel-table-wrap"' in html  # scroll container
         import re
 
         match = re.search(r'href="([^"]*parcelstats\.tsv)"', html)
-        assert match is not None
+        assert match is not None  # TSV link in reference mode
         assert (root / "reports" / match.group(1)).resolve().is_file()
 
-    def test_parcel_table_truncation_note_has_no_link_in_bundle(self, tmp_path):
+    def test_parcel_fold_has_no_tsv_link_in_bundle(self, tmp_path):
         from lacuna.viz.report.build import build_reports
 
         from .conftest import write_parcelstats
@@ -292,16 +344,9 @@ class TestBuildReports:
         )
         build_reports(root, bundle=True)
         html = (root / "reports" / "sub-01_report.bundle.html").read_text()
-        assert "showing top 15 of 20 regions" in html
+        assert "<summary>testatlas — 20 regions</summary>" in html
+        assert html.count("<tr><td>region") == 20
         assert 'href="../sub-01' not in html  # self-contained: no file link
-
-    def test_parcel_table_not_truncated_when_small(self, derivatives):
-        # 3 regions <= 15: full table, no truncation note
-        from lacuna.viz.report.build import build_reports
-
-        build_reports(derivatives)
-        html = (derivatives / "reports" / "sub-01_report.html").read_text()
-        assert "showing top" not in html
 
     def test_lesion_section_uses_lesion_semantic(self, derivatives, monkeypatch):
         from lacuna.core.data_types import VoxelMap
@@ -451,6 +496,53 @@ class TestMniUnderlay:
             assert len(config["volumes"]) == 1  # overlay only, no underlay
         assert any("template" in w.lower() for w in result.warnings)
 
+    def test_template_source_is_nilearn_cache_not_templateflow(self, monkeypatch, tmp_path):
+        # lacuna deliberately does not read a TemplateFlow cache (that
+        # made the underlay machine-dependent): the single source is
+        # nilearn's wheel-bundled MNI152, cached under
+        # <cache>/lacuna/viz/mni152_t1_2mm.nii.gz
+        from lacuna.viz.report import build as build_mod
+
+        build_mod._mni_t1_source.cache_clear()
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        # a populated TemplateFlow cache must be IGNORED
+        tf = tmp_path / "templateflow" / "tpl-MNI152NLin6Asym"
+        tf.mkdir(parents=True)
+        (tf / "tpl-MNI152NLin6Asym_res-02_T1w.nii.gz").write_bytes(b"not the template")
+        try:
+            source = build_mod._mni_t1_source()
+            assert source == tmp_path / "lacuna" / "viz" / "mni152_t1_2mm.nii.gz"
+            assert source.is_file() and source.stat().st_size > 10_000
+        finally:
+            build_mod._mni_t1_source.cache_clear()
+
+    def test_slices_receive_the_same_template_as_bg_img(self, derivatives, monkeypatch):
+        # one brain everywhere: the SAME file that becomes the niivue
+        # underlay is passed explicitly as bg_img to every slices render
+        from pathlib import Path
+
+        from lacuna.core.data_types import VoxelMap
+        from lacuna.viz import registry as reg
+        from lacuna.viz.report import build as build_mod
+
+        template = derivatives / "fake_template.nii.gz"
+        template.write_bytes(b"template bytes")
+        monkeypatch.setattr(build_mod, "_mni_t1_source", lambda: template)
+
+        seen = []
+
+        def spy(container, style, *, output_path, **kwargs):
+            out = Path(output_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"png")
+            seen.append(kwargs.get("bg_img"))
+            return out
+
+        monkeypatch.setitem(reg._REGISTRY, (VoxelMap, "slices"), spy)
+        build_mod.build_reports(derivatives)
+        assert seen
+        assert all(bg == template for bg in seen)
+
 
 class TestGroupReports:
     def test_vectorstats_group_page(self, derivatives, stats_scaffold):
@@ -502,9 +594,12 @@ class TestGroupReports:
         assert "<td class='num'>–</td>" in html
         assert "<td class='num'>nan</td>" not in html
 
-    def test_mrclusterstats_group_page(self, derivatives):
+    @staticmethod
+    def _voxel_scaffold(derivatives):
         import nibabel as nib
         import numpy as np
+
+        from .conftest import write_scaffold_model
 
         scaffold = derivatives / "stats_voxel"
         results = scaffold / "results"
@@ -522,19 +617,128 @@ class TestGroupReports:
                 }
             )
         )
+        write_scaffold_model(scaffold)
         rng = np.random.default_rng(1)
         for name in ["Zstat_t1.nii.gz", "fwe_1mpvalue_t1.nii.gz"]:
             nib.save(
                 nib.Nifti1Image(rng.random((5, 5, 5)).astype("float32"), AFFINE),
                 results / name,
             )
+        return scaffold
+
+    def test_mrclusterstats_group_page(self, derivatives):
         from lacuna.viz.report.build import build_reports
 
+        self._voxel_scaffold(derivatives)
         build_reports(derivatives)
         page = next((derivatives / "reports").glob("group_*fnm*_report.html"))
         html = page.read_text()
         assert "Zstat_t1" in html
-        assert "1−p" in html or "1-p" in html  # the FWE map is labeled as 1-p
+        # the FWE 1-p map is a significance view: labeled with its
+        # display threshold, forward magma, niivue ramp on [0.95, 1]
+        assert "FWE 1−p ≥ 0.95" in html
+        configs = _panel_configs(html)
+        overlays = {c["volumes"][-1]["name"]: c["volumes"][-1] for c in configs}
+        fwe = overlays["fwe_1mpvalue_t1.nii.gz"]
+        assert fwe["colormap"] == "magma"
+        assert fwe["cal_min"] == pytest.approx(0.95)
+        assert fwe["cal_max"] == pytest.approx(1.0)
+        # non-1mp maps keep their semantic colormap and epsilon floor
+        zstat = overlays["Zstat_t1.nii.gz"]
+        assert zstat["colormap"] != "magma"
+        assert zstat["cal_min"] == pytest.approx(1e-6)
+
+    def test_group_provenance_summarizes_subjects(self, derivatives, stats_scaffold):
+        # the provenance block shows a count, never the subject list or
+        # per-subject source file paths
+        import re
+
+        from lacuna.viz.report.build import build_reports
+
+        prov = json.loads((stats_scaffold / "provenance.json").read_text())
+        prov["source_files"] = {
+            "sub-01": "/abs/path/sub-01_parcelstats.tsv",
+            "sub-02": "/abs/path/sub-02_parcelstats.tsv",
+        }
+        (stats_scaffold / "provenance.json").write_text(json.dumps(prov))
+
+        build_reports(derivatives)
+        html = next((derivatives / "reports").glob("group_*_report.html")).read_text()
+        assert re.search(r"n = 2 subjects", html)
+        assert "source_files" not in html
+        assert "/abs/path" not in html
+        # no listing of individual subject ids in the provenance block
+        assert "[&#34;sub-01&#34;" not in html and '["sub-01"' not in html
+
+    def test_group_contrast_table_uses_design_covariate_names(
+        self, derivatives, stats_scaffold, tmp_path
+    ):
+        import numpy as np
+        import pandas as pd
+
+        from lacuna.viz.report.build import build_reports
+
+        design = tmp_path / "design.tsv"
+        pd.DataFrame(
+            {"participant_id": ["sub-01", "sub-02"], "age": [60, 70], "intercept": [1, 1]}
+        ).to_csv(design, sep="\t", index=False)
+        prov = json.loads((stats_scaffold / "provenance.json").read_text())
+        prov["design_file"] = str(design)
+        (stats_scaffold / "provenance.json").write_text(json.dumps(prov))
+        np.savetxt(stats_scaffold / "contrasts.txt", np.array([[1.0, 0.0], [-1.0, 0.0]]))
+
+        build_reports(derivatives)
+        html = next((derivatives / "reports").glob("group_*_report.html")).read_text()
+        assert "contrast-table" in html
+        assert "<th>age</th>" in html and "<th>intercept</th>" in html
+        assert html.count("<tr><td>t") == 2  # one row per contrast
+
+    def test_group_contrast_table_falls_back_to_generic_names(self, derivatives, stats_scaffold):
+        # design_file missing (or width mismatch) -> c1..cN headers
+        from lacuna.viz.report.build import build_reports
+
+        prov = json.loads((stats_scaffold / "provenance.json").read_text())
+        prov["design_file"] = "/nonexistent/design.tsv"
+        (stats_scaffold / "provenance.json").write_text(json.dumps(prov))
+
+        build_reports(derivatives)
+        html = next((derivatives / "reports").glob("group_*_report.html")).read_text()
+        assert "<th>c1</th>" in html and "<th>c2</th>" in html
+
+    def test_group_design_matrix_details(self, derivatives, stats_scaffold):
+        # the full design matrix renders as a heatmap PNG folded into a
+        # collapsed <details> whose summary states the n × k shape
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        reports = derivatives / "reports"
+        html = next(reports.glob("group_*_report.html")).read_text()
+        assert '<details class="design-fold">' in html
+        assert "<summary>design matrix — 2 × 2</summary>" in html
+        assert "<details open" not in html
+        png = reports / "assets" / f"group_{stats_scaffold.name}" / "design_matrix.png"
+        assert png.is_file() and png.stat().st_size > 500
+
+    def test_group_design_matrix_bundle_uses_data_uri(self, derivatives, stats_scaffold):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives, bundle=True)
+        html = next((derivatives / "reports").glob("group_*_report.bundle.html")).read_text()
+        assert "design matrix — 2 × 2" in html
+        assert "data:image/png;base64," in html
+
+    def test_group_missing_model_files_degrade_to_error_cards(self, derivatives, stats_scaffold):
+        # a scaffold without contrasts.txt/design_matrix.txt (hand-built,
+        # partially deleted) must not crash the report
+        from lacuna.viz.report.build import build_reports
+
+        (stats_scaffold / "contrasts.txt").unlink()
+        (stats_scaffold / "design_matrix.txt").unlink()
+        result = build_reports(derivatives)
+        html = next((derivatives / "reports").glob("group_*_report.html")).read_text()
+        assert html.count('class="degraded"') >= 2
+        assert any("contrasts.txt" in w for w in result.warnings)
+        assert any("design_matrix.txt" in w for w in result.warnings)
 
 
 class TestBundleMode:

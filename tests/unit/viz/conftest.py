@@ -48,6 +48,18 @@ def derivatives(tmp_path):
     return root
 
 
+def write_scaffold_model(scaffold, n_covariates=2, n_subjects=2):
+    """contrasts.txt + design_matrix.txt, as build_scaffold writes them."""
+    rng = np.random.default_rng(42)
+    contrasts = np.eye(n_covariates)[:1]
+    np.savetxt(scaffold / "contrasts.txt", contrasts, fmt="%.10g")
+    matrix = np.column_stack(
+        [rng.random(n_subjects) for _ in range(n_covariates - 1)] + [np.ones(n_subjects)]
+    )
+    np.savetxt(scaffold / "design_matrix.txt", matrix, fmt="%.10g")
+    return matrix
+
+
 @pytest.fixture
 def stats_scaffold(derivatives):
     scaffold = derivatives / "stats_fd"
@@ -66,6 +78,7 @@ def stats_scaffold(derivatives):
             }
         )
     )
+    write_scaffold_model(scaffold)
     pd.DataFrame(
         {
             "index": range(len(REGIONS)),

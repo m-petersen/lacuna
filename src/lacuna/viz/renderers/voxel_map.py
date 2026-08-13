@@ -31,18 +31,16 @@ from lacuna.viz.style import Style, semantic_cmap, value_range
 # for negatives (niivue's idiomatic diverging display, hue-compatible
 # with matplotlib's RdBu_r: warm = positive, cool = negative).
 # "redyell" (red -> orange -> yellow) is also the closest sequential
-# match to YlOrRd's hue family. Significance maps must match the static
-# slices' magma_r direction (bright = small p = significant), but the
-# bundle only ships forward "magma" (bright at HIGH values) and its
-# 0.45 loadFromUrl drops a `colormapInvert` volume property — so
-# report.js registers "lacuna_magma_r" via nv.addColormap (reversed
-# magma control points, alpha 0 at index 0 to keep sub-cal_min voxels
-# transparent) and the config references it by name. Generic binary
-# maps use "gray" (black -> white); lesion masks use "red" at reduced
-# opacity (light-red highlight on the anatomy).
+# match to YlOrRd's hue family. Significance maps are displayed on the
+# SIGNIFICANCE scale (1−p, derived by the report builder), so forward
+# "magma" (bundled in niivue 0.45; bright at HIGH values) is exactly
+# right: bright = high 1−p = significant, matching the static "magma"
+# slice figures. Generic binary maps use "gray" (black -> white);
+# lesion masks use "red" at reduced opacity (light-red highlight on
+# the anatomy).
 _NIIVUE_CMAPS = {
     "stat": "redyell",
-    "pvalue": "lacuna_magma_r",
+    "pvalue": "magma",
     "binary": "gray",
     "lesion": "red",
 }
@@ -70,11 +68,15 @@ def render_slices(
     semantic: str = "stat",
     threshold: float | None = None,
     title: str | None = None,
+    bg_img=None,
 ) -> Path:
     """nilearn slice mosaic; always available (matplotlib Agg).
 
-    ``plot_stat_map``'s default background is the MNI152 template (never
-    overridden here); ``threshold`` defaults to a tiny epsilon so
+    ``bg_img`` (path or image) is the anatomical background; the report
+    builder passes the SAME cached MNI152 T1 that backs the niivue
+    underlay so both views provably share one source. When None,
+    ``plot_stat_map`` falls back to its own MNI152 default (same
+    template family). ``threshold`` defaults to a tiny epsilon so
     exact-zero voxels are transparent and the anatomy shows through.
     Pass an explicit ``threshold`` to override.
     """
@@ -117,6 +119,10 @@ def render_slices(
     # bare np.vectorize call on plain tick arrays). errstate(invalid=
     # "ignore") scopes the suppression to that FPE class only, around the
     # exact call that triggers it.
+    # only forward bg_img when the caller supplied one — passing
+    # bg_img=None to plot_stat_map means "no background at all", not
+    # "use the default MNI152"
+    bg_kwargs = {} if bg_img is None else {"bg_img": bg_img}
     with np.errstate(invalid="ignore"):
         display = plotting.plot_stat_map(
             container.data,
@@ -132,6 +138,7 @@ def render_slices(
             title=title,
             black_bg=style.theme == "dark",
             annotate=True,
+            **bg_kwargs,
         )
         display.savefig(str(output_path), dpi=style.dpi)
     display.close()
@@ -193,15 +200,19 @@ def render_niivue(
     data_ref: str,
     semantic: str = "stat",
     bg_ref: str | None = None,
+    cal_min: float | None = None,
+    cal_max: float | None = None,
 ) -> dict:
     """Config for an embedded niivue viewer. Pure — writes nothing.
 
     ``data_ref`` is the URL the report will use (relative path or data
     URI when bundling). ``bg_ref``, if given, is the URL of an MNI T1
     anatomical underlay listed as the first (base) volume: grayscale,
-    full opacity, no cal clipping.
+    full opacity, no cal clipping. ``cal_min``/``cal_max`` override the
+    computed color range (used by significance views, where the ramp
+    must span [1−alpha, 1] rather than the data range).
 
-    The overlay's ``cal_min`` is floored at a tiny epsilon: niivue maps
+    By default the overlay's ``cal_min`` is a tiny epsilon: niivue maps
     values at/below cal_min to colormap LUT index 0, whose alpha is 0 in
     every colormap the report uses — exact-zero voxels render fully
     transparent and the anatomy shows through (verified empirically in
@@ -215,8 +226,8 @@ def render_niivue(
         "url": data_ref,
         "name": container.name,
         "colormap": _NIIVUE_CMAPS.get(semantic, _NIIVUE_CMAP_DEFAULT),
-        "cal_min": _ZERO_EPSILON,
-        "cal_max": hi,
+        "cal_min": _ZERO_EPSILON if cal_min is None else cal_min,
+        "cal_max": hi if cal_max is None else cal_max,
         # lesions read as a light tint over the anatomy; other overlays
         # stay near-opaque but let the template ghost through
         "opacity": 0.6 if semantic == "lesion" else 0.8,

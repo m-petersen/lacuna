@@ -25,7 +25,8 @@ class TestSemanticCmap:
         assert semantic_cmap("load") == "YlOrRd"
 
     def test_pvalue_maps(self):
-        assert semantic_cmap("pvalue") == "magma_r"
+        # significance scale (1-p): forward magma, bright = significant
+        assert semantic_cmap("pvalue") == "magma"
 
     def test_binary_maps(self):
         # sentinel name; the voxel renderer builds the actual dark-gray ->

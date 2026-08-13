@@ -80,9 +80,24 @@ class TestSlices:
         captured = self._spy_plot_stat_map(monkeypatch, tmp_path)
         render(voxel_map, "slices", Style(), output_path=tmp_path / "s.png", semantic="stat")
         assert captured["threshold"] == 1e-6
-        # nilearn's default background IS the MNI152 template — it must
-        # not be overridden
+        # without an explicit bg_img the kwarg must be OMITTED (nilearn
+        # treats bg_img=None as "no background at all", not "default")
         assert "bg_img" not in captured
+
+    def test_bg_img_forwarded_when_given(self, voxel_map, tmp_path, monkeypatch):
+        # the report builder passes the same cached MNI T1 that backs the
+        # niivue underlay — one brain everywhere
+        captured = self._spy_plot_stat_map(monkeypatch, tmp_path)
+        template = tmp_path / "mni152_t1_2mm.nii.gz"
+        render(
+            voxel_map,
+            "slices",
+            Style(),
+            output_path=tmp_path / "s.png",
+            semantic="stat",
+            bg_img=template,
+        )
+        assert captured["bg_img"] == template
 
     def test_threshold_explicit_override(self, voxel_map, tmp_path, monkeypatch):
         captured = self._spy_plot_stat_map(monkeypatch, tmp_path)
@@ -146,13 +161,13 @@ class TestNiivueConfig:
         # niivue's own vocabulary (verified against the vendored bundle):
         # stat -> redyell + blue2cyan for negatives (diverging via
         # colormapNegative so exact-zero voxels stay transparent),
-        # pvalue -> lacuna_magma_r (reversed magma registered by
-        # report.js via nv.addColormap, so bright = significant matches
-        # the static magma_r slices), binary -> gray, lesion -> red,
-        # everything else -> redyell (sequential)
+        # pvalue -> forward magma (significance views show 1-p, so
+        # bright = high = significant, matching the static magma
+        # slices), binary -> gray, lesion -> red, everything else ->
+        # redyell (sequential)
         expected = {
             "stat": "redyell",
-            "pvalue": "lacuna_magma_r",
+            "pvalue": "magma",
             "binary": "gray",
             "lesion": "red",
             "load": "redyell",
@@ -178,6 +193,22 @@ class TestNiivueConfig:
             overlay = cfg["volumes"][0]
             assert 0 < overlay["cal_min"] <= 1e-6, semantic
             assert "colormapNegative" not in overlay, semantic
+
+    def test_cal_overrides(self, voxel_map):
+        # significance views pin the color ramp to [1-alpha, 1] instead of
+        # the epsilon..data-max default
+        cfg = render(
+            voxel_map,
+            "niivue",
+            Style(),
+            data_ref="x.nii.gz",
+            semantic="pvalue",
+            cal_min=0.95,
+            cal_max=1.0,
+        )
+        overlay = cfg["volumes"][0]
+        assert overlay["cal_min"] == 0.95
+        assert overlay["cal_max"] == 1.0
 
     def test_bg_ref_adds_template_underlay_first(self, voxel_map):
         cfg = render(

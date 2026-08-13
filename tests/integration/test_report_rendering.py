@@ -88,15 +88,22 @@ def test_report_js_surfaces_error_details(full_tree):
     assert 'createElement("code")' in report_js  # error text rendered visibly
 
 
-def test_report_js_registers_reversed_pvalue_colormap(full_tree):
-    # niivue 0.45 ships only forward "magma" (bright = HIGH) and drops a
-    # per-volume colormapInvert in loadFromUrl, so report.js registers a
-    # reversed magma via nv.addColormap — bright = small p = significant,
-    # matching the static magma_r slice figures
+def test_report_js_wires_panel_controls(full_tree):
+    # every overlay panel gets a control row: view-mode select driving
+    # nv.setSliceType(niivue.SLICE_TYPE.*), an overlay opacity slider via
+    # nv.setOpacity, and a live threshold slider (cal_min +
+    # updateGLVolume). Significance maps show 1-p directly, so the old
+    # custom reversed-magma colormap is gone.
     assert main(["report", str(full_tree)]) == 0
     report_js = (full_tree / "reports" / "assets" / "report.js").read_text()
-    assert "lacuna_magma_r" in report_js
-    assert "addColormap" in report_js
+    assert "nv-controls" in report_js
+    assert "setSliceType" in report_js and "niivue.SLICE_TYPE" in report_js
+    for mode in ("MULTIPLANAR", "AXIAL", "SAGITTAL", "CORONAL", "RENDER"):
+        assert mode in report_js
+    assert "setOpacity" in report_js
+    assert "cal_min" in report_js and "updateGLVolume" in report_js
+    assert "lacuna_magma_r" not in report_js
+    assert "addColormap" not in report_js
 
 
 def test_niivue_panels_have_mni_underlay(full_tree):

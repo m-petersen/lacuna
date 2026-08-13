@@ -2,7 +2,8 @@
 
 Per-subject pages show the lesion mask and every discovered feature
 (voxel maps as slice mosaics + an interactive niivue panel; parcel
-outputs as a compact top-N HTML table). A cohort index
+outputs as a full HTML table folded into a collapsed, scrollable
+<details> element). A cohort index
 links every subject page. Every renderer call goes through
 ``_safe_render`` so a missing backend, an unmapped atlas, or an
 unexpected renderer bug degrades to an inline error card instead of
@@ -38,9 +39,9 @@ from lacuna.viz.style import Style
 
 _ASSETS = Path(__file__).parent / "assets"
 
-# parcel/ROI report sections stay compact: top-N table rows, with a note
-# pointing at the full TSV when truncated
-_PARCEL_TABLE_TOP_N = 15
+# subject-level p-value maps are displayed as significance (1-p),
+# thresholded at this alpha: sig = 1-p where 0 < p <= alpha, else 0
+_PVALUE_ALPHA = 0.05
 
 # canonical analysis order on subject pages (lesion section always
 # first); analyses not listed here are appended alphabetically
@@ -149,37 +150,26 @@ _MNI_T1_FILENAME = "mni_t1.nii.gz"
 
 @functools.lru_cache(maxsize=1)
 def _mni_t1_source() -> Path | None:
-    """Local path of an MNI T1 for the niivue anatomical underlay.
+    """Local path of THE MNI T1 template — the one brain every view uses.
 
-    lacuna's own bundled "templates" (src/lacuna/data/templates/) are
-    zero-filled grid-only references — no intensity data — so they are
-    useless as an underlay. Sources, in order:
+    nilearn's wheel-bundled MNI152 template (offline; nilearn is a core
+    report dependency) at 2 mm, saved once to
+    ``~/.cache/lacuna/viz/mni152_t1_2mm.nii.gz`` and reused. The same
+    file backs the niivue underlay AND is passed as ``bg_img`` to the
+    nilearn slice mosaics, so both views provably share one source.
+    lacuna deliberately does not read a TemplateFlow cache here — that
+    made the underlay machine-dependent.
 
-    1. an existing TemplateFlow cache (MNI152NLin6Asym T1w, 2 mm
-       preferred for size, matching the space of lacuna outputs);
-    2. nilearn's wheel-bundled MNI152 template (always available
-       offline since nilearn is a report dependency; ICBM152 2009
-       symmetric — anatomically equivalent for display), resampled to
-       2 mm and cached under ``~/.cache/lacuna/``.
-
-    Returns None when neither works — callers must degrade gracefully.
+    Returns None on failure — callers must degrade gracefully.
     """
-    tf_home = Path(os.environ.get("TEMPLATEFLOW_HOME") or Path.home() / ".cache" / "templateflow")
-    for candidate in (
-        tf_home / "tpl-MNI152NLin6Asym" / "tpl-MNI152NLin6Asym_res-02_T1w.nii.gz",
-        tf_home / "tpl-MNI152NLin6Asym" / "tpl-MNI152NLin6Asym_res-01_T1w.nii.gz",
-    ):
-        try:
-            if candidate.is_file() and candidate.stat().st_size > 0:
-                return candidate
-        except OSError:
-            continue
     try:
         from nilearn.datasets import load_mni152_template
 
-        cache_dir = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "lacuna"
+        cache_dir = (
+            Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "lacuna" / "viz"
+        )
         cache_dir.mkdir(parents=True, exist_ok=True)
-        dest = cache_dir / "mni152_t1_res-2.nii.gz"
+        dest = cache_dir / "mni152_t1_2mm.nii.gz"
         if not dest.is_file():
             load_mni152_template(resolution=2).to_filename(dest)
         return dest
@@ -198,8 +188,8 @@ def _mni_underlay_ref(assets_dir: Path, bundle: bool, warnings: list[str]) -> st
     source = _mni_t1_source()
     if source is None:
         warnings.append(
-            "MNI T1 template unavailable (no TemplateFlow cache, nilearn fallback "
-            "failed) — niivue panels render without an anatomical underlay"
+            "MNI T1 template unavailable (nilearn's bundled MNI152 template could "
+            "not be loaded) — niivue panels render without an anatomical underlay"
         )
         return None
     if bundle:
@@ -223,6 +213,8 @@ def _niivue_panel(
     reports_dir: Path,
     bundle: bool,
     mni_ref: str | None = None,
+    cal_min: float | None = None,
+    cal_max: float | None = None,
 ) -> str:
     """Build a ``.nv-panel`` div with the niivue config as JSON.
 
@@ -247,6 +239,8 @@ def _niivue_panel(
         data_ref=data_ref,
         semantic=semantic,
         bg_ref=mni_ref,
+        cal_min=cal_min,
+        cal_max=cal_max,
     )
     if not result["ok"]:
         return _error_card(result["error"])
@@ -272,6 +266,42 @@ def _niivue_panel(
         '<p class="nv-fallback" hidden>Interactive view unavailable when opened directly '
         "from disk — serve the derivatives root (e.g. lacuna view &lt;derivatives root&gt;, "
         "or python -m http.server) or regenerate with --bundle.</p></div>"
+    )
+
+
+def _is_subject_pvalue_desc(desc: str | None) -> bool:
+    """True for subject-level p-value maps (FNM descs "pmap"/"pfdrmap"/
+    "pfdrthresholdmap", generic "pval..."), which store raw p and need
+    the 1-p significance derivation. mrclusterstats "1mpvalue" maps are
+    already 1-p and are excluded."""
+    desc_lower = (desc or "").lower()
+    if "1mp" in desc_lower:
+        return False
+    return any(token in desc_lower for token in ("pval", "pmap", "pfdr"))
+
+
+def _derive_significance(container: VoxelMap, out_path: Path) -> VoxelMap:
+    """Derive the significance display volume from a raw p-value map.
+
+    ``sig = 1 - p`` where ``0 < p <= _PVALUE_ALPHA``, 0 elsewhere —
+    significant voxels ramp toward 1 (bright under "magma"), everything
+    non-significant is exactly 0 (transparent). Written to ``out_path``
+    (the report renders THIS volume, never the raw p-map, in both the
+    slices and the niivue panel).
+    """
+    import nibabel as nib
+    import numpy as np
+
+    p = np.asarray(container.data.dataobj, dtype="float32")
+    sig = np.where((p > 0) & (p <= _PVALUE_ALPHA), 1.0 - p, 0.0).astype("float32")
+    img = nib.Nifti1Image(sig, container.data.affine)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    nib.save(img, out_path)
+    return VoxelMap(
+        name=f"{container.name}-sig",
+        data=img,
+        space=container.space,
+        resolution=container.resolution,
     )
 
 
@@ -308,6 +338,7 @@ def _lesion_section(
     reports_dir: Path,
     bundle: bool,
     mni_ref: str | None,
+    bg_img: Path | None,
 ) -> tuple[dict, str | None]:
     from lacuna.io.bids import _parse_bids_filename
 
@@ -337,6 +368,7 @@ def _lesion_section(
         bundle=bundle,
         rel_dir=subject_name,
         filename="lesion.png",
+        bg_img=bg_img,
     )
     body = _img_html(fig, "lesion mask")
     body += _niivue_panel(
@@ -377,6 +409,7 @@ def _feature_section(
     reports_dir: Path,
     bundle: bool,
     mni_ref: str | None,
+    bg_img: Path | None,
 ) -> tuple[dict, str | None]:
     path, entities = feature.files[subject_name][0]
     # the analysis name lives in the parent <h2>; the section heading is
@@ -399,6 +432,27 @@ def _feature_section(
         container = load_result["value"]
         semantic = _voxel_semantic(feature.desc)
 
+        caption = None
+        source_file = path
+        cal_overrides: dict = {}
+        if semantic == "pvalue" and _is_subject_pvalue_desc(feature.desc):
+            # raw p-maps are unreadable directly (significant = near-0 =
+            # dark, non-significant values paint a veil). Derive the
+            # significance view: sig = 1-p where p <= alpha, else 0 —
+            # BOTH the slices and the niivue panel render the derived
+            # volume.
+            sig_path = image_root / subject_name / f"{feature.token}_sig.nii.gz"
+            sig_result = _safe_render(
+                warnings, f"{slot} significance", _derive_significance, container, sig_path
+            )
+            if not sig_result["ok"]:
+                return {"heading": heading, "body_html": _error_card(sig_result["error"])}, None
+            container = sig_result["value"]
+            source_file = sig_path
+            caption = f"significance (1−p), thresholded at p ≤ {_PVALUE_ALPHA:g}"
+            # the color ramp spans the significant range only
+            cal_overrides = {"cal_min": 1.0 - _PVALUE_ALPHA, "cal_max": 1.0}
+
         fig = _static_figure(
             container,
             "slices",
@@ -411,23 +465,29 @@ def _feature_section(
             bundle=bundle,
             rel_dir=subject_name,
             filename=f"{feature.token}.png",
+            bg_img=bg_img,
         )
-        body = _img_html(fig, f"{feature.analysis} / {heading}")
+        body = ""
+        if caption:
+            body += f'<p class="map-note">{html.escape(caption)}</p>'
+        body += _img_html(fig, f"{feature.analysis} / {heading}")
         body += _niivue_panel(
             container,
             semantic,
             warnings=warnings,
             slot=f"{slot} niivue",
             style=style,
-            source_file=path,
+            source_file=source_file,
             reports_dir=reports_dir,
             bundle=bundle,
             mni_ref=mni_ref,
+            **cal_overrides,
         )
         thumb = fig["src"] if fig["ok"] else None
-    else:  # parcel: compact table only (the "surface" renderer stays
-        # registered for API/GUI use, but reports don't call it — no
-        # yabplot attempt, no degradation card for unmapped atlases)
+    else:  # parcel: full table, folded into a collapsed <details> (the
+        # "surface" renderer stays registered for API/GUI use, but
+        # reports don't call it — no yabplot attempt, no degradation
+        # card for unmapped atlases)
         load_result = _safe_render(
             warnings,
             f"{slot} load",
@@ -448,18 +508,27 @@ def _feature_section(
             "table",
             style,
             semantic="load",
-            top_n=_PARCEL_TABLE_TOP_N,
         )
-        body = table_result["value"] if table_result["ok"] else _error_card(table_result["error"])
-        total = len(container.data)
-        if table_result["ok"] and total > _PARCEL_TABLE_TOP_N:
-            note = f"showing top {_PARCEL_TABLE_TOP_N} of {total} regions — full data in "
-            if bundle:
-                note += "the TSV"
-            else:
+        if not table_result["ok"]:
+            body = _error_card(table_result["error"])
+        else:
+            total = len(container.data)
+            summary = f"{feature.token} — {total} regions"
+            if feature.desc:
+                summary += f" ({feature.desc})"
+            note = ""
+            if not bundle:
                 href = os.path.relpath(path, reports_dir).replace(os.sep, "/")
-                note += f'<a href="{html.escape(href)}">the TSV</a>'
-            body += f'<p class="table-note">{note}</p>'
+                note = (
+                    f'<p class="table-note">full data in '
+                    f'<a href="{html.escape(href)}">the TSV</a></p>'
+                )
+            body = (
+                '<details class="roi-fold">'
+                f"<summary>{html.escape(summary)}</summary>"
+                f'<div class="parcel-table-wrap">{table_result["value"]}</div>'
+                f"{note}</details>"
+            )
 
     return {"heading": heading, "body_html": body}, thumb
 
@@ -570,10 +639,13 @@ def build_reports(
     subject_pages: dict[str, str] = {}
     group_page_names: list[str] = []
 
-    # one shared anatomical underlay for every niivue panel (copied into
-    # assets/ in reference mode; a reused data URI in bundle mode); None
-    # (with a warning) degrades panels to overlay-only
+    # ONE brain everywhere: the same cached nilearn MNI152 T1 backs every
+    # niivue panel (copied into assets/ in reference mode; a reused data
+    # URI in bundle mode) AND every nilearn slice mosaic (as bg_img).
+    # None (with a warning) degrades panels to overlay-only and slices
+    # to nilearn's own default background.
     mni_ref = _mni_underlay_ref(assets_dir, bundle, warnings)
+    mni_bg = _mni_t1_source()
 
     # In bundle mode, static figures are rendered into a scratch directory
     # and immediately re-encoded as data URIs — no leftover PNGs land next
@@ -612,6 +684,7 @@ def build_reports(
                     reports_dir,
                     bundle,
                     mni_ref,
+                    mni_bg,
                 )
                 sections.append(section)
                 thumb = thumb or sec_thumb
@@ -636,6 +709,7 @@ def build_reports(
                         reports_dir,
                         bundle,
                         mni_ref,
+                        mni_bg,
                     )
                     feature_sections.append(section)
                     thumb = thumb or sec_thumb
@@ -667,6 +741,7 @@ def build_reports(
                 image_root,
                 bundle_ctx,
                 mni_ref,
+                mni_bg,
             )
             if group_page is not None:
                 pages.append(group_page)
@@ -749,12 +824,16 @@ def _cluster_map_section(
     reports_dir: Path,
     bundle: bool,
     mni_ref: str | None,
+    bg_img: Path | None,
 ) -> dict:
     """Section for one mrclusterstats output map (slices + niivue panel).
 
     ``voxel_semantic`` ("stat" or "load", from the statistics run's
     feature token via ``_voxel_semantic``) picks the colormap for
-    non-pvalue maps; FWE 1-p maps always use "pvalue" regardless.
+    non-pvalue maps. mrclusterstats ``1mpvalue`` maps already store 1-p
+    (FWE), so they are significance views as-is: displayed with "magma"
+    thresholded at 1-alpha (slices threshold + niivue cal range), and
+    labeled "FWE 1−p ≥ 0.95".
     """
     stem = nii_path.name
     for ext in (".nii.gz", ".nii"):
@@ -762,8 +841,9 @@ def _cluster_map_section(
             stem = stem[: -len(ext)]
             break
     is_pvalue = "1mpvalue" in nii_path.name
+    sig_threshold = 1.0 - _PVALUE_ALPHA
     semantic = "pvalue" if is_pvalue else voxel_semantic
-    heading = f"{stem} (FWE 1−p)" if is_pvalue else stem
+    heading = f"{stem} (FWE 1−p ≥ {sig_threshold:g})" if is_pvalue else stem
     slot = f"group {scaffold_name}: {stem}"
 
     load_result = _safe_render(warnings, f"{slot} load", _load_voxel_map, nii_path, stem, "unknown")
@@ -771,6 +851,7 @@ def _cluster_map_section(
         return {"heading": heading, "body_html": _error_card(load_result["error"])}
     container = load_result["value"]
 
+    slice_kwargs = {"threshold": sig_threshold} if is_pvalue else {}
     fig = _static_figure(
         container,
         "slices",
@@ -783,6 +864,8 @@ def _cluster_map_section(
         bundle=bundle,
         rel_dir=f"group_{scaffold_name}",
         filename=f"{stem}.png",
+        bg_img=bg_img,
+        **slice_kwargs,
     )
     body = _img_html(fig, heading)
     body += _niivue_panel(
@@ -795,8 +878,143 @@ def _cluster_map_section(
         reports_dir=reports_dir,
         bundle=bundle,
         mni_ref=mni_ref,
+        **({"cal_min": sig_threshold, "cal_max": 1.0} if is_pvalue else {}),
     )
     return {"heading": heading, "body_html": body}
+
+
+def _covariate_names(prov: dict, width: int) -> list[str]:
+    """Column labels for the contrast table / design heatmap.
+
+    The design TSV's covariate names (non-reserved columns, in order)
+    when the file recorded in ``provenance["design_file"]`` still exists
+    and its covariate count matches ``width``; generic ``c1..cN``
+    otherwise (the file may have moved since the scaffold was built).
+    """
+    design_file = prov.get("design_file")
+    if design_file and Path(design_file).is_file():
+        try:
+            import pandas as pd
+
+            from lacuna.stats.design import RESERVED_COLUMNS
+
+            header = pd.read_csv(design_file, sep="\t", nrows=0)
+            names = [c for c in header.columns if c not in RESERVED_COLUMNS]
+            if len(names) == width:
+                return names
+        except Exception:
+            pass
+    return [f"c{i + 1}" for i in range(width)]
+
+
+def _load_matrix(path: Path):
+    """Whitespace-separated numeric rows (contrasts.txt / design_matrix.txt)."""
+    import numpy as np
+
+    return np.loadtxt(path, ndmin=2)
+
+
+def _render_contrast_table(contrasts, names: list[str]) -> str:
+    header = "".join(f"<th>{html.escape(str(n))}</th>" for n in names)
+    rows = []
+    for i, row in enumerate(contrasts):
+        cells = "".join(f"<td class='num'>{value:g}</td>" for value in row)
+        rows.append(f"<tr><td>t{i + 1}</td>{cells}</tr>")
+    return (
+        "<table class='group-table contrast-table'>"
+        f"<thead><tr><th>contrast</th>{header}</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
+def _render_design_matrix_png(matrix, names: list[str], output_path: Path) -> Path:
+    """Design-matrix heatmap PNG: rows = subjects (thin, unlabeled),
+    columns = covariates, column-wise min-max normalized so every
+    covariate uses the full ramp. No colorbar, no title — the visual is
+    a structure check, not a value readout. Always the FULL matrix (a
+    truncated design visual misleads)."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    matrix = np.asarray(matrix, dtype=float)
+    lo = matrix.min(axis=0)
+    span = matrix.max(axis=0) - lo
+    span[span == 0] = 1.0  # constant columns (intercept) render flat
+    norm = (matrix - lo) / span
+
+    n, k = matrix.shape
+    fig, ax = plt.subplots(figsize=(max(2.0, 0.7 * k), max(1.6, min(6.0, 0.8 + 0.05 * n))))
+    ax.imshow(norm, aspect="auto", cmap="gray", interpolation="nearest", vmin=0.0, vmax=1.0)
+    ax.set_yticks([])
+    ax.set_xticks(range(k))
+    ax.set_xticklabels(names, rotation=45, ha="right", fontsize=8)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def _group_model_sections(
+    run,
+    warnings: list[str],
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> list[dict]:
+    """Contrast table + collapsed design-matrix heatmap for a scaffold."""
+    prov = run.provenance
+    scaffold_name = run.scaffold_dir.name
+    sections: list[dict] = []
+
+    contrasts_result = _safe_render(
+        warnings,
+        f"group {scaffold_name}: contrasts.txt load",
+        _load_matrix,
+        run.scaffold_dir / "contrasts.txt",
+    )
+    if contrasts_result["ok"]:
+        contrasts = contrasts_result["value"]
+        names = _covariate_names(prov, contrasts.shape[1])
+        body = _render_contrast_table(contrasts, names)
+    else:
+        body = _error_card(contrasts_result["error"])
+    sections.append({"heading": "Contrasts", "body_html": body})
+
+    design_result = _safe_render(
+        warnings,
+        f"group {scaffold_name}: design_matrix.txt load",
+        _load_matrix,
+        run.scaffold_dir / "design_matrix.txt",
+    )
+    if design_result["ok"]:
+        matrix = design_result["value"]
+        n, k = matrix.shape
+        names = _covariate_names(prov, k)
+        fig_result = _safe_render(
+            warnings,
+            f"group {scaffold_name}: design matrix figure",
+            _render_design_matrix_png,
+            matrix,
+            names,
+            image_root / f"group_{scaffold_name}" / "design_matrix.png",
+        )
+        if fig_result["ok"]:
+            src = _to_src(fig_result["value"], reports_dir, bundle)
+            body = (
+                '<details class="design-fold">'
+                f"<summary>design matrix — {n} × {k}</summary>"
+                f'<img src="{html.escape(src)}" alt="design matrix ({n} subjects × '
+                f'{k} covariates)"></details>'
+            )
+        else:
+            body = _error_card(fig_result["error"])
+    else:
+        body = _error_card(design_result["error"])
+    sections.append({"heading": "Design matrix", "body_html": body})
+    return sections
 
 
 def _build_group_page(
@@ -810,12 +1028,16 @@ def _build_group_page(
     image_root: Path,
     bundle_ctx: dict[str, str],
     mni_ref: str | None,
+    bg_img: Path | None,
 ) -> Path | None:
     """Build the group report page for one statistics scaffold.
 
-    vectorstats runs get a provenance summary + a sortable table of
-    ``results/annotated.tsv``; mrclusterstats runs get a slices figure +
-    niivue panel per cluster map in ``results/*.nii.gz``.
+    Every scaffold page shows a provenance summary (subjects reduced to
+    a count — no per-subject lists or source file paths), the contrast
+    table, and a collapsed design-matrix heatmap. vectorstats runs add a
+    sortable table of ``results/annotated.tsv``; mrclusterstats runs add
+    a slices figure + niivue panel per cluster map in
+    ``results/*.nii.gz``.
     """
     prov = run.provenance
     analysis = prov.get("analysis", "unknown")
@@ -832,13 +1054,19 @@ def _build_group_page(
         return page_path
 
     heading = f"{analysis} / {feature} ({tool})"
-    provenance_items = [
-        (key, json.dumps(value) if isinstance(value, (dict, list)) else value)
-        for key, value in prov.items()
-    ]
+    provenance_items = []
+    for key, value in prov.items():
+        if key == "source_files":
+            continue  # absolute per-subject paths are noise on a report page
+        if key == "subjects" and isinstance(value, list):
+            provenance_items.append((key, f"n = {len(value)} subjects"))
+            continue
+        provenance_items.append(
+            (key, json.dumps(value) if isinstance(value, (dict, list)) else value)
+        )
 
     results_dir = run.scaffold_dir / "results"
-    sections: list[dict] = []
+    sections: list[dict] = _group_model_sections(run, warnings, image_root, reports_dir, bundle)
 
     if tool == "vectorstats":
         annotated = results_dir / "annotated.tsv"
@@ -877,6 +1105,7 @@ def _build_group_page(
                     reports_dir,
                     bundle,
                     mni_ref,
+                    bg_img,
                 )
             )
 

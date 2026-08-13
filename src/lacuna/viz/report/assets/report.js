@@ -18,29 +18,18 @@
 // marks success with data-nv-loaded="1", and arms a watchdog timer
 // that shows the fallback if neither success nor an error arrives
 // (covers silently-hanging fetches, e.g. file:// in some browsers).
+//
+// After a successful load, panels whose config carries an overlay (any
+// volume with a cal_min — the anatomical underlay never has one) get a
+// compact control row: view mode (multiplanar/axial/sagittal/coronal/
+// 3D render via nv.setSliceType + niivue.SLICE_TYPE), overlay opacity
+// (nv.setOpacity(overlayIndex, v) — verified in the vendored 0.45
+// bundle: it sets volumes[i].opacity and redraws), and a live overlay
+// threshold (volume.cal_min + nv.updateGLVolume()).
 (function () {
   "use strict";
 
   var WATCHDOG_MS = 20000;
-
-  // Custom colormaps registered on every viewer via nv.addColormap.
-  // "lacuna_magma_r" is matplotlib's magma_r rebuilt from the vendored
-  // bundle's own "magma" control points, reversed — bright yellow at
-  // LOW values so small p-values (significant) read bright, matching
-  // the static magma_r slice figures. niivue 0.45's loadFromUrl drops
-  // a per-volume "colormapInvert" property, so a registered reversed
-  // map is the reliable route. Alpha is 0 at index 0 (voxels at/below
-  // cal_min stay transparent) and jumps immediately so significant
-  // voxels are visible, then fades toward the non-significant end.
-  var LACUNA_COLORMAPS = {
-    lacuna_magma_r: {
-      R: [252, 252, 247, 223, 183, 148, 0],
-      G: [253, 253, 112, 74, 55, 44, 0],
-      B: [191, 191, 92, 104, 121, 128, 4],
-      A: [0, 107, 107, 75, 64, 53, 44],
-      I: [0, 1, 76, 101, 127, 148, 255]
-    }
-  };
 
   function showFallback(panel, message) {
     var canvas = panel.querySelector("canvas");
@@ -56,6 +45,81 @@
         fallback.appendChild(code);
       }
     }
+  }
+
+  function makeLabeled(text, control) {
+    var label = document.createElement("label");
+    var span = document.createElement("span");
+    span.textContent = text;
+    label.appendChild(span);
+    label.appendChild(control);
+    return label;
+  }
+
+  function addControls(panel, nv, config) {
+    var volumes = config.volumes || [];
+    var overlayIndex = -1;
+    for (var i = volumes.length - 1; i >= 0; i--) {
+      // overlays always carry cal_min; the anatomical underlay never does
+      if (volumes[i].cal_min !== undefined) {
+        overlayIndex = i;
+        break;
+      }
+    }
+    if (overlayIndex < 0) return; // base-only panel: nothing to control
+
+    var overlay = volumes[overlayIndex];
+    var row = document.createElement("div");
+    row.className = "nv-controls";
+
+    // view mode: multiplanar (default) / single planes / 3D render
+    var view = document.createElement("select");
+    view.className = "nv-view";
+    var modes = ["MULTIPLANAR", "AXIAL", "SAGITTAL", "CORONAL", "RENDER"];
+    var labels = ["Multiplanar", "Axial", "Sagittal", "Coronal", "3D render"];
+    for (var m = 0; m < modes.length; m++) {
+      var opt = document.createElement("option");
+      opt.value = modes[m];
+      opt.textContent = labels[m];
+      view.appendChild(opt);
+    }
+    view.addEventListener("input", function () {
+      nv.setSliceType(niivue.SLICE_TYPE[view.value]);
+    });
+    row.appendChild(makeLabeled("view", view));
+
+    // overlay opacity 0..1, default from the config
+    var opacity = document.createElement("input");
+    opacity.type = "range";
+    opacity.className = "nv-opacity";
+    opacity.min = "0";
+    opacity.max = "1";
+    opacity.step = "0.05";
+    opacity.value = String(overlay.opacity !== undefined ? overlay.opacity : 1);
+    opacity.addEventListener("input", function () {
+      nv.setOpacity(overlayIndex, parseFloat(opacity.value));
+    });
+    row.appendChild(makeLabeled("opacity", opacity));
+
+    // overlay threshold: live cal_min sweep across the config's range
+    var calMin = overlay.cal_min;
+    var calMax = overlay.cal_max !== undefined ? overlay.cal_max : calMin + 1;
+    if (calMax > calMin) {
+      var threshold = document.createElement("input");
+      threshold.type = "range";
+      threshold.className = "nv-threshold";
+      threshold.min = String(calMin);
+      threshold.max = String(calMax);
+      threshold.step = String((calMax - calMin) / 100);
+      threshold.value = String(calMin);
+      threshold.addEventListener("input", function () {
+        nv.volumes[overlayIndex].cal_min = parseFloat(threshold.value);
+        nv.updateGLVolume();
+      });
+      row.appendChild(makeLabeled("threshold", threshold));
+    }
+
+    panel.appendChild(row);
   }
 
   async function initPanel(panel) {
@@ -88,13 +152,11 @@
 
     try {
       var nv = new niivue.Niivue({ show3Dcrosshair: true, isResizeCanvas: true });
-      for (var cmapName in LACUNA_COLORMAPS) {
-        nv.addColormap(cmapName, LACUNA_COLORMAPS[cmapName]);
-      }
       // attachToCanvas is async in niivue 0.45 — it MUST resolve before
       // loadVolumes, or the volumes never draw.
       await nv.attachToCanvas(canvas);
       await nv.loadVolumes(config.volumes || []);
+      addControls(panel, nv, config);
       panel.dataset.nvLoaded = "1"; // success marker (also used by tests)
       clearTimeout(watchdog);
     } catch (err) {
