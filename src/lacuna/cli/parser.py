@@ -65,7 +65,8 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
             "  tutorial  Setup tutorial data for learning Lacuna\n"
             "  check     Validate inputs and check output completeness\n"
             "  statistics  Group-level permutation statistics on outputs (MRtrix3)\n"
-            "  report     Build HTML reports from outputs\n\n"
+            "  report     Build HTML reports from outputs\n"
+            "  view       Serve lacuna outputs locally and open the report in a browser\n\n"
             "Examples:\n"
             "  lacuna tutorial ./my_tutorial\n"
             "  lacuna bidsify /raw /bids --space MNI152NLin6Asym\n"
@@ -76,6 +77,7 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
             "  lacuna info atlases\n"
             "  lacuna statistics /output fnm tmap /stats --design design.tsv --contrasts contrasts.txt\n"
             "  lacuna report /output\n"
+            "  lacuna view /output\n"
         ),
     )
 
@@ -104,6 +106,7 @@ def build_parser(prog: str | None = None) -> ArgumentParser:
     _build_check_parser(subparsers)
     _build_statistics_parser(subparsers)
     _build_report_parser(subparsers)
+    _build_view_parser(subparsers)
 
     return parser
 
@@ -1579,6 +1582,50 @@ def _build_report_parser(subparsers) -> None:
         help="Rebuild existing report pages",
     )
     report_parser.add_argument(
+        "-v",
+        "--verbose",
+        dest="verbose_count",
+        action="count",
+        default=0,
+        help="Increase verbosity (-v=INFO, -vv=DEBUG)",
+    )
+
+
+def _build_view_parser(subparsers) -> None:
+    """Add the top-level `view` subcommand parser."""
+    view_parser = subparsers.add_parser(
+        "view",
+        help="Serve lacuna outputs locally and open the report in a browser",
+        description=(
+            "Serve a lacuna derivatives directory over local HTTP and open the\n"
+            "report index in a browser. Reference-mode HTML reports fetch niivue\n"
+            "volumes over HTTP, which browsers block for file:// pages — this\n"
+            "command is the one-step fix. Ctrl-C stops the server.\n\n"
+            "Examples:\n"
+            "  lacuna view /output\n"
+            "  lacuna view /output --port 8080\n"
+            "  lacuna view /output --no-browser\n"
+        ),
+        formatter_class=RawDescriptionHelpFormatter,
+    )
+    view_parser.add_argument(
+        "derivatives_dir",
+        type=Path,
+        help="Directory with lacuna outputs (served as the root, so ../ volume refs resolve)",
+    )
+    view_parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Port to serve on (default: 0, an OS-assigned free port)",
+    )
+    view_parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not open a browser automatically",
+    )
+    view_parser.add_argument(
         "-v",
         "--verbose",
         dest="verbose_count",

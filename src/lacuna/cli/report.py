@@ -50,6 +50,7 @@ def _run(args: argparse.Namespace) -> int:
         overwrite=args.overwrite,
     )
     print(f"Wrote {len(result.pages)} report page(s) to {result.output_dir}")
+    print(f"View them: lacuna view {args.derivatives_dir}")
     for warning in result.warnings:
         print(f"  note: {warning}")
     # "already exists, skipped" notes just mean an incremental rebuild left

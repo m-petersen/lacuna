@@ -274,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
         return _handle_statistics_command(args)
     elif args.command == "report":
         return _handle_report_command(args)
+    elif args.command == "view":
+        return _handle_view_command(args)
     elif args.command == "tutorial":
         return _handle_tutorial_command(args)
     elif args.command == "check":
@@ -609,6 +611,13 @@ def _handle_report_command(args: Namespace) -> int:
     from lacuna.cli.report import handle_report_command
 
     return handle_report_command(args)
+
+
+def _handle_view_command(args: Namespace) -> int:
+    """Handle the view command (delegates to lacuna.cli.view)."""
+    from lacuna.cli.view import handle_view_command
+
+    return handle_view_command(args)
 
 
 def _handle_bidsify_command(args: Namespace) -> int:
