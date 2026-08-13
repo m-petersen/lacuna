@@ -72,6 +72,15 @@ h2 {
   padding-bottom: 0.25rem;
 }
 
+.feature-section {
+  margin: 0 0 2rem 0;
+}
+
+.feature-section h3 {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
 img {
   max-width: 100%;
   height: auto;

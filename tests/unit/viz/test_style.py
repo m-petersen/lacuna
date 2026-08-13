@@ -32,6 +32,11 @@ class TestSemanticCmap:
         # white colormap object from it
         assert semantic_cmap("binary") == "lacuna_binary"
 
+    def test_lesion_maps(self):
+        # sentinel name; the voxel renderer builds a constant light-red
+        # colormap from it (lesion masks on the MNI template)
+        assert semantic_cmap("lesion") == "lacuna_lesion"
+
     def test_unknown_semantic_raises(self):
         with pytest.raises(KeyError):
             semantic_cmap("sparkles")

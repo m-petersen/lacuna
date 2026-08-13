@@ -17,6 +17,7 @@ single-file reports with data embedded as base64) are implemented in
 from __future__ import annotations
 
 import base64
+import functools
 import html
 import json
 import math
@@ -40,6 +41,23 @@ _ASSETS = Path(__file__).parent / "assets"
 # parcel/ROI report sections stay compact: top-N table rows, with a note
 # pointing at the full TSV when truncated
 _PARCEL_TABLE_TOP_N = 15
+
+# canonical analysis order on subject pages (lesion section always
+# first); analyses not listed here are appended alphabetically
+_ANALYSIS_ORDER = ("fd", "fnm", "snm", "afnm")
+
+
+def _analysis_sort_key(analysis: str) -> tuple:
+    try:
+        return (0, _ANALYSIS_ORDER.index(analysis), "")
+    except ValueError:
+        return (1, 0, analysis)
+
+
+def _feature_sort_key(feature) -> tuple:
+    # within one analysis: volume (voxel map) sections before tabular
+    # (parcel) sections, then alphabetically by token
+    return (0 if feature.kind == "voxel" else 1, feature.token)
 
 
 @dataclass
@@ -126,6 +144,74 @@ def _img_html(fig: dict, alt: str) -> str:
     return _error_card(fig["error"])
 
 
+_MNI_T1_FILENAME = "mni_t1.nii.gz"
+
+
+@functools.lru_cache(maxsize=1)
+def _mni_t1_source() -> Path | None:
+    """Local path of an MNI T1 for the niivue anatomical underlay.
+
+    lacuna's own bundled "templates" (src/lacuna/data/templates/) are
+    zero-filled grid-only references — no intensity data — so they are
+    useless as an underlay. Sources, in order:
+
+    1. an existing TemplateFlow cache (MNI152NLin6Asym T1w, 2 mm
+       preferred for size, matching the space of lacuna outputs);
+    2. nilearn's wheel-bundled MNI152 template (always available
+       offline since nilearn is a report dependency; ICBM152 2009
+       symmetric — anatomically equivalent for display), resampled to
+       2 mm and cached under ``~/.cache/lacuna/``.
+
+    Returns None when neither works — callers must degrade gracefully.
+    """
+    tf_home = Path(os.environ.get("TEMPLATEFLOW_HOME") or Path.home() / ".cache" / "templateflow")
+    for candidate in (
+        tf_home / "tpl-MNI152NLin6Asym" / "tpl-MNI152NLin6Asym_res-02_T1w.nii.gz",
+        tf_home / "tpl-MNI152NLin6Asym" / "tpl-MNI152NLin6Asym_res-01_T1w.nii.gz",
+    ):
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return candidate
+        except OSError:
+            continue
+    try:
+        from nilearn.datasets import load_mni152_template
+
+        cache_dir = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "lacuna"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        dest = cache_dir / "mni152_t1_res-2.nii.gz"
+        if not dest.is_file():
+            load_mni152_template(resolution=2).to_filename(dest)
+        return dest
+    except Exception:
+        return None
+
+
+def _mni_underlay_ref(assets_dir: Path, bundle: bool, warnings: list[str]) -> str | None:
+    """URL for the MNI T1 underlay volume, or None (with a warning).
+
+    Reference mode: the template is copied ONCE into
+    ``reports/assets/mni_t1.nii.gz`` and referenced relatively. Bundle
+    mode: base64 data URI (computed once, reused by every panel — adds
+    a few MB per page, acceptable for a self-contained file).
+    """
+    source = _mni_t1_source()
+    if source is None:
+        warnings.append(
+            "MNI T1 template unavailable (no TemplateFlow cache, nilearn fallback "
+            "failed) — niivue panels render without an anatomical underlay"
+        )
+        return None
+    if bundle:
+        encoded = base64.b64encode(source.read_bytes()).decode("ascii")
+        return f"data:application/octet-stream;base64,{encoded}"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    dest = assets_dir / _MNI_T1_FILENAME
+    if not dest.is_file():
+        shutil.copyfile(source, dest)
+    return f"assets/{_MNI_T1_FILENAME}"
+
+
 def _niivue_panel(
     container,
     semantic: str,
@@ -136,11 +222,14 @@ def _niivue_panel(
     source_file: Path,
     reports_dir: Path,
     bundle: bool,
+    mni_ref: str | None = None,
 ) -> str:
     """Build a ``.nv-panel`` div with the niivue config as JSON.
 
     Uses a single-quoted HTML attribute so the JSON's own double quotes
     do not need escaping (only literal ``'`` in the JSON is escaped).
+    ``mni_ref`` is the (shared) URL of the MNI T1 underlay, listed as
+    the first volume so the map overlays real anatomy.
     """
     if bundle:
         encoded = base64.b64encode(Path(source_file).read_bytes()).decode("ascii")
@@ -149,7 +238,15 @@ def _niivue_panel(
         data_ref = os.path.relpath(source_file, reports_dir).replace(os.sep, "/")
 
     result = _safe_render(
-        warnings, slot, render, container, "niivue", style, data_ref=data_ref, semantic=semantic
+        warnings,
+        slot,
+        render,
+        container,
+        "niivue",
+        style,
+        data_ref=data_ref,
+        semantic=semantic,
+        bg_ref=mni_ref,
     )
     if not result["ok"]:
         return _error_card(result["error"])
@@ -210,6 +307,7 @@ def _lesion_section(
     image_root: Path,
     reports_dir: Path,
     bundle: bool,
+    mni_ref: str | None,
 ) -> tuple[dict, str | None]:
     from lacuna.io.bids import _parse_bids_filename
 
@@ -230,7 +328,7 @@ def _lesion_section(
     fig = _static_figure(
         container,
         "slices",
-        "binary",
+        "lesion",
         warnings=warnings,
         slot=f"{slot} slices",
         style=style,
@@ -241,6 +339,17 @@ def _lesion_section(
         filename="lesion.png",
     )
     body = _img_html(fig, "lesion mask")
+    body += _niivue_panel(
+        container,
+        "lesion",
+        warnings=warnings,
+        slot=f"{slot} niivue",
+        style=style,
+        source_file=lesion_mask,
+        reports_dir=reports_dir,
+        bundle=bundle,
+        mni_ref=mni_ref,
+    )
     thumb = fig["src"] if fig["ok"] else None
     return {"heading": "Lesion", "body_html": body}, thumb
 
@@ -267,9 +376,12 @@ def _feature_section(
     image_root: Path,
     reports_dir: Path,
     bundle: bool,
+    mni_ref: str | None,
 ) -> tuple[dict, str | None]:
     path, entities = feature.files[subject_name][0]
-    heading = f"{feature.analysis} / {feature.token}"
+    # the analysis name lives in the parent <h2>; the section heading is
+    # just the feature token
+    heading = feature.token
     slot = f"{subject_name}: {feature.analysis}-{feature.token}"
     thumb: str | None = None
 
@@ -300,7 +412,7 @@ def _feature_section(
             rel_dir=subject_name,
             filename=f"{feature.token}.png",
         )
-        body = _img_html(fig, heading)
+        body = _img_html(fig, f"{feature.analysis} / {heading}")
         body += _niivue_panel(
             container,
             semantic,
@@ -310,6 +422,7 @@ def _feature_section(
             source_file=path,
             reports_dir=reports_dir,
             bundle=bundle,
+            mni_ref=mni_ref,
         )
         thumb = fig["src"] if fig["ok"] else None
     else:  # parcel: compact table only (the "surface" renderer stays
@@ -457,6 +570,11 @@ def build_reports(
     subject_pages: dict[str, str] = {}
     group_page_names: list[str] = []
 
+    # one shared anatomical underlay for every niivue panel (copied into
+    # assets/ in reference mode; a reused data URI in bundle mode); None
+    # (with a warning) degrades panels to overlay-only
+    mni_ref = _mni_underlay_ref(assets_dir, bundle, warnings)
+
     # In bundle mode, static figures are rendered into a scratch directory
     # and immediately re-encoded as data URIs — no leftover PNGs land next
     # to a "self-contained" report. In reference mode they are rendered
@@ -486,21 +604,47 @@ def build_reports(
 
             if subj.lesion_mask is not None:
                 section, sec_thumb = _lesion_section(
-                    subject_name, subj.lesion_mask, style, warnings, image_root, reports_dir, bundle
+                    subject_name,
+                    subj.lesion_mask,
+                    style,
+                    warnings,
+                    image_root,
+                    reports_dir,
+                    bundle,
+                    mni_ref,
                 )
                 sections.append(section)
                 thumb = thumb or sec_thumb
 
+            # one <h2> group per analysis (canonical fd, fnm, snm, afnm
+            # order; unknown analyses appended alphabetically), feature
+            # sections as <h3> children with volume sections first
+            by_analysis: dict[str, list] = {}
             for feature in subj.features:
-                section, sec_thumb = _feature_section(
-                    subject_name, feature, style, warnings, image_root, reports_dir, bundle
-                )
-                sections.append(section)
-                thumb = thumb or sec_thumb
+                by_analysis.setdefault(feature.analysis, []).append(feature)
+
+            analysis_groups: list[dict] = []
+            for analysis in sorted(by_analysis, key=_analysis_sort_key):
+                feature_sections: list[dict] = []
+                for feature in sorted(by_analysis[analysis], key=_feature_sort_key):
+                    section, sec_thumb = _feature_section(
+                        subject_name,
+                        feature,
+                        style,
+                        warnings,
+                        image_root,
+                        reports_dir,
+                        bundle,
+                        mni_ref,
+                    )
+                    feature_sections.append(section)
+                    thumb = thumb or sec_thumb
+                analysis_groups.append({"heading": analysis, "sections": feature_sections})
 
             page_html = env.get_template("subject.html").render(
                 subject=subject_name,
                 sections=sections,
+                analysis_groups=analysis_groups,
                 theme=style.theme,
                 bundle=bundle,
                 include_scripts=True,
@@ -513,7 +657,16 @@ def build_reports(
 
         for run in inputs.statistics_runs:
             group_page = _build_group_page(
-                run, env, reports_dir, style, warnings, bundle, overwrite, image_root, bundle_ctx
+                run,
+                env,
+                reports_dir,
+                style,
+                warnings,
+                bundle,
+                overwrite,
+                image_root,
+                bundle_ctx,
+                mni_ref,
             )
             if group_page is not None:
                 pages.append(group_page)
@@ -595,6 +748,7 @@ def _cluster_map_section(
     image_root: Path,
     reports_dir: Path,
     bundle: bool,
+    mni_ref: str | None,
 ) -> dict:
     """Section for one mrclusterstats output map (slices + niivue panel).
 
@@ -640,6 +794,7 @@ def _cluster_map_section(
         source_file=nii_path,
         reports_dir=reports_dir,
         bundle=bundle,
+        mni_ref=mni_ref,
     )
     return {"heading": heading, "body_html": body}
 
@@ -654,6 +809,7 @@ def _build_group_page(
     overwrite: bool,
     image_root: Path,
     bundle_ctx: dict[str, str],
+    mni_ref: str | None,
 ) -> Path | None:
     """Build the group report page for one statistics scaffold.
 
@@ -720,6 +876,7 @@ def _build_group_page(
                     image_root,
                     reports_dir,
                     bundle,
+                    mni_ref,
                 )
             )
 

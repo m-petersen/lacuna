@@ -231,7 +231,10 @@ class TestBuildReports:
 
         build_reports(root)
         html = (root / "reports" / "sub-01_report.html").read_text()
-        assert '"colormap": "magma"' in html  # pvalue semantic, not blue2red
+        # pvalue semantic: the reversed-magma map report.js registers via
+        # nv.addColormap (bright = significant, matching the magma_r
+        # static slices), never the diverging stat map
+        assert '"colormap": "lacuna_magma_r"' in html
         assert '"colormap": "blue2red"' not in html
 
     def test_voxel_semantic_heuristic(self):
@@ -300,7 +303,7 @@ class TestBuildReports:
         html = (derivatives / "reports" / "sub-01_report.html").read_text()
         assert "showing top" not in html
 
-    def test_lesion_section_uses_binary_semantic(self, derivatives, monkeypatch):
+    def test_lesion_section_uses_lesion_semantic(self, derivatives, monkeypatch):
         from lacuna.core.data_types import VoxelMap
         from lacuna.viz import registry as reg
         from lacuna.viz.report.build import build_reports
@@ -315,7 +318,138 @@ class TestBuildReports:
 
         monkeypatch.setitem(reg._REGISTRY, (VoxelMap, "slices"), spy)
         build_reports(derivatives)
-        assert seen["semantic"] == "binary"
+        assert seen["semantic"] == "lesion"
+
+    def test_lesion_niivue_panel_uses_red_overlay(self, derivatives):
+        # the lesion section carries an interactive panel too; its overlay
+        # uses niivue's "red" colormap at reduced opacity (light-red effect)
+        import re
+
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        lesion_at = html.index("<h2>Lesion</h2>")
+        next_h2 = html.index("<h2>", lesion_at + 1)
+        lesion_block = html[lesion_at:next_h2]
+        match = re.search(r"data-nv-config='([^']*)'", lesion_block)
+        assert match is not None, "lesion section has no niivue panel"
+        import html as html_mod
+
+        config = json.loads(html_mod.unescape(match.group(1)))
+        overlay = config["volumes"][-1]
+        assert overlay["colormap"] == "red"
+        assert overlay["opacity"] == 0.6
+
+
+class TestSectionOrdering:
+    def test_lesion_first_then_canonical_analysis_order(self, derivatives):
+        # first hierarchy: lesion section, then analyses in canonical
+        # fd -> fnm -> snm -> afnm order (NOT discovery order)
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        lesion_at = html.index("<h2>Lesion</h2>")
+        fd_at = html.index("<h2>fd</h2>")
+        fnm_at = html.index("<h2>fnm</h2>")
+        assert lesion_at < fd_at < fnm_at
+
+    def test_volume_before_tabular_within_analysis(self, tmp_path):
+        # second hierarchy: within one analysis, voxel-map (volume)
+        # sections come before parcel-table (tabular) sections
+        from lacuna.viz.report.build import build_reports
+
+        from .conftest import write_nifti, write_parcelstats
+
+        root = tmp_path / "derivatives"
+        anat = root / "sub-01" / "anat"
+        write_nifti(anat / "sub-01_space-MNI152NLin6Asym_method-fnm_desc-tmap_statmap.nii.gz")
+        write_parcelstats(anat / "sub-01_atlas-testatlas_method-fnm_parcelstats.tsv")
+
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        fnm_at = html.index("<h2>fnm</h2>")
+        block = html[fnm_at:]
+        assert "data-nv-config" in block and "parcel-table" in block
+        assert block.index("data-nv-config") < block.index("parcel-table")
+
+    def test_unknown_analyses_appended_alphabetically(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        from .conftest import write_nifti
+
+        root = tmp_path / "derivatives"
+        anat = root / "sub-01" / "anat"
+        for method in ("zzz", "aaa", "fnm"):
+            write_nifti(
+                anat / f"sub-01_space-MNI152NLin6Asym_method-{method}_desc-tmap_statmap.nii.gz"
+            )
+
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        fnm_at = html.index("<h2>fnm</h2>")
+        aaa_at = html.index("<h2>aaa</h2>")
+        zzz_at = html.index("<h2>zzz</h2>")
+        assert fnm_at < aaa_at < zzz_at
+
+    def test_feature_headings_are_h3_under_analysis_h2(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "<h3>tmap</h3>" in html
+        assert "<h3>testatlas</h3>" in html
+
+
+def _panel_configs(page_html):
+    import html as html_mod
+    import re
+
+    return [
+        json.loads(html_mod.unescape(m)) for m in re.findall(r"data-nv-config='([^']*)'", page_html)
+    ]
+
+
+class TestMniUnderlay:
+    def test_reference_mode_first_volume_is_template(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        reports = derivatives / "reports"
+        assert (reports / "assets" / "mni_t1.nii.gz").is_file()
+        configs = _panel_configs((reports / "sub-01_report.html").read_text())
+        assert configs, "no niivue panels found"
+        for config in configs:
+            base = config["volumes"][0]
+            assert base["url"].endswith("mni_t1.nii.gz")
+            assert base["colormap"] == "gray"
+            assert base["opacity"] == 1.0
+            assert "cal_min" not in base  # no cal clipping on anatomy
+            assert len(config["volumes"]) == 2  # template + overlay
+
+    def test_bundle_mode_embeds_template(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives, bundle=True)
+        page = derivatives / "reports" / "sub-01_report.bundle.html"
+        configs = _panel_configs(page.read_text())
+        assert configs
+        for config in configs:
+            base = config["volumes"][0]
+            assert base["url"].startswith("data:application/octet-stream;base64,")
+            assert base["name"].endswith(".nii.gz")
+
+    def test_missing_template_degrades_with_note(self, derivatives, monkeypatch):
+        from lacuna.viz.report import build as build_mod
+
+        monkeypatch.setattr(build_mod, "_mni_t1_source", lambda: None)
+        result = build_mod.build_reports(derivatives)
+        configs = _panel_configs((derivatives / "reports" / "sub-01_report.html").read_text())
+        assert configs
+        for config in configs:
+            assert len(config["volumes"]) == 1  # overlay only, no underlay
+        assert any("template" in w.lower() for w in result.warnings)
 
 
 class TestGroupReports:

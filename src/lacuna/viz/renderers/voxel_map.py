@@ -18,23 +18,43 @@ from lacuna.viz.errors import RendererUnavailable
 from lacuna.viz.registry import register
 from lacuna.viz.style import Style, semantic_cmap, value_range
 
-# niivue ships its own colormap vocabulary (verified by inspecting the
-# `cmaps` object literal in src/lacuna/viz/report/assets/niivue.umd.js),
-# distinct from matplotlib's. "blue2red" is the closest available
-# diverging blue/red map to RdBu_r (it does run blue -> ... -> red,
-# unlike "winter" which is a blue-only sequential map that never
-# reaches red). "redyell" (red -> orange -> yellow) is the closest
-# sequential match to YlOrRd's hue family, unlike "warm" which only
-# spans orange -> yellow and never reaches red. "magma" exists in the
-# vendored bundle and matches the matplotlib pvalue family (magma_r),
-# keeping significance maps visually distinct from load maps. Binary
-# masks use "gray" (black -> white).
+# niivue ships its own colormap vocabulary (verified by executing the
+# vendored src/lacuna/viz/report/assets/niivue.umd.js and listing
+# `cmapper.colormaps()`), distinct from matplotlib's. Overlays sit on an
+# MNI T1 underlay, so exact-zero voxels must be transparent: every
+# niivue colormap LUT ramps its alpha channel from 0 at index 0, and
+# values at/below cal_min map to LUT index 0 — i.e. a cal_min epsilon
+# makes zeros fully transparent. That rules out "blue2red" with a
+# symmetric cal range for signed stats (zero would map to the LUT
+# midpoint and paint an opaque haze over the whole grid); instead signed
+# maps use "redyell" for positives plus colormapNegative "blue2cyan"
+# for negatives (niivue's idiomatic diverging display, hue-compatible
+# with matplotlib's RdBu_r: warm = positive, cool = negative).
+# "redyell" (red -> orange -> yellow) is also the closest sequential
+# match to YlOrRd's hue family. Significance maps must match the static
+# slices' magma_r direction (bright = small p = significant), but the
+# bundle only ships forward "magma" (bright at HIGH values) and its
+# 0.45 loadFromUrl drops a `colormapInvert` volume property — so
+# report.js registers "lacuna_magma_r" via nv.addColormap (reversed
+# magma control points, alpha 0 at index 0 to keep sub-cal_min voxels
+# transparent) and the config references it by name. Generic binary
+# maps use "gray" (black -> white); lesion masks use "red" at reduced
+# opacity (light-red highlight on the anatomy).
 _NIIVUE_CMAPS = {
-    "stat": "blue2red",
-    "pvalue": "magma",
+    "stat": "redyell",
+    "pvalue": "lacuna_magma_r",
     "binary": "gray",
+    "lesion": "red",
 }
 _NIIVUE_CMAP_DEFAULT = "redyell"
+_NIIVUE_STAT_NEGATIVE_CMAP = "blue2cyan"
+
+# below/at this value a voxel maps to LUT index 0 (alpha 0) in niivue,
+# and nilearn hides it via `threshold` — exact zeros become transparent
+# so the MNI template shows through. For p-maps this also hides p == 0
+# exactly, which is negligible (out-of-brain voxels are 0 anyway and an
+# in-brain p of exactly 0.0 cannot occur with permutation counts).
+_ZERO_EPSILON = 1e-6
 
 
 def _signed(semantic: str) -> bool:
@@ -51,7 +71,13 @@ def render_slices(
     threshold: float | None = None,
     title: str | None = None,
 ) -> Path:
-    """nilearn slice mosaic; always available (matplotlib Agg)."""
+    """nilearn slice mosaic; always available (matplotlib Agg).
+
+    ``plot_stat_map``'s default background is the MNI152 template (never
+    overridden here); ``threshold`` defaults to a tiny epsilon so
+    exact-zero voxels are transparent and the anatomy shows through.
+    Pass an explicit ``threshold`` to override.
+    """
     import matplotlib
 
     matplotlib.use("Agg")
@@ -59,10 +85,13 @@ def render_slices(
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    if threshold is None:
+        threshold = _ZERO_EPSILON
     data = np.asarray(container.data.dataobj)
     lo, hi = value_range(data, signed=_signed(semantic))
     cmap = semantic_cmap(semantic)
     vmin = None
+    colorbar = True
     if cmap == "lacuna_binary":
         # binary masks: custom dark-gray -> white map (matplotlib has no
         # built-in equivalent; semantic_cmap returns a sentinel name) with
@@ -72,6 +101,15 @@ def render_slices(
 
         cmap = LinearSegmentedColormap.from_list("lacuna_binary", ["#404040", "#FFFFFF"])
         vmin, hi = 0.0, 1.0
+    elif cmap == "lacuna_lesion":
+        # lesion masks: constant light red on the MNI template (the
+        # epsilon threshold keeps 0 transparent, so only the lesion is
+        # tinted). A colorbar for a constant color is noise — off.
+        from matplotlib.colors import LinearSegmentedColormap
+
+        cmap = LinearSegmentedColormap.from_list("lacuna_lesion", ["#ff8a80", "#ff8a80"])
+        vmin, hi = 0.0, 1.0
+        colorbar = False
     # nilearn's colorbar tick formatter (get_cbar_ticks) runs its rounding
     # lambda through np.vectorize, whose otype-probing machinery spuriously
     # raises an "invalid value encountered" FPE flag on this numpy version
@@ -88,7 +126,7 @@ def render_slices(
             vmin=vmin,
             vmax=hi,
             threshold=threshold,
-            colorbar=True,
+            colorbar=colorbar,
             # no title by default: in reports the HTML section heading
             # already names the map, and nilearn's title bar duplicates it
             title=title,
@@ -154,24 +192,48 @@ def render_niivue(
     *,
     data_ref: str,
     semantic: str = "stat",
+    bg_ref: str | None = None,
 ) -> dict:
     """Config for an embedded niivue viewer. Pure — writes nothing.
 
     ``data_ref`` is the URL the report will use (relative path or data
-    URI when bundling).
+    URI when bundling). ``bg_ref``, if given, is the URL of an MNI T1
+    anatomical underlay listed as the first (base) volume: grayscale,
+    full opacity, no cal clipping.
+
+    The overlay's ``cal_min`` is floored at a tiny epsilon: niivue maps
+    values at/below cal_min to colormap LUT index 0, whose alpha is 0 in
+    every colormap the report uses — exact-zero voxels render fully
+    transparent and the anatomy shows through (verified empirically in
+    headless Firefox against the vendored bundle). Signed stat maps get
+    ``colormapNegative`` so negative values stay visible (a symmetric
+    cal range would instead paint zeros with the LUT midpoint).
     """
     data = np.asarray(container.data.dataobj)
     lo, hi = value_range(data, signed=_signed(semantic))
-    return {
-        "volumes": [
+    overlay = {
+        "url": data_ref,
+        "name": container.name,
+        "colormap": _NIIVUE_CMAPS.get(semantic, _NIIVUE_CMAP_DEFAULT),
+        "cal_min": _ZERO_EPSILON,
+        "cal_max": hi,
+        # lesions read as a light tint over the anatomy; other overlays
+        # stay near-opaque but let the template ghost through
+        "opacity": 0.6 if semantic == "lesion" else 0.8,
+    }
+    if _signed(semantic):
+        # negatives mirror the positive range: niivue defaults
+        # cal_minNeg/cal_maxNeg to the negated cal range when unset
+        overlay["colormapNegative"] = _NIIVUE_STAT_NEGATIVE_CMAP
+    volumes = []
+    if bg_ref:
+        volumes.append(
             {
-                "url": data_ref,
-                "name": container.name,
-                "colormap": _NIIVUE_CMAPS.get(semantic, _NIIVUE_CMAP_DEFAULT),
-                "cal_min": lo,
-                "cal_max": hi,
+                "url": bg_ref,
+                "name": "mni_t1.nii.gz",
+                "colormap": "gray",
                 "opacity": 1.0,
             }
-        ],
-        "semantic": semantic,
-    }
+        )
+    volumes.append(overlay)
+    return {"volumes": volumes, "semantic": semantic}

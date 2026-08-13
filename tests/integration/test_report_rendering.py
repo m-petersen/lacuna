@@ -77,6 +77,46 @@ def test_report_js_awaits_attach_and_marks_loaded(full_tree):
     assert "setTimeout" in report_js  # watchdog fallback
 
 
+def test_report_js_surfaces_error_details(full_tree):
+    # when init/load fails or the watchdog fires, the fallback must show
+    # WHY (a <code> line with the error text) and stamp the message on
+    # panel.dataset.nvError for DOM-level debugging
+    assert main(["report", str(full_tree)]) == 0
+    report_js = (full_tree / "reports" / "assets" / "report.js").read_text()
+    assert "nvError" in report_js
+    assert "timed out" in report_js  # watchdog message
+    assert 'createElement("code")' in report_js  # error text rendered visibly
+
+
+def test_report_js_registers_reversed_pvalue_colormap(full_tree):
+    # niivue 0.45 ships only forward "magma" (bright = HIGH) and drops a
+    # per-volume colormapInvert in loadFromUrl, so report.js registers a
+    # reversed magma via nv.addColormap — bright = small p = significant,
+    # matching the static magma_r slice figures
+    assert main(["report", str(full_tree)]) == 0
+    report_js = (full_tree / "reports" / "assets" / "report.js").read_text()
+    assert "lacuna_magma_r" in report_js
+    assert "addColormap" in report_js
+
+
+def test_niivue_panels_have_mni_underlay(full_tree):
+    # every interactive panel lists the MNI T1 template as its first
+    # (base) volume, copied once into reports/assets/
+    assert main(["report", str(full_tree)]) == 0
+    reports = full_tree / "reports"
+    assert (reports / "assets" / "mni_t1.nii.gz").is_file()
+    import html as html_mod
+    import json
+
+    page = (reports / "sub-01_report.html").read_text()
+    configs = [
+        json.loads(html_mod.unescape(m)) for m in re.findall(r"data-nv-config='([^']*)'", page)
+    ]
+    assert configs
+    for config in configs:
+        assert config["volumes"][0]["url"].endswith("mni_t1.nii.gz")
+
+
 def test_bundle_report_has_no_local_references(full_tree):
     assert main(["report", str(full_tree), "--bundle", "--overwrite"]) == 0
     bundle = full_tree / "reports" / "sub-01_report.bundle.html"
