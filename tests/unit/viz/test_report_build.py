@@ -496,11 +496,16 @@ class TestMniUnderlay:
             assert len(config["volumes"]) == 1  # overlay only, no underlay
         assert any("template" in w.lower() for w in result.warnings)
 
-    def test_template_source_is_nilearn_cache_not_templateflow(self, monkeypatch, tmp_path):
+    def test_template_source_is_masked_nilearn_cache_not_templateflow(self, monkeypatch, tmp_path):
         # lacuna deliberately does not read a TemplateFlow cache (that
         # made the underlay machine-dependent): the single source is
-        # nilearn's wheel-bundled MNI152, cached under
-        # <cache>/lacuna/viz/mni152_t1_2mm.nii.gz
+        # nilearn's wheel-bundled MNI152, skull-stripped with nilearn's
+        # matching brain mask (the raw template includes the skull, which
+        # niivue renders as-is) and cached under
+        # <cache>/lacuna/viz/mni152_t1_2mm_brain.nii.gz
+        import nibabel as nib
+        import numpy as np
+
         from lacuna.viz.report import build as build_mod
 
         build_mod._mni_t1_source.cache_clear()
@@ -511,8 +516,21 @@ class TestMniUnderlay:
         (tf / "tpl-MNI152NLin6Asym_res-02_T1w.nii.gz").write_bytes(b"not the template")
         try:
             source = build_mod._mni_t1_source()
-            assert source == tmp_path / "lacuna" / "viz" / "mni152_t1_2mm.nii.gz"
+            assert source == tmp_path / "lacuna" / "viz" / "mni152_t1_2mm_brain.nii.gz"
             assert source.is_file() and source.stat().st_size > 10_000
+
+            img = nib.load(source)
+            data = np.asarray(img.dataobj)
+            assert img.get_data_dtype() == np.float32
+            assert data[0, 0, 0] == 0.0  # corner voxel: outside the head
+            # skull-stripped: nothing survives outside nilearn's brain mask
+            from nilearn.datasets import load_mni152_brain_mask
+
+            mask = np.asarray(load_mni152_brain_mask(resolution=2).dataobj) > 0
+            assert not np.any(data[~mask])
+            # the raw (skull-on) template is ~46% nonzero; the brain-only
+            # volume is ~21% — a masked file must stay well below the raw
+            assert (data != 0).mean() < 0.3
         finally:
             build_mod._mni_t1_source.cache_clear()
 

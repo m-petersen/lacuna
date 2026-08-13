@@ -153,25 +153,35 @@ def _mni_t1_source() -> Path | None:
     """Local path of THE MNI T1 template — the one brain every view uses.
 
     nilearn's wheel-bundled MNI152 template (offline; nilearn is a core
-    report dependency) at 2 mm, saved once to
-    ``~/.cache/lacuna/viz/mni152_t1_2mm.nii.gz`` and reused. The same
-    file backs the niivue underlay AND is passed as ``bg_img`` to the
-    nilearn slice mosaics, so both views provably share one source.
-    lacuna deliberately does not read a TemplateFlow cache here — that
-    made the underlay machine-dependent.
+    report dependency) at 2 mm, skull-stripped with nilearn's matching
+    whole-brain mask (``load_mni152_brain_mask`` — also offline, it is
+    derived by thresholding the same bundled template) and saved once to
+    ``~/.cache/lacuna/viz/mni152_t1_2mm_brain.nii.gz``. The raw template
+    includes the skull, which niivue would render as-is; the static
+    slices only ever LOOKED stripped because of nilearn's display
+    processing. The same masked file backs the niivue underlay AND is
+    passed as ``bg_img`` to the nilearn slice mosaics, so both views
+    provably share one source. lacuna deliberately does not read a
+    TemplateFlow cache here — that made the underlay machine-dependent.
 
     Returns None on failure — callers must degrade gracefully.
     """
     try:
-        from nilearn.datasets import load_mni152_template
+        import nibabel as nib
+        import numpy as np
+        from nilearn.datasets import load_mni152_brain_mask, load_mni152_template
 
         cache_dir = (
             Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "lacuna" / "viz"
         )
         cache_dir.mkdir(parents=True, exist_ok=True)
-        dest = cache_dir / "mni152_t1_2mm.nii.gz"
+        dest = cache_dir / "mni152_t1_2mm_brain.nii.gz"
         if not dest.is_file():
-            load_mni152_template(resolution=2).to_filename(dest)
+            template = load_mni152_template(resolution=2)
+            mask = load_mni152_brain_mask(resolution=2)  # same 2 mm grid
+            data = np.asarray(template.dataobj, dtype="float32")
+            data *= np.asarray(mask.dataobj) > 0
+            nib.Nifti1Image(data, template.affine).to_filename(dest)
         return dest
     except Exception:
         return None
