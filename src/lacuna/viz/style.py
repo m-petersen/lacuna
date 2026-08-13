@@ -34,8 +34,6 @@ class Style:
     slice_display_mode: str = "z"  # nilearn display_mode for mosaics
     slice_cuts: int = 7  # number of slices in a mosaic
     dpi: int = 150
-    figsize_surface: tuple[float, float] = (10.0, 5.0)
-    lesion_color: str = "#D7263D"
     extra: dict = field(default_factory=dict)
 
 

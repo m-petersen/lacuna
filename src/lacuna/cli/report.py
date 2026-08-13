@@ -52,9 +52,16 @@ def _run(args: argparse.Namespace) -> int:
     print(f"Wrote {len(result.pages)} report page(s) to {result.output_dir}")
     for warning in result.warnings:
         print(f"  note: {warning}")
-    if result.warnings:
+    # "already exists, skipped" notes just mean an incremental rebuild left
+    # a page untouched — that's expected, not a degradation. Only point at
+    # --overwrite when *every* note is one of those; otherwise something
+    # actually failed to render and the original hint still applies.
+    non_skip_warnings = [w for w in result.warnings if "already exists, skipped" not in w]
+    if non_skip_warnings:
         print(
             "Some figures were skipped (see notes). Reports are still valid; "
             "rerun after fixing the noted issues to fill the gaps."
         )
+    elif result.warnings:
+        print("Use --overwrite to rebuild existing pages.")
     return 0

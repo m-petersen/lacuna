@@ -101,6 +101,11 @@ td.bar {
   width: 40%;
 }
 
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .bar-fill {
   height: 0.75rem;
   background: var(--accent);

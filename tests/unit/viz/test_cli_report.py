@@ -33,6 +33,17 @@ class TestReportCommand:
         assert exit_code == 0
         assert list((derivatives / "reports").glob("*_report.bundle.html"))
 
+    def test_pure_skip_notes_suggest_overwrite_not_rerun(self, derivatives, capsys):
+        main(["report", str(derivatives)])
+        capsys.readouterr()  # discard first run's output
+
+        exit_code = main(["report", str(derivatives)])
+        assert exit_code == 0
+        out = capsys.readouterr().out
+        assert "already exists, skipped" in out
+        assert "Use --overwrite to rebuild existing pages." in out
+        assert "rerun after fixing the noted issues" not in out
+
 
 class TestStatisticsHint:
     def test_statistics_prints_report_hint(self, derivatives, tmp_path, capsys):

@@ -144,6 +144,58 @@ class TestBuildReports:
         assert config["volumes"][0]["url"] == expected_url
         assert "&" in expected_url  # sanity: the test actually exercises escaping
 
+    def test_partial_rebuild_keeps_all_subjects_in_index(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)  # full cohort
+        build_reports(derivatives, subjects=["sub-01"])  # filtered rebuild
+
+        index = (derivatives / "reports" / "index.html").read_text()
+        assert "sub-01_report.html" in index
+        assert "sub-02_report.html" in index  # must not vanish from the index
+
+    def test_bad_subject_file_becomes_section_error_not_crash(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        # Corrupt sub-01's voxel feature file — loading it must not abort
+        # the whole report run; it must degrade to an error card for that
+        # subject's section only, and every other page still gets written.
+        bad_file = next((derivatives / "sub-01").rglob("*_statmap.nii.gz"))
+        bad_file.write_bytes(b"not a real nifti file")
+
+        result = build_reports(derivatives)
+        reports = derivatives / "reports"
+        assert (reports / "index.html").is_file()
+        assert (reports / "sub-01_report.html").is_file()
+        assert (reports / "sub-02_report.html").is_file()
+
+        html = (reports / "sub-01_report.html").read_text()
+        assert "degraded" in html  # error card present for the bad section
+        assert any("sub-01" in w for w in result.warnings)
+
+        # sub-02 (unaffected) must still render its niivue panel normally
+        html2 = (reports / "sub-02_report.html").read_text()
+        assert "data-nv-config" in html2
+
+    def test_snm_disconnection_feature_uses_load_semantic(self, tmp_path):
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.viz.report.build import build_reports
+
+        root = tmp_path / "derivatives"
+        anat = root / "sub-01" / "anat"
+        anat.mkdir(parents=True)
+        rng = np.random.default_rng(0)
+        nib.save(
+            nib.Nifti1Image(rng.random((5, 5, 5)).astype("float32"), AFFINE),
+            anat / "sub-01_space-MNI152NLin6Asym_method-snm_desc-disconnectionpct_statmap.nii.gz",
+        )
+
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        assert '"colormap": "redyell"' in html  # load semantic, not stat
+
 
 class TestGroupReports:
     def test_vectorstats_group_page(self, derivatives, stats_scaffold):
@@ -157,6 +209,43 @@ class TestGroupReports:
         assert "fwe_pvalue_t1" in html  # annotated columns shown
         assert "0.040" in html  # significant value present
         assert "vectorstats" in html  # provenance summary
+
+    def test_nonfinite_value_renders_as_en_dash(self, derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        scaffold = derivatives / "stats_fd"
+        results = scaffold / "results"
+        results.mkdir(parents=True)
+        (scaffold / "provenance.json").write_text(
+            json.dumps(
+                {
+                    "analysis": "fd",
+                    "feature": "testatlas",
+                    "kind": "parcel",
+                    "tool": "vectorstats",
+                    "subjects": ["sub-01", "sub-02"],
+                    "options": {},
+                    "command": "vectorstats ...",
+                }
+            )
+        )
+        import pandas as pd
+
+        regions = ["regionA", "regionB"]
+        pd.DataFrame(
+            {
+                "index": range(len(regions)),
+                "region": regions,
+                "Zstat_t1": [1.0, float("nan")],
+                "fwe_pvalue_t1": [0.9, 0.5],
+            }
+        ).to_csv(results / "annotated.tsv", sep="\t", index=False)
+
+        build_reports(derivatives)
+        page = next((derivatives / "reports").glob("group_*_report.html"))
+        html = page.read_text()
+        assert "<td class='num'>–</td>" in html
+        assert "<td class='num'>nan</td>" not in html
 
     def test_mrclusterstats_group_page(self, derivatives):
         import nibabel as nib

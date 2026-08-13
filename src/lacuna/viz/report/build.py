@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -172,6 +173,24 @@ def _niivue_panel(
     )
 
 
+def _voxel_semantic(desc: str | None) -> str:
+    """Colormap semantic for a voxel map based on its ``desc``/feature
+    token. Non-negative maps (disconnection percentages, overlap, TDI)
+    get the sequential "load" semantic; everything else (t/Z-stats,
+    effect sizes, ...) gets the diverging "stat" semantic."""
+    desc_lower = (desc or "").lower()
+    if any(token in desc_lower for token in ("disconnection", "tdi", "overlap", "pct")):
+        return "load"
+    return "stat"
+
+
+def _load_voxel_map(path: Path, name: str, space: str) -> VoxelMap:
+    import nibabel as nib
+
+    img = nib.load(str(path))
+    return VoxelMap(name=name, data=img, space=space, resolution=float(img.header.get_zooms()[0]))
+
+
 def _lesion_section(
     subject_name: str,
     lesion_mask: Path,
@@ -181,24 +200,28 @@ def _lesion_section(
     reports_dir: Path,
     bundle: bool,
 ) -> tuple[dict, str | None]:
-    import nibabel as nib
-
     from lacuna.io.bids import _parse_bids_filename
 
+    slot = f"{subject_name}: lesion"
     entities = _parse_bids_filename(lesion_mask.name)
-    img = nib.load(str(lesion_mask))
-    container = VoxelMap(
-        name="lesion",
-        data=img,
-        space=entities.get("space", "unknown"),
-        resolution=float(img.header.get_zooms()[0]),
+    load_result = _safe_render(
+        warnings,
+        f"{slot} load",
+        _load_voxel_map,
+        lesion_mask,
+        "lesion",
+        entities.get("space", "unknown"),
     )
+    if not load_result["ok"]:
+        return {"heading": "Lesion", "body_html": _error_card(load_result["error"])}, None
+    container = load_result["value"]
+
     fig = _static_figure(
         container,
         "slices",
         "lesion",
         warnings=warnings,
-        slot=f"{subject_name}: lesion",
+        slot=f"{slot} slices",
         style=style,
         image_root=image_root,
         reports_dir=reports_dir,
@@ -209,6 +232,20 @@ def _lesion_section(
     body = _img_html(fig, "lesion mask")
     thumb = fig["src"] if fig["ok"] else None
     return {"heading": "Lesion", "body_html": body}, thumb
+
+
+def _read_tsv(path: Path):
+    import pandas as pd
+
+    return pd.read_csv(path, sep="\t")
+
+
+def _load_parcel_data(path: Path, name: str, token: str) -> ParcelData:
+    import pandas as pd
+
+    df = pd.read_csv(path, sep="\t")
+    data = dict(zip(df["region"], df["value"], strict=True))
+    return ParcelData(name=name, data=data, parcel_names=[token], aggregation_method="percent")
 
 
 def _feature_section(
@@ -226,19 +263,23 @@ def _feature_section(
     thumb: str | None = None
 
     if feature.kind == "voxel":
-        import nibabel as nib
-
-        img = nib.load(str(path))
-        container = VoxelMap(
-            name=f"{feature.analysis}-{feature.token}",
-            data=img,
-            space=entities.get("space", "unknown"),
-            resolution=float(img.header.get_zooms()[0]),
+        load_result = _safe_render(
+            warnings,
+            f"{slot} load",
+            _load_voxel_map,
+            path,
+            f"{feature.analysis}-{feature.token}",
+            entities.get("space", "unknown"),
         )
+        if not load_result["ok"]:
+            return {"heading": heading, "body_html": _error_card(load_result["error"])}, None
+        container = load_result["value"]
+        semantic = _voxel_semantic(feature.desc)
+
         fig = _static_figure(
             container,
             "slices",
-            "stat",
+            semantic,
             warnings=warnings,
             slot=f"{slot} slices",
             style=style,
@@ -251,7 +292,7 @@ def _feature_section(
         body = _img_html(fig, heading)
         body += _niivue_panel(
             container,
-            "stat",
+            semantic,
             warnings=warnings,
             slot=f"{slot} niivue",
             style=style,
@@ -261,16 +302,18 @@ def _feature_section(
         )
         thumb = fig["src"] if fig["ok"] else None
     else:  # parcel
-        import pandas as pd
-
-        df = pd.read_csv(path, sep="\t")
-        data = dict(zip(df["region"], df["value"], strict=True))
-        container = ParcelData(
-            name=f"{feature.analysis}-{feature.token}",
-            data=data,
-            parcel_names=[feature.token],
-            aggregation_method="percent",
+        load_result = _safe_render(
+            warnings,
+            f"{slot} load",
+            _load_parcel_data,
+            path,
+            f"{feature.analysis}-{feature.token}",
+            feature.token,
         )
+        if not load_result["ok"]:
+            return {"heading": heading, "body_html": _error_card(load_result["error"])}, None
+        container = load_result["value"]
+
         table_result = _safe_render(
             warnings, f"{slot} table", render, container, "table", style, semantic="load"
         )
@@ -294,6 +337,24 @@ def _feature_section(
         thumb = fig["src"] if fig["ok"] else None
 
     return {"heading": heading, "body_html": body}, thumb
+
+
+def _existing_subject_pages(reports_dir: Path) -> list[tuple[str, str]]:
+    """Subject report pages already sitting in ``reports_dir`` from a
+    previous run — ``[(subject_id, page_filename), ...]``. Used so a
+    filtered/partial rebuild doesn't drop subjects it didn't touch this
+    time from the index."""
+    found = []
+    for page in sorted(reports_dir.glob("sub-*_report*.html")):
+        name = page.name
+        if name.endswith("_report.bundle.html"):
+            subject_id = name[: -len("_report.bundle.html")]
+        elif name.endswith("_report.html"):
+            subject_id = name[: -len("_report.html")]
+        else:
+            continue
+        found.append((subject_id, name))
+    return found
 
 
 def _existing_thumbnail(assets_dir: Path, reports_dir: Path, subject_name: str) -> str | None:
@@ -446,6 +507,14 @@ def build_reports(
                 pages.append(group_page)
                 group_page_names.append(group_page.name)
 
+    # A filtered run (subjects=[...]) only knows about the subjects it just
+    # processed. Without this, rewriting index.html after a partial run
+    # would drop every other subject's link/thumbnail even though their
+    # pages are still sitting right there on disk.
+    for subject_id, page_name in _existing_subject_pages(reports_dir):
+        subject_pages.setdefault(subject_id, page_name)
+        thumbnails.setdefault(subject_id, _existing_thumbnail(assets_dir, reports_dir, subject_id))
+
     index_html = env.get_template("index.html").render(
         subjects=sorted(subject_pages),
         subject_pages=subject_pages,
@@ -493,7 +562,8 @@ def _render_group_vectorstats_table(df) -> str:
         cells = [f"<td>{html.escape(str(row[label_col]))}</td>"]
         for col in numeric_cols:
             value = row[col]
-            cells.append(f"<td class='num'>{value:.3f}</td>")
+            text = f"{value:.3f}" if math.isfinite(value) else "–"
+            cells.append(f"<td class='num'>{text}</td>")
         badge = '<span class="sig-badge">significant</span>' if is_sig else ""
         rows.append(f"<tr{row_class}>{''.join(cells)}<td>{badge}</td></tr>")
 
@@ -507,29 +577,34 @@ def _render_group_vectorstats_table(df) -> str:
 def _cluster_map_section(
     scaffold_name: str,
     nii_path: Path,
+    voxel_semantic: str,
     style: Style,
     warnings: list[str],
     image_root: Path,
     reports_dir: Path,
     bundle: bool,
 ) -> dict:
-    """Section for one mrclusterstats output map (slices + niivue panel)."""
-    import nibabel as nib
+    """Section for one mrclusterstats output map (slices + niivue panel).
 
+    ``voxel_semantic`` ("stat" or "load", from the statistics run's
+    feature token via ``_voxel_semantic``) picks the colormap for
+    non-pvalue maps; FWE 1-p maps always use "pvalue" regardless.
+    """
     stem = nii_path.name
     for ext in (".nii.gz", ".nii"):
         if stem.endswith(ext):
             stem = stem[: -len(ext)]
             break
     is_pvalue = "1mpvalue" in nii_path.name
-    semantic = "pvalue" if is_pvalue else "stat"
+    semantic = "pvalue" if is_pvalue else voxel_semantic
     heading = f"{stem} (FWE 1−p)" if is_pvalue else stem
     slot = f"group {scaffold_name}: {stem}"
 
-    img = nib.load(str(nii_path))
-    container = VoxelMap(
-        name=stem, data=img, space="unknown", resolution=float(img.header.get_zooms()[0])
-    )
+    load_result = _safe_render(warnings, f"{slot} load", _load_voxel_map, nii_path, stem, "unknown")
+    if not load_result["ok"]:
+        return {"heading": heading, "body_html": _error_card(load_result["error"])}
+    container = load_result["value"]
+
     fig = _static_figure(
         container,
         "slices",
@@ -600,12 +675,14 @@ def _build_group_page(
     if tool == "vectorstats":
         annotated = results_dir / "annotated.tsv"
         if annotated.is_file():
-            import pandas as pd
-
-            df = pd.read_csv(annotated, sep="\t")
-            sections.append(
-                {"heading": "Annotated results", "body_html": _render_group_vectorstats_table(df)}
+            load_result = _safe_render(
+                warnings, f"group {run.scaffold_dir.name}: annotated.tsv load", _read_tsv, annotated
             )
+            if load_result["ok"]:
+                body = _render_group_vectorstats_table(load_result["value"])
+            else:
+                body = _error_card(load_result["error"])
+            sections.append({"heading": "Annotated results", "body_html": body})
         else:
             sections.append(
                 {
@@ -614,6 +691,7 @@ def _build_group_page(
                 }
             )
     else:
+        voxel_semantic = _voxel_semantic(feature)
         nii_files = sorted(results_dir.glob("*.nii.gz"))
         if not nii_files:
             sections.append(
@@ -624,6 +702,7 @@ def _build_group_page(
                 _cluster_map_section(
                     run.scaffold_dir.name,
                     nii_path,
+                    voxel_semantic,
                     style,
                     warnings,
                     image_root,
