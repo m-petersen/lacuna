@@ -34,7 +34,7 @@ abstract: >-
   through containerized environments and records traceable provenance for every 
   result, all within a modular architecture designed to grow toward further 
   lesion-characterization methods.
-license: MIT
+license: GPL-3.0-or-later
 version: 0.1.0
 date-released: "2026-06-12"
 keywords:

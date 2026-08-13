@@ -1,14 +1,14 @@
 Lacuna — Third-Party Data and Software Notices
 ==============================================
 
-The Lacuna source code is licensed under the MIT License (see the LICENSE
+The Lacuna source code is licensed under the GNU General Public License v3.0 (see the LICENSE
 file). This NOTICE documents third-party material that Lacuna depends on,
 bundles, or downloads at runtime. Each item is governed by its OWN license,
-not by Lacuna's MIT license.
+not by Lacuna's GPL-3.0 license.
 
 IMPORTANT: Some datasets that Lacuna downloads are restricted to NON-COMMERCIAL
 use. If you intend to use Lacuna commercially, review the terms of every dataset 
-you fetch — the MIT license on the code does NOT grant commercial rights to the data.
+you fetch — the GPL-3.0 license on the code does NOT grant commercial rights to the data.
 
 Lacuna does not redistribute these datasets in its source tree; it downloads
 them on demand from their upstream hosts (OSF, Harvard Dataverse, Figshare,

@@ -564,7 +564,7 @@ def _read_notice() -> str | None:
 def _show_licenses_info() -> int:
     """Display licenses of the datasets Lacuna bundles or downloads.
 
-    The Lacuna source code is MIT-licensed, but the templates, atlases, and
+    The Lacuna source code is GPL-3.0-licensed, but the templates, atlases, and
     connectomes it operates on carry their own terms — some non-commercial.
     The text is read from the NOTICE file so the CLI and NOTICE never diverge.
     """
@@ -577,7 +577,7 @@ def _show_licenses_info() -> int:
     print("\nDataset Licenses")
     print("=" * 70)
     print(
-        "\nLacuna's source code is MIT-licensed, but the datasets it downloads are\n"
+        "\nLacuna's source code is GPL-3.0-licensed, but the datasets it downloads are\n"
         "NOT — each carries its own license, and some (the FSL-derived\n"
         "MNI152NLin6Asym template data) are restricted to non-commercial use.\n"
         "\nThe NOTICE file could not be located in this installation. See it online:\n"

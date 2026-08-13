@@ -5,7 +5,7 @@
 <h1 align="center">Lacuna</h1>
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Documentation](https://readthedocs.org/projects/lacuna-py/badge/?version=latest)](https://lacuna-py.readthedocs.io/en/latest/)
 [![status](https://img.shields.io/badge/status-alpha-orange)](https://github.com/m-petersen/lacuna)
 [![DOI](https://zenodo.org/badge/1093379161.svg)](https://doi.org/10.5281/zenodo.20668457)
@@ -82,4 +82,4 @@ Lacuna is developed as part of the [Meta VCI Map Consortium](https://metavcimap.
 
 ## License
 
-Code: MIT, see [LICENSE](LICENSE). Reference datasets carry their own licenses, some restricted to non-commercial use. Run `lacuna info licenses` for details.
+Code: GPL-3.0-or-later, see [LICENSE](LICENSE). Reference datasets carry their own licenses, some restricted to non-commercial use. Run `lacuna info licenses` for details.
