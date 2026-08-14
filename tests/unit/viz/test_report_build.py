@@ -812,6 +812,114 @@ class TestGroupReports:
         assert "_sig.nii.gz" not in html
         assert not list((derivatives / "reports" / "assets").rglob("*_sig.nii.gz"))
 
+    def test_group_map_sort_key(self):
+        from lacuna.viz.report.build import _group_map_sort_key
+
+        shuffled = [
+            "Zstat_t1.nii.gz",
+            "uncorrected_pvalue_t1.nii.gz",
+            "tvalue_t2.nii.gz",
+            "beta1.nii.gz",
+            "std_dev_t1.nii.gz",
+            "fwe_1mpvalue_t2.nii.gz",
+            "abs_effect_t1.nii.gz",
+            "tvalue_t1.nii.gz",
+            "fwe_1mpvalue_t1.nii.gz",
+            "beta0.nii.gz",
+            "tfce.nii.gz",
+            "tvalue.nii.gz",
+        ]
+        assert sorted(shuffled, key=_group_map_sort_key) == [
+            "beta0.nii.gz",
+            "beta1.nii.gz",
+            "tvalue.nii.gz",  # suffixless before _t1
+            "tvalue_t1.nii.gz",
+            "tvalue_t2.nii.gz",
+            "fwe_1mpvalue_t1.nii.gz",  # corrected before uncorrected
+            "fwe_1mpvalue_t2.nii.gz",
+            "uncorrected_pvalue_t1.nii.gz",
+            "abs_effect_t1.nii.gz",  # the rest alphabetically
+            "std_dev_t1.nii.gz",
+            "tfce.nii.gz",
+            "Zstat_t1.nii.gz",
+        ]
+
+    def test_group_map_sections_in_canonical_order(self, derivatives, monkeypatch):
+        # glob order (alphabetical) buries the model coefficients and
+        # shows Zstat before the p-maps; the page must order sections
+        # beta -> tvalue -> corrected -> uncorrected -> rest
+        import nibabel as nib
+        import numpy as np
+
+        from .conftest import write_scaffold_model
+
+        scaffold = derivatives / "stats_voxel"
+        results = scaffold / "results"
+        results.mkdir(parents=True)
+        (scaffold / "provenance.json").write_text(
+            json.dumps(
+                {
+                    "analysis": "fnm",
+                    "feature": "tmap",
+                    "kind": "voxel",
+                    "tool": "mrclusterstats",
+                    "subjects": ["sub-01", "sub-02"],
+                    "options": {},
+                    "command": "mrclusterstats ...",
+                }
+            )
+        )
+        write_scaffold_model(scaffold)
+        rng = np.random.default_rng(3)
+        stems = [
+            "Zstat_t1",
+            "abs_effect_t1",
+            "beta0",
+            "beta1",
+            "fwe_1mpvalue_t1",
+            "std_dev_t1",
+            "tfce_t1",
+            "tvalue_t1",
+            "uncorrected_pvalue_t1",
+        ]
+        for stem in stems:
+            nib.save(
+                nib.Nifti1Image(rng.random((5, 5, 5)).astype("float32"), AFFINE),
+                results / f"{stem}.nii.gz",
+            )
+
+        # stub the slices renderer: ordering is a page-structure concern,
+        # real mosaics for 9 maps would only slow the test down
+        from pathlib import Path
+
+        from lacuna.core.data_types import VoxelMap
+        from lacuna.viz import registry as reg
+
+        def stub(container, style, *, output_path, **kwargs):
+            out = Path(output_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"png")
+            return out
+
+        monkeypatch.setitem(reg._REGISTRY, (VoxelMap, "slices"), stub)
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        html = next((derivatives / "reports").glob("group_*fnm*_report.html")).read_text()
+        expected = [
+            "beta0",
+            "beta1",
+            "tvalue_t1",
+            "fwe_1mpvalue_t1",
+            "uncorrected_pvalue_t1",
+            "abs_effect_t1",
+            "std_dev_t1",
+            "tfce_t1",
+            "Zstat_t1",
+        ]
+        positions = [html.index(f"<h2>{stem}") for stem in expected]
+        assert positions == sorted(positions), expected
+
     def test_group_provenance_summarizes_subjects(self, derivatives, stats_scaffold):
         # the provenance block shows a count, never the subject list or
         # per-subject source file paths

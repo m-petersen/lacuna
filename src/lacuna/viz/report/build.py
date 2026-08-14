@@ -869,6 +869,40 @@ def _group_map_semantic(filename: str) -> str:
     return "stat"
 
 
+# canonical section order on mrclusterstats group pages: model
+# coefficients first, then the fitted statistic, then significance
+# (corrected before uncorrected); everything else follows alphabetically
+_GROUP_MAP_ORDER = ("beta", "tvalue", "fwe_1mpvalue", "uncorrected_pvalue")
+
+
+def _group_map_sort_key(filename: str) -> tuple:
+    """Sort key for mrclusterstats group-page sections.
+
+    Priority classes (see ``_GROUP_MAP_ORDER``): beta* < tvalue* <
+    fwe_1mpvalue* < uncorrected_pvalue* < everything else (Zstat,
+    std_effect, abs_effect, std_dev, tfce, null_contributions,
+    unknowns) alphabetically. Within one base name the contrast suffix
+    orders sections (suffixless first, then _t1 < _t2 < ...).
+    """
+    import re
+
+    stem = filename
+    for ext in (".nii.gz", ".nii"):
+        if stem.endswith(ext):
+            stem = stem[: -len(ext)]
+            break
+    match = re.search(r"_t(\d+)$", stem)
+    contrast = int(match.group(1)) if match else 0
+    base = stem[: match.start()] if match else stem
+    base_lower = base.lower()
+    priority = len(_GROUP_MAP_ORDER)
+    for i, prefix in enumerate(_GROUP_MAP_ORDER):
+        if base_lower.startswith(prefix):
+            priority = i
+            break
+    return (priority, base_lower, contrast)
+
+
 def _cluster_map_section(
     scaffold_name: str,
     nii_path: Path,
@@ -1155,7 +1189,7 @@ def _build_group_page(
                 }
             )
     else:
-        nii_files = sorted(results_dir.glob("*.nii.gz"))
+        nii_files = sorted(results_dir.glob("*.nii.gz"), key=lambda p: _group_map_sort_key(p.name))
         if not nii_files:
             sections.append(
                 {"heading": "Cluster maps", "body_html": _error_card("no results found")}
