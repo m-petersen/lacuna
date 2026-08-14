@@ -241,7 +241,7 @@ def render_niivue(
         volumes.append(
             {
                 "url": bg_ref,
-                "name": "mni_t1.nii.gz",
+                "name": "mni_t1_brain.nii.gz",
                 "colormap": "gray",
                 "opacity": 1.0,
             }

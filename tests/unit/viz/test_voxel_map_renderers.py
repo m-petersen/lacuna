@@ -217,10 +217,10 @@ class TestNiivueConfig:
             Style(),
             data_ref="../sub-01/anat/map.nii.gz",
             semantic="stat",
-            bg_ref="assets/mni_t1.nii.gz",
+            bg_ref="assets/mni_t1_brain.nii.gz",
         )
         base, overlay = cfg["volumes"]
-        assert base["url"] == "assets/mni_t1.nii.gz"
+        assert base["url"] == "assets/mni_t1_brain.nii.gz"
         assert base["colormap"] == "gray"
         assert base["opacity"] == 1.0
         assert "cal_min" not in base and "cal_max" not in base

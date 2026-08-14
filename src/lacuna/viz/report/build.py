@@ -145,7 +145,12 @@ def _img_html(fig: dict, alt: str) -> str:
     return _error_card(fig["error"])
 
 
-_MNI_T1_FILENAME = "mni_t1.nii.gz"
+# report-asset name of the shared underlay. "_brain" distinguishes the
+# skull-stripped template from the "mni_t1.nii.gz" that pre-skull-strip
+# builds left in reports/assets/ — new configs reference the new name,
+# so a stale skull-on copy can never be picked up again.
+_MNI_T1_FILENAME = "mni_t1_brain.nii.gz"
+_MNI_T1_STALE_FILENAME = "mni_t1.nii.gz"
 
 
 @functools.lru_cache(maxsize=1)
@@ -187,13 +192,20 @@ def _mni_t1_source() -> Path | None:
         return None
 
 
-def _mni_underlay_ref(assets_dir: Path, bundle: bool, warnings: list[str]) -> str | None:
+def _mni_underlay_ref(
+    assets_dir: Path, bundle: bool, warnings: list[str], overwrite: bool = False
+) -> str | None:
     """URL for the MNI T1 underlay volume, or None (with a warning).
 
-    Reference mode: the template is copied ONCE into
-    ``reports/assets/mni_t1.nii.gz`` and referenced relatively. Bundle
-    mode: base64 data URI (computed once, reused by every panel — adds
-    a few MB per page, acceptable for a self-contained file).
+    Reference mode: the template is copied into
+    ``reports/assets/mni_t1_brain.nii.gz`` — unconditionally on every
+    build (it is ~225 KB; skipping the copy when the file existed is
+    exactly how pre-skull-strip trees kept serving a stale skull-on
+    template forever). With ``overwrite`` a leftover ``mni_t1.nii.gz``
+    from those old builds is deleted too (without overwrite it stays,
+    because kept old pages still reference it). Bundle mode: base64
+    data URI (computed once, reused by every panel — adds a few MB per
+    page, acceptable for a self-contained file).
     """
     source = _mni_t1_source()
     if source is None:
@@ -206,9 +218,9 @@ def _mni_underlay_ref(assets_dir: Path, bundle: bool, warnings: list[str]) -> st
         encoded = base64.b64encode(source.read_bytes()).decode("ascii")
         return f"data:application/octet-stream;base64,{encoded}"
     assets_dir.mkdir(parents=True, exist_ok=True)
-    dest = assets_dir / _MNI_T1_FILENAME
-    if not dest.is_file():
-        shutil.copyfile(source, dest)
+    shutil.copyfile(source, assets_dir / _MNI_T1_FILENAME)
+    if overwrite:
+        (assets_dir / _MNI_T1_STALE_FILENAME).unlink(missing_ok=True)
     return f"assets/{_MNI_T1_FILENAME}"
 
 
@@ -654,7 +666,7 @@ def build_reports(
     # URI in bundle mode) AND every nilearn slice mosaic (as bg_img).
     # None (with a warning) degrades panels to overlay-only and slices
     # to nilearn's own default background.
-    mni_ref = _mni_underlay_ref(assets_dir, bundle, warnings)
+    mni_ref = _mni_underlay_ref(assets_dir, bundle, warnings, overwrite=overwrite)
     mni_bg = _mni_t1_source()
 
     # In bundle mode, static figures are rendered into a scratch directory
@@ -824,10 +836,38 @@ def _render_group_vectorstats_table(df) -> str:
     )
 
 
+def _group_map_semantic(filename: str) -> str:
+    """Display class for one mrclusterstats output map, from its name.
+
+    mrclusterstats writes a fixed vocabulary of outputs per contrast;
+    each needs its own treatment (classifying by the run's feature token
+    painted std_dev/tfce/uncorrected_pvalue with diverging stat colors):
+
+    - "fwe1mp":  ``*1mpvalue*`` — already 1-p (FWE); significance view
+      as-is (magma, thresholded at 1-alpha).
+    - "pvalue":  other ``*pvalue*``/``*pval*`` (uncorrected p) — raw p;
+      the significance view is derived exactly like subject p-maps.
+    - "load":    ``std_dev``/``tfce``/``abs_effect``/
+      ``null_contributions`` — non-negative magnitudes; sequential.
+    - "stat":    ``beta``/``std_effect``/``Zstat``/``tvalue`` and
+      anything unrecognized — signed; diverging.
+
+    The slices AND the niivue config both derive from this single
+    classification, so the static and interactive views always agree.
+    """
+    name = filename.lower()
+    if "1mpvalue" in name:
+        return "fwe1mp"
+    if "pvalue" in name or "pval" in name:
+        return "pvalue"
+    if any(token in name for token in ("std_dev", "tfce", "abs_effect", "null_contributions")):
+        return "load"
+    return "stat"
+
+
 def _cluster_map_section(
     scaffold_name: str,
     nii_path: Path,
-    voxel_semantic: str,
     style: Style,
     warnings: list[str],
     image_root: Path,
@@ -838,22 +878,21 @@ def _cluster_map_section(
 ) -> dict:
     """Section for one mrclusterstats output map (slices + niivue panel).
 
-    ``voxel_semantic`` ("stat" or "load", from the statistics run's
-    feature token via ``_voxel_semantic``) picks the colormap for
-    non-pvalue maps. mrclusterstats ``1mpvalue`` maps already store 1-p
-    (FWE), so they are significance views as-is: displayed with "magma"
-    thresholded at 1-alpha (slices threshold + niivue cal range), and
-    labeled "FWE 1−p ≥ 0.95".
+    The display treatment comes from ``_group_map_semantic`` per file:
+    FWE 1-p maps are shown thresholded at 1-alpha; uncorrected p-value
+    maps get the derived significance view (like subject p-maps);
+    magnitude maps (std_dev/tfce/...) are sequential; signed stats are
+    diverging.
     """
     stem = nii_path.name
     for ext in (".nii.gz", ".nii"):
         if stem.endswith(ext):
             stem = stem[: -len(ext)]
             break
-    is_pvalue = "1mpvalue" in nii_path.name
+    kind = _group_map_semantic(nii_path.name)
     sig_threshold = 1.0 - _PVALUE_ALPHA
-    semantic = "pvalue" if is_pvalue else voxel_semantic
-    heading = f"{stem} (FWE 1−p ≥ {sig_threshold:g})" if is_pvalue else stem
+    semantic = "pvalue" if kind in ("fwe1mp", "pvalue") else kind
+    heading = f"{stem} (FWE 1−p ≥ {sig_threshold:g})" if kind == "fwe1mp" else stem
     slot = f"group {scaffold_name}: {stem}"
 
     load_result = _safe_render(warnings, f"{slot} load", _load_voxel_map, nii_path, stem, "unknown")
@@ -861,7 +900,28 @@ def _cluster_map_section(
         return {"heading": heading, "body_html": _error_card(load_result["error"])}
     container = load_result["value"]
 
-    slice_kwargs = {"threshold": sig_threshold} if is_pvalue else {}
+    caption = None
+    source_file = nii_path
+    slice_kwargs: dict = {}
+    cal_overrides: dict = {}
+    if kind == "fwe1mp":
+        # already 1-p: threshold the existing values at 1-alpha
+        slice_kwargs = {"threshold": sig_threshold}
+        cal_overrides = {"cal_min": sig_threshold, "cal_max": 1.0}
+    elif kind == "pvalue":
+        # raw (uncorrected) p: derive the significance view exactly like
+        # subject-level p-maps — both views render the derived volume
+        sig_path = image_root / f"group_{scaffold_name}" / f"{stem}_sig.nii.gz"
+        sig_result = _safe_render(
+            warnings, f"{slot} significance", _derive_significance, container, sig_path
+        )
+        if not sig_result["ok"]:
+            return {"heading": heading, "body_html": _error_card(sig_result["error"])}
+        container = sig_result["value"]
+        source_file = sig_path
+        caption = f"significance (1−p), thresholded at p ≤ {_PVALUE_ALPHA:g} (uncorrected)"
+        cal_overrides = {"cal_min": sig_threshold, "cal_max": 1.0}
+
     fig = _static_figure(
         container,
         "slices",
@@ -877,18 +937,21 @@ def _cluster_map_section(
         bg_img=bg_img,
         **slice_kwargs,
     )
-    body = _img_html(fig, heading)
+    body = ""
+    if caption:
+        body += f'<p class="map-note">{html.escape(caption)}</p>'
+    body += _img_html(fig, heading)
     body += _niivue_panel(
         container,
         semantic,
         warnings=warnings,
         slot=f"{slot} niivue",
         style=style,
-        source_file=nii_path,
+        source_file=source_file,
         reports_dir=reports_dir,
         bundle=bundle,
         mni_ref=mni_ref,
-        **({"cal_min": sig_threshold, "cal_max": 1.0} if is_pvalue else {}),
+        **cal_overrides,
     )
     return {"heading": heading, "body_html": body}
 
@@ -1097,7 +1160,6 @@ def _build_group_page(
                 }
             )
     else:
-        voxel_semantic = _voxel_semantic(feature)
         nii_files = sorted(results_dir.glob("*.nii.gz"))
         if not nii_files:
             sections.append(
@@ -1108,7 +1170,6 @@ def _build_group_page(
                 _cluster_map_section(
                     run.scaffold_dir.name,
                     nii_path,
-                    voxel_semantic,
                     style,
                     warnings,
                     image_root,

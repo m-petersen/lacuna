@@ -107,11 +107,11 @@ def test_report_js_wires_panel_controls(full_tree):
 
 
 def test_niivue_panels_have_mni_underlay(full_tree):
-    # every interactive panel lists the MNI T1 template as its first
-    # (base) volume, copied once into reports/assets/
+    # every interactive panel lists the skull-stripped MNI T1 as its
+    # first (base) volume, refreshed into reports/assets/ on every build
     assert main(["report", str(full_tree)]) == 0
     reports = full_tree / "reports"
-    assert (reports / "assets" / "mni_t1.nii.gz").is_file()
+    assert (reports / "assets" / "mni_t1_brain.nii.gz").is_file()
     import html as html_mod
     import json
 
@@ -121,7 +121,7 @@ def test_niivue_panels_have_mni_underlay(full_tree):
     ]
     assert configs
     for config in configs:
-        assert config["volumes"][0]["url"].endswith("mni_t1.nii.gz")
+        assert config["volumes"][0]["url"].endswith("mni_t1_brain.nii.gz")
 
 
 def test_bundle_report_has_no_local_references(full_tree):

@@ -462,12 +462,12 @@ class TestMniUnderlay:
 
         build_reports(derivatives)
         reports = derivatives / "reports"
-        assert (reports / "assets" / "mni_t1.nii.gz").is_file()
+        assert (reports / "assets" / "mni_t1_brain.nii.gz").is_file()
         configs = _panel_configs((reports / "sub-01_report.html").read_text())
         assert configs, "no niivue panels found"
         for config in configs:
             base = config["volumes"][0]
-            assert base["url"].endswith("mni_t1.nii.gz")
+            assert base["url"].endswith("mni_t1_brain.nii.gz")
             assert base["colormap"] == "gray"
             assert base["opacity"] == 1.0
             assert "cal_min" not in base  # no cal clipping on anatomy
@@ -484,6 +484,37 @@ class TestMniUnderlay:
             base = config["volumes"][0]
             assert base["url"].startswith("data:application/octet-stream;base64,")
             assert base["name"].endswith(".nii.gz")
+
+    def test_stale_skull_template_asset_replaced(self, derivatives):
+        # trees built before the skull-strip fix carry an unmasked
+        # assets/mni_t1.nii.gz forever (the copy used to be skipped when
+        # the file existed). New builds must reference the NEW asset name,
+        # refresh its content unconditionally, and clear the stale file
+        # on --overwrite.
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.viz.report.build import build_reports
+
+        assets = derivatives / "reports" / "assets"
+        assets.mkdir(parents=True)
+        stale = assets / "mni_t1.nii.gz"
+        stale.write_bytes(b"old skull-on template")
+        # a stale copy under the NEW name must also be refreshed
+        outdated_new = assets / "mni_t1_brain.nii.gz"
+        outdated_new.write_bytes(b"outdated copy")
+
+        build_reports(derivatives, overwrite=True)
+
+        configs = _panel_configs((derivatives / "reports" / "sub-01_report.html").read_text())
+        assert configs
+        for config in configs:
+            assert config["volumes"][0]["url"].endswith("mni_t1_brain.nii.gz")
+        img = nib.load(outdated_new)  # refreshed: real masked template now
+        data = np.asarray(img.dataobj)
+        assert data[0, 0, 0] == 0.0  # corner voxel outside the head
+        assert (data != 0).mean() < 0.3  # brain-only, not skull-on
+        assert not stale.exists()  # leftover skull template removed
 
     def test_missing_template_degrades_with_note(self, derivatives, monkeypatch):
         from lacuna.viz.report import build as build_mod
@@ -665,6 +696,124 @@ class TestGroupReports:
         zstat = overlays["Zstat_t1.nii.gz"]
         assert zstat["colormap"] != "magma"
         assert zstat["cal_min"] == pytest.approx(1e-6)
+
+    def test_group_map_semantic_classifier(self):
+        from lacuna.viz.report.build import _group_map_semantic
+
+        assert _group_map_semantic("fwe_1mpvalue_t1.nii.gz") == "fwe1mp"
+        assert _group_map_semantic("uncorrected_pvalue_t1.nii.gz") == "pvalue"
+        for name in (
+            "std_dev_t1.nii.gz",
+            "tfce_t1.nii.gz",
+            "abs_effect_t1.nii.gz",
+            "null_contributions_t1.nii.gz",
+        ):
+            assert _group_map_semantic(name) == "load", name
+        for name in (
+            "beta_t1.nii.gz",
+            "std_effect_t1.nii.gz",
+            "Zstat_t1.nii.gz",
+            "tvalue_t1.nii.gz",
+            "anything_else.nii.gz",
+        ):
+            assert _group_map_semantic(name) == "stat", name
+
+    def test_group_maps_classified_per_file(self, derivatives, monkeypatch):
+        # every mrclusterstats output gets its OWN display class from its
+        # filename — std_dev/tfce must not inherit the diverging stat
+        # colors from the provenance feature token, and uncorrected
+        # p-value maps get the full significance-view derivation
+        import nibabel as nib
+        import numpy as np
+
+        from .conftest import write_scaffold_model
+
+        scaffold = derivatives / "stats_voxel"
+        results = scaffold / "results"
+        results.mkdir(parents=True)
+        (scaffold / "provenance.json").write_text(
+            json.dumps(
+                {
+                    "analysis": "fnm",
+                    "feature": "tmap",
+                    "kind": "voxel",
+                    "tool": "mrclusterstats",
+                    "subjects": ["sub-01", "sub-02"],
+                    "options": {},
+                    "command": "mrclusterstats ...",
+                }
+            )
+        )
+        write_scaffold_model(scaffold)
+        rng = np.random.default_rng(2)
+        for name in ["std_dev_t1.nii.gz", "tfce_t1.nii.gz", "Zstat_t1.nii.gz"]:
+            nib.save(
+                nib.Nifti1Image(rng.random((5, 5, 5)).astype("float32"), AFFINE),
+                results / name,
+            )
+        p = np.full((5, 5, 5), 0.5, dtype="float32")
+        p[1, 1, 1] = 0.02  # significant
+        p[0, 0, 0] = 0.0  # excluded (p == 0)
+        nib.save(nib.Nifti1Image(p, AFFINE), results / "uncorrected_pvalue_t1.nii.gz")
+
+        # spy on the slices renderer to capture the semantic per map —
+        # slices and niivue must derive from ONE classification
+        from pathlib import Path
+
+        from lacuna.core.data_types import VoxelMap
+        from lacuna.viz import registry as reg
+
+        slice_semantics = {}
+        real = reg._REGISTRY[(VoxelMap, "slices")]
+
+        def spy(container, style, *, output_path, semantic="stat", **kwargs):
+            slice_semantics[Path(output_path).stem] = semantic
+            return real(container, style, output_path=output_path, semantic=semantic, **kwargs)
+
+        monkeypatch.setitem(reg._REGISTRY, (VoxelMap, "slices"), spy)
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+
+        page = next((derivatives / "reports").glob("group_*fnm*_report.html"))
+        html = page.read_text()
+        overlays = {c["volumes"][-1]["name"]: c["volumes"][-1] for c in _panel_configs(html)}
+
+        # sequential load colors for spread/enhancement maps
+        for stem in ("std_dev_t1", "tfce_t1"):
+            assert overlays[f"{stem}.nii.gz"]["colormap"] == "redyell", stem
+            assert "colormapNegative" not in overlays[f"{stem}.nii.gz"], stem
+            assert slice_semantics[stem] == "load", stem
+
+        # signed stat keeps the diverging pair
+        zstat = overlays["Zstat_t1.nii.gz"]
+        assert zstat["colormap"] == "redyell"
+        assert zstat["colormapNegative"] == "blue2cyan"
+        assert slice_semantics["Zstat_t1"] == "stat"
+
+        # uncorrected p-map: derived significance volume, magma, capped ramp
+        sig_name = "uncorrected_pvalue_t1-sig.nii.gz"
+        assert sig_name in overlays, sorted(overlays)
+        sig_overlay = overlays[sig_name]
+        assert sig_overlay["colormap"] == "magma"
+        assert sig_overlay["url"].endswith("uncorrected_pvalue_t1_sig.nii.gz")
+        assert sig_overlay["cal_min"] == pytest.approx(0.95)
+        assert sig_overlay["cal_max"] == pytest.approx(1.0)
+        assert slice_semantics["uncorrected_pvalue_t1"] == "pvalue"
+        assert "significance (1−p), thresholded at p ≤ 0.05 (uncorrected)" in html
+
+        sig_file = (
+            derivatives
+            / "reports"
+            / "assets"
+            / f"group_{scaffold.name}"
+            / "uncorrected_pvalue_t1_sig.nii.gz"
+        )
+        assert sig_file.is_file()
+        sig = np.asarray(nib.load(sig_file).dataobj)
+        assert sig[1, 1, 1] == pytest.approx(0.98)
+        assert sig[0, 0, 0] == 0.0
+        assert sig[3, 3, 3] == 0.0
 
     def test_group_provenance_summarizes_subjects(self, derivatives, stats_scaffold):
         # the provenance block shows a count, never the subject list or
