@@ -173,6 +173,22 @@ class TestAnnotateVectorstatsResults:
         assert "fwe_1mpvalue_t1" not in df.columns
         np.testing.assert_allclose(df["fwe_pvalue_t1"], [0.01, 0.8, 1.0], atol=1e-12)
 
+    def test_uncorrected_pvalue_also_converted_from_1mp(self, fake_scaffold):
+        # MRtrix stores uncorrected_pvalue as 1-p too — same convention
+        # as fwe_1mpvalue, just without the explicit name (verified
+        # empirically against 3.0.3: a planted overwhelming effect wrote
+        # uncorrected_pvalue ~= 0.99, null elements ~= 0.4). The column
+        # keeps its name because after conversion it genuinely is p.
+        self._write_result(fake_scaffold, "uncorrected_pvalue_t1.csv", [0.99, 0.4, 0.0])
+        df = pd.read_csv(annotate_vectorstats_results(fake_scaffold), sep="\t")
+        assert "uncorrected_pvalue_t1" in df.columns
+        np.testing.assert_allclose(df["uncorrected_pvalue_t1"], [0.01, 0.6, 1.0], atol=1e-12)
+
+    def test_non_pvalue_columns_not_converted(self, fake_scaffold):
+        self._write_result(fake_scaffold, "Zstat_t1.csv", [1.0, 2.0, 3.0])
+        df = pd.read_csv(annotate_vectorstats_results(fake_scaffold), sep="\t")
+        np.testing.assert_allclose(df["Zstat_t1"], [1.0, 2.0, 3.0], atol=1e-12)
+
     def test_wrong_length_files_skipped(self, fake_scaffold):
         self._write_result(fake_scaffold, "Zstat_t1.csv", [1.0, 2.0, 3.0])
         self._write_result(fake_scaffold, "weird.csv", [1.0, 2.0])

@@ -19,13 +19,21 @@ AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
 
 
 def _make_derivatives(root, rng):
+    # subjects 5..8 are "group 1" (matches the design fixture); r2 and
+    # voxel [2,2,2] carry a planted overwhelming group effect so the
+    # significance conventions can be pinned against real MRtrix output
     for i in range(N_SUBJECTS):
         sub = f"sub-{i + 1:02d}"
+        group = 1 if i >= N_SUBJECTS // 2 else 0
         anat = root / sub / "anat"
         anat.mkdir(parents=True)
-        img = nib.Nifti1Image(rng.random((6, 6, 6)).astype("float32"), AFFINE)
+        data = rng.random((6, 6, 6)).astype("float32")
+        data[2, 2, 2] = 5.0 * group + 0.1 * rng.random()
+        img = nib.Nifti1Image(data, AFFINE)
         nib.save(img, anat / f"{sub}_space-MNI152NLin6Asym_method-fnm_desc-tmap_statmap.nii.gz")
-        pd.DataFrame({"region": [f"r{j}" for j in range(6)], "value": rng.random(6)}).to_csv(
+        values = rng.random(6)
+        values[2] = 5.0 * group + 0.1 * rng.random()
+        pd.DataFrame({"region": [f"r{j}" for j in range(6)], "value": values}).to_csv(
             anat / f"{sub}_atlas-testatlas_method-fd_parcelstats.tsv", sep="\t", index=False
         )
 
@@ -81,6 +89,17 @@ def test_vectorstats_end_to_end(stats_inputs):
     assert pcols
     for c in pcols:
         assert df[c].between(0.0, 1.0).all()
+    # pins the MRtrix p-value conventions: BOTH fwe_1mpvalue and
+    # uncorrected_pvalue are written as 1-p (verified 3.0.3), and the
+    # annotation converts both to true p — so the planted overwhelming
+    # effect in r2 (contrast t1 = +group) must read significant, and
+    # null elements must not sit near p ~ 0 en masse
+    assert "uncorrected_pvalue_t1" in df.columns
+    r2 = df[df["region"] == "r2"].iloc[0]
+    assert r2["uncorrected_pvalue_t1"] < 0.05
+    assert r2["fwe_pvalue_t1"] < 0.05
+    null_p = df[df["region"] != "r2"]["uncorrected_pvalue_t1"]
+    assert (null_p > 0.05).all()
 
 
 def test_mrclusterstats_end_to_end(stats_inputs):

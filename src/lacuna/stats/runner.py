@@ -123,9 +123,14 @@ def annotate_vectorstats_results(scaffold_dir: str | Path) -> Path | None:
 
     Every numeric file in ``results/`` whose length matches the element
     count becomes a column (named after the file stem). MRtrix writes
-    significance as 1-p in files containing ``1mpvalue``; those are
-    converted to p-values and renamed accordingly. Returns the path to
-    ``results/annotated.tsv``, or None when no result files were found.
+    ALL significance outputs as 1-p — ``1mpvalue`` files say so in the
+    name, but ``uncorrected_pvalue`` uses the same convention silently
+    (verified empirically against MRtrix 3.0.3: a planted overwhelming
+    effect reads ~0.99, null elements ~0.4). Both are converted to true
+    p-values; ``1mpvalue`` columns are renamed to ``pvalue``, uncorrected
+    columns keep their name (after conversion it genuinely is p).
+    Returns the path to ``results/annotated.tsv``, or None when no
+    result files were found.
     """
     import pandas as pd
 
@@ -150,6 +155,9 @@ def annotate_vectorstats_results(scaffold_dir: str | Path) -> Path | None:
         if "1mpvalue" in column:
             values = 1.0 - values
             column = column.replace("1mpvalue", "pvalue")
+        elif "pvalue" in column or "pval" in column:
+            # uncorrected_pvalue: also 1-p, just not named as such
+            values = 1.0 - values
         out[column] = values
         found = True
 

@@ -721,8 +721,11 @@ class TestGroupReports:
     def test_group_maps_classified_per_file(self, derivatives, monkeypatch):
         # every mrclusterstats output gets its OWN display class from its
         # filename — std_dev/tfce must not inherit the diverging stat
-        # colors from the provenance feature token, and uncorrected
-        # p-value maps get the full significance-view derivation
+        # colors from the provenance feature token. MRtrix stores
+        # uncorrected_pvalue as 1-p (verified empirically against 3.0.3,
+        # same convention as fwe_1mpvalue) — so it is displayed RAW with
+        # the same magma/0.95 treatment as the FWE map, never run through
+        # the raw-p significance derivation (which would find nothing).
         import nibabel as nib
         import numpy as np
 
@@ -751,23 +754,27 @@ class TestGroupReports:
                 nib.Nifti1Image(rng.random((5, 5, 5)).astype("float32"), AFFINE),
                 results / name,
             )
-        p = np.full((5, 5, 5), 0.5, dtype="float32")
-        p[1, 1, 1] = 0.02  # significant
-        p[0, 0, 0] = 0.0  # excluded (p == 0)
-        nib.save(nib.Nifti1Image(p, AFFINE), results / "uncorrected_pvalue_t1.nii.gz")
+        # 1-p values, as MRtrix writes them: mostly non-significant
+        # (1-p ~ 0.4), one significant voxel at 0.98
+        omp = np.full((5, 5, 5), 0.4, dtype="float32")
+        omp[1, 1, 1] = 0.98
+        nib.save(nib.Nifti1Image(omp, AFFINE), results / "uncorrected_pvalue_t1.nii.gz")
 
-        # spy on the slices renderer to capture the semantic per map —
-        # slices and niivue must derive from ONE classification
+        # spy on the slices renderer to capture semantic + threshold per
+        # map — slices and niivue must derive from ONE classification
         from pathlib import Path
 
         from lacuna.core.data_types import VoxelMap
         from lacuna.viz import registry as reg
 
-        slice_semantics = {}
+        slice_calls = {}
         real = reg._REGISTRY[(VoxelMap, "slices")]
 
         def spy(container, style, *, output_path, semantic="stat", **kwargs):
-            slice_semantics[Path(output_path).stem] = semantic
+            slice_calls[Path(output_path).stem] = {
+                "semantic": semantic,
+                "threshold": kwargs.get("threshold"),
+            }
             return real(container, style, output_path=output_path, semantic=semantic, **kwargs)
 
         monkeypatch.setitem(reg._REGISTRY, (VoxelMap, "slices"), spy)
@@ -783,37 +790,27 @@ class TestGroupReports:
         for stem in ("std_dev_t1", "tfce_t1"):
             assert overlays[f"{stem}.nii.gz"]["colormap"] == "redyell", stem
             assert "colormapNegative" not in overlays[f"{stem}.nii.gz"], stem
-            assert slice_semantics[stem] == "load", stem
+            assert slice_calls[stem]["semantic"] == "load", stem
 
         # signed stat keeps the diverging pair
         zstat = overlays["Zstat_t1.nii.gz"]
         assert zstat["colormap"] == "redyell"
         assert zstat["colormapNegative"] == "blue2cyan"
-        assert slice_semantics["Zstat_t1"] == "stat"
+        assert slice_calls["Zstat_t1"]["semantic"] == "stat"
 
-        # uncorrected p-map: derived significance volume, magma, capped ramp
-        sig_name = "uncorrected_pvalue_t1-sig.nii.gz"
-        assert sig_name in overlays, sorted(overlays)
-        sig_overlay = overlays[sig_name]
-        assert sig_overlay["colormap"] == "magma"
-        assert sig_overlay["url"].endswith("uncorrected_pvalue_t1_sig.nii.gz")
-        assert sig_overlay["cal_min"] == pytest.approx(0.95)
-        assert sig_overlay["cal_max"] == pytest.approx(1.0)
-        assert slice_semantics["uncorrected_pvalue_t1"] == "pvalue"
-        assert "significance (1−p), thresholded at p ≤ 0.05 (uncorrected)" in html
-
-        sig_file = (
-            derivatives
-            / "reports"
-            / "assets"
-            / f"group_{scaffold.name}"
-            / "uncorrected_pvalue_t1_sig.nii.gz"
-        )
-        assert sig_file.is_file()
-        sig = np.asarray(nib.load(sig_file).dataobj)
-        assert sig[1, 1, 1] == pytest.approx(0.98)
-        assert sig[0, 0, 0] == 0.0
-        assert sig[3, 3, 3] == 0.0
+        # uncorrected p-map is ALREADY 1-p: displayed raw, identical
+        # treatment to the FWE map (magma, thresholded at 0.95), with an
+        # "uncorrected" caption — and NO derived _sig volume anywhere
+        omp_overlay = overlays["uncorrected_pvalue_t1.nii.gz"]
+        assert omp_overlay["colormap"] == "magma"
+        assert omp_overlay["url"].endswith("uncorrected_pvalue_t1.nii.gz")
+        assert omp_overlay["cal_min"] == pytest.approx(0.95)
+        assert omp_overlay["cal_max"] == pytest.approx(1.0)
+        assert slice_calls["uncorrected_pvalue_t1"]["semantic"] == "pvalue"
+        assert slice_calls["uncorrected_pvalue_t1"]["threshold"] == pytest.approx(0.95)
+        assert "uncorrected 1−p ≥ 0.95" in html
+        assert "_sig.nii.gz" not in html
+        assert not list((derivatives / "reports" / "assets").rglob("*_sig.nii.gz"))
 
     def test_group_provenance_summarizes_subjects(self, derivatives, stats_scaffold):
         # the provenance block shows a count, never the subject list or

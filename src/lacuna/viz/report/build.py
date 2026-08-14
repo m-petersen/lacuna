@@ -843,10 +843,14 @@ def _group_map_semantic(filename: str) -> str:
     each needs its own treatment (classifying by the run's feature token
     painted std_dev/tfce/uncorrected_pvalue with diverging stat colors):
 
-    - "fwe1mp":  ``*1mpvalue*`` — already 1-p (FWE); significance view
-      as-is (magma, thresholded at 1-alpha).
-    - "pvalue":  other ``*pvalue*``/``*pval*`` (uncorrected p) — raw p;
-      the significance view is derived exactly like subject p-maps.
+    - "fwe1mp":  ``*1mpvalue*`` — 1-p (FWE); significance view as-is
+      (magma, thresholded at 1-alpha).
+    - "pvalue":  other ``*pvalue*``/``*pval*`` (uncorrected) — ALSO 1-p
+      (MRtrix writes uncorrected_pvalue on the same 1-p convention as
+      fwe_1mpvalue, just without the explicit name — verified
+      empirically against 3.0.3: a planted overwhelming effect reads
+      ~0.99, null elements ~0.4). Displayed exactly like the FWE map,
+      labeled uncorrected.
     - "load":    ``std_dev``/``tfce``/``abs_effect``/
       ``null_contributions`` — non-negative magnitudes; sequential.
     - "stat":    ``beta``/``std_effect``/``Zstat``/``tvalue`` and
@@ -879,10 +883,11 @@ def _cluster_map_section(
     """Section for one mrclusterstats output map (slices + niivue panel).
 
     The display treatment comes from ``_group_map_semantic`` per file:
-    FWE 1-p maps are shown thresholded at 1-alpha; uncorrected p-value
-    maps get the derived significance view (like subject p-maps);
+    both p-value flavors already store 1-p and are shown thresholded at
+    1-alpha (FWE labeled in the heading, uncorrected in a caption);
     magnitude maps (std_dev/tfce/...) are sequential; signed stats are
-    diverging.
+    diverging. No significance derivation happens here — that is only
+    for subject-level FNM p-maps, which store true p.
     """
     stem = nii_path.name
     for ext in (".nii.gz", ".nii"):
@@ -904,23 +909,13 @@ def _cluster_map_section(
     source_file = nii_path
     slice_kwargs: dict = {}
     cal_overrides: dict = {}
-    if kind == "fwe1mp":
-        # already 1-p: threshold the existing values at 1-alpha
+    if kind in ("fwe1mp", "pvalue"):
+        # both store 1-p: threshold the existing values at 1-alpha —
+        # identical display for corrected and uncorrected significance
         slice_kwargs = {"threshold": sig_threshold}
         cal_overrides = {"cal_min": sig_threshold, "cal_max": 1.0}
-    elif kind == "pvalue":
-        # raw (uncorrected) p: derive the significance view exactly like
-        # subject-level p-maps — both views render the derived volume
-        sig_path = image_root / f"group_{scaffold_name}" / f"{stem}_sig.nii.gz"
-        sig_result = _safe_render(
-            warnings, f"{slot} significance", _derive_significance, container, sig_path
-        )
-        if not sig_result["ok"]:
-            return {"heading": heading, "body_html": _error_card(sig_result["error"])}
-        container = sig_result["value"]
-        source_file = sig_path
-        caption = f"significance (1−p), thresholded at p ≤ {_PVALUE_ALPHA:g} (uncorrected)"
-        cal_overrides = {"cal_min": sig_threshold, "cal_max": 1.0}
+        if kind == "pvalue":
+            caption = f"uncorrected 1−p ≥ {sig_threshold:g}"
 
     fig = _static_figure(
         container,
