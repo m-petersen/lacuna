@@ -44,32 +44,3 @@ class TestReportCommand:
         assert "already exists, skipped" in out
         assert "Use --overwrite to rebuild existing pages." in out
         assert "rerun after fixing the noted issues" not in out
-
-
-class TestStatisticsHint:
-    def test_statistics_prints_report_hint(self, derivatives, tmp_path, capsys):
-        import pandas as pd
-
-        design = tmp_path / "d.tsv"
-        pd.DataFrame({"participant_id": ["sub-01", "sub-02"], "intercept": [1, 1]}).to_csv(
-            design, sep="\t", index=False
-        )
-        contrasts = tmp_path / "c.txt"
-        contrasts.write_text("1\n")
-        out = tmp_path / "stats_out"
-        exit_code = main(
-            [
-                "statistics",
-                str(derivatives),
-                "fd",
-                "testatlas",
-                str(out),
-                "--design",
-                str(design),
-                "--contrasts",
-                str(contrasts),
-                "--prepare-only",
-            ]
-        )
-        assert exit_code == 0
-        assert "lacuna report" in capsys.readouterr().out

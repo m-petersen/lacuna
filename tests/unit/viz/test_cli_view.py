@@ -56,6 +56,62 @@ class TestServeFactory:
             thread.join(timeout=5)
 
 
+class TestServerNoise:
+    def test_favicon_returns_204_no_content(self, tmp_path):
+        server = _make_server(tmp_path, port=0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/favicon.ico") as resp:
+                assert resp.status == 204
+                assert resp.read() == b""
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_handle_error_swallows_broken_pipe(self, tmp_path, capsys):
+        # browsers routinely abort in-flight requests (e.g. after a 404
+        # favicon probe); the resulting BrokenPipeError must not spew a
+        # traceback into the terminal
+        server = _make_server(tmp_path, port=0)
+        try:
+            try:
+                raise BrokenPipeError("client went away")
+            except BrokenPipeError:
+                server.handle_error(None, ("127.0.0.1", 54321))
+            captured = capsys.readouterr()
+            assert captured.out == ""
+            assert captured.err == ""
+        finally:
+            server.server_close()
+
+    def test_handle_error_swallows_connection_reset(self, tmp_path, capsys):
+        server = _make_server(tmp_path, port=0)
+        try:
+            try:
+                raise ConnectionResetError("reset by peer")
+            except ConnectionResetError:
+                server.handle_error(None, ("127.0.0.1", 54321))
+            captured = capsys.readouterr()
+            assert captured.out == ""
+            assert captured.err == ""
+        finally:
+            server.server_close()
+
+    def test_handle_error_still_reports_other_errors(self, tmp_path, capsys):
+        server = _make_server(tmp_path, port=0)
+        try:
+            try:
+                raise ValueError("a real bug")
+            except ValueError:
+                server.handle_error(None, ("127.0.0.1", 54321))
+            assert "ValueError" in capsys.readouterr().err
+        finally:
+            server.server_close()
+
+
 class TestViewBrowserBehavior:
     def test_no_browser_flag_skips_browser_and_exits_zero(self, derivatives, monkeypatch, capsys):
         from lacuna.cli import view as view_module

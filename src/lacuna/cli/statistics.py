@@ -123,10 +123,8 @@ def _run(args: argparse.Namespace) -> int:
             f"  {result.scaffold_dir / 'command.sh'}\n"
             f"or rerun this command without --prepare-only."
         )
-        print(f"Next: lacuna report {args.output_dir}")
         return 0
 
     run_scaffold(result.scaffold_dir, verbose=args.verbose_count > 0, force=args.overwrite)
     print(f"Results written to {result.scaffold_dir / 'results'}")
-    print(f"Next: lacuna report {args.output_dir}")
     return 0

@@ -26,11 +26,41 @@ class _QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     Per-request access logging is noisy for an interactive "serve and
     browse" command, so it is suppressed by default. Run with ``-v`` (which
     raises the ``lacuna.cli.view`` logger to INFO or below) to see it.
+
+    ``/favicon.ico`` gets a 204 No Content instead of a 404: reports don't
+    ship a favicon, and every browser probes for one — without this, each
+    page open logs a 404 and often ends in the client aborting the
+    connection mid-response.
     """
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002 - stdlib signature
         if logger.isEnabledFor(logging.INFO):
             logger.info("%s - %s", self.address_string(), format % args)
+
+    def do_GET(self) -> None:
+        if self.path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
+        super().do_GET()
+
+
+class _QuietHTTPServer(http.server.ThreadingHTTPServer):
+    """ThreadingHTTPServer that doesn't traceback on client disconnects.
+
+    Browsers abort in-flight requests all the time (tab closed, request
+    superseded, favicon probe cancelled); the resulting BrokenPipeError /
+    ConnectionResetError in a handler thread is business as usual, not a
+    server bug — swallow it (visible at DEBUG), keep the traceback spew
+    for everything else.
+    """
+
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, ConnectionError):  # BrokenPipeError, ConnectionResetError, ...
+            logger.debug("client %s disconnected: %s", client_address, exc)
+            return
+        super().handle_error(request, client_address)
 
 
 def _make_server(directory: str | Path, port: int = 0) -> http.server.ThreadingHTTPServer:
@@ -41,7 +71,7 @@ def _make_server(directory: str | Path, port: int = 0) -> http.server.ThreadingH
     down cleanly without going through ``serve_forever``'s blocking loop.
     """
     handler = functools.partial(_QuietHTTPRequestHandler, directory=str(directory))
-    return http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    return _QuietHTTPServer(("127.0.0.1", port), handler)
 
 
 def serve(directory: str | Path, port: int = 0, open_browser: bool = True) -> None:

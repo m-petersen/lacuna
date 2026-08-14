@@ -25,6 +25,41 @@ def write_nifti(path, seed=0, shape=(5, 5, 5), affine=None):
     return path
 
 
+def write_connmatrix(path, seed=0, regions=None, sidecar=True):
+    """Connectivity-matrix TSV exactly as ``export_connectivity_matrix``
+    writes it: region labels as index AND header, JSON sidecar with
+    ``RegionLabels``."""
+    rng = np.random.default_rng(seed)
+    regions = REGIONS if regions is None else regions
+    n = len(regions)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rng.random((n, n)), index=regions, columns=regions).to_csv(path, sep="\t")
+    if sidecar:
+        path.with_suffix(".json").write_text(
+            json.dumps(
+                {
+                    "Description": "disconnectionpct",
+                    "MatrixType": "structural",
+                    "RegionLabels": regions,
+                    "Shape": [n, n],
+                }
+            )
+        )
+    return path
+
+
+def write_tck(path, n_streamlines=5, seed=0):
+    """Tiny synthetic .tck tractogram (nibabel writes the MRtrix format)."""
+    from nibabel.streamlines import Tractogram as NibTractogram
+    from nibabel.streamlines.tck import TckFile
+
+    rng = np.random.default_rng(seed)
+    streamlines = [rng.random((4, 3)).astype("float32") * 10 for _ in range(n_streamlines)]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    TckFile(NibTractogram(streamlines, affine_to_rasmm=np.eye(4))).save(str(path))
+    return path
+
+
 def write_parcelstats(path, seed=0, regions=None):
     rng = np.random.default_rng(seed)
     regions = REGIONS if regions is None else regions

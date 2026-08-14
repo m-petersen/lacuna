@@ -161,16 +161,18 @@ class TestNiivueConfig:
         # niivue's own vocabulary (verified against the vendored bundle):
         # stat -> redyell + blue2cyan for negatives (diverging via
         # colormapNegative so exact-zero voxels stay transparent),
-        # pvalue -> forward magma (significance views show 1-p, so
-        # bright = high = significant, matching the static magma
-        # slices), binary -> gray, lesion -> red, everything else ->
-        # redyell (sequential)
+        # load -> red (single-hue intensity ramp, the bundle's closest
+        # relative of matplotlib Reds — the low end is transparent over
+        # the T1, so only the red family reads), pvalue -> forward magma
+        # (significance views show 1-p, so bright = high = significant,
+        # matching the static magma slices), binary -> gray, lesion ->
+        # red, everything else -> redyell (sequential)
         expected = {
             "stat": "redyell",
             "pvalue": "magma",
             "binary": "gray",
             "lesion": "red",
-            "load": "redyell",
+            "load": "red",
         }
         for semantic, cmap in expected.items():
             cfg = render(voxel_map, "niivue", Style(), data_ref="x.nii.gz", semantic=semantic)

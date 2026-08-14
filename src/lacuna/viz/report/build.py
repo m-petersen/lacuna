@@ -266,8 +266,11 @@ def _niivue_panel(
     )
     if not result["ok"]:
         return _error_card(result["error"])
+    return _nv_panel_div(result["value"])
 
-    config = result["value"]
+
+def _nv_panel_div(config: dict) -> str:
+    """Serialize a niivue config dict into its ``.nv-panel`` HTML div."""
     # niivue 0.45 sniffs the volume format from getFileExt(name || url) —
     # the NAME wins over the URL, and an extensionless name makes its
     # regex capture undefined and loadVolumes throw. So every volume name
@@ -420,6 +423,182 @@ def _load_parcel_data(path: Path, name: str, token: str) -> ParcelData:
     df = pd.read_csv(path, sep="\t")
     data = dict(zip(df["region"], df["value"], strict=True))
     return ParcelData(name=name, data=data, parcel_names=[token], aggregation_method="percent")
+
+
+def _load_connectivity_matrix(path: Path, name: str):
+    """Load an SNM ``*_connmatrix.tsv`` into a ``ConnectivityMatrix``.
+
+    The TSV is exactly what ``export_connectivity_matrix`` writes: region
+    labels as both the index column and the header row. Region labels
+    prefer the JSON sidecar's ``RegionLabels`` (authoritative order),
+    falling back to the TSV header.
+    """
+    import pandas as pd
+
+    from lacuna.core.data_types import ConnectivityMatrix
+
+    df = pd.read_csv(path, sep="\t", index_col=0)
+    matrix = df.to_numpy(dtype=float)
+    labels = [str(c) for c in df.columns]
+
+    sidecar = path.with_suffix(".json")
+    if sidecar.is_file():
+        try:
+            meta = json.loads(sidecar.read_text())
+        except (json.JSONDecodeError, OSError):
+            meta = {}
+        region_labels = meta.get("RegionLabels")
+        if isinstance(region_labels, list) and len(region_labels) == matrix.shape[0]:
+            labels = [str(label) for label in region_labels]
+
+    return ConnectivityMatrix(
+        name=name, matrix=matrix, region_labels=labels, matrix_type="structural"
+    )
+
+
+def _connectivity_matrix_section(
+    subject_name: str,
+    info,
+    style: Style,
+    warnings: list[str],
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> dict:
+    """Section for one per-subject connectivity-matrix TSV.
+
+    Always renders the heatmap (SNM matrices are non-negative, so the
+    sequential "load" semantic). Additionally attempts the yabplot 3-D
+    connectome — but ONLY as a bonus: ``RendererUnavailable`` (unmapped
+    atlas, missing yabplot, headless GL) skips the 3-D figure silently,
+    with no degradation card and no warning. Same policy as the ROI
+    folds that replaced parcel surfaces.
+    """
+    desc = info.desc or "connectivity"
+    heading = f"{desc} ({info.atlas})"
+    slot = f"{subject_name}: {info.analysis}-{desc}-{info.atlas}"
+    semantic = "load" if info.analysis == "snm" else "stat"
+
+    load_result = _safe_render(warnings, f"{slot} load", _load_connectivity_matrix, info.path, desc)
+    if not load_result["ok"]:
+        return {"heading": heading, "body_html": _error_card(load_result["error"])}
+    container = load_result["value"]
+
+    base = f"{info.analysis}-{desc}-{info.atlas}"
+    fig = _static_figure(
+        container,
+        "heatmap",
+        semantic,
+        warnings=warnings,
+        slot=f"{slot} heatmap",
+        style=style,
+        image_root=image_root,
+        reports_dir=reports_dir,
+        bundle=bundle,
+        rel_dir=subject_name,
+        filename=f"{base}_heatmap.png",
+    )
+    inner = _img_html(fig, heading)
+
+    if not bundle:
+        href = os.path.relpath(info.path, reports_dir).replace(os.sep, "/")
+        inner += (
+            f'<p class="table-note">full matrix in <a href="{html.escape(href)}">the TSV</a></p>'
+        )
+
+    try:
+        connectome_path = render(
+            container,
+            "connectome3d",
+            style,
+            output_path=image_root / subject_name / f"{base}_connectome3d.png",
+            atlas_name=info.atlas,
+        )
+    except RendererUnavailable:
+        pass  # unmapped atlas / no yabplot / no GL: heatmap alone is the deliverable
+    except Exception as e:  # a renderer bug must not kill the report
+        warnings.append(f"{slot} connectome3d: unexpected renderer error: {e}")
+    else:
+        src = _to_src(connectome_path, reports_dir, bundle)
+        inner += f'<img src="{html.escape(src)}" alt="{html.escape(heading)} 3-D connectome">'
+
+    # collapsed by default, exactly like the ROI table folds: matrices
+    # are reference material, not the page's headline figures
+    n_regions = container.matrix.shape[0]
+    summary = f"{desc} matrix — {info.atlas} ({n_regions}×{n_regions})"
+    body = (
+        '<details class="roi-fold">'
+        f"<summary>{html.escape(summary)}</summary>"
+        f"{inner}</details>"
+    )
+    return {"heading": heading, "body_html": body}
+
+
+# .tck files above this size are not offered as interactive panels — the
+# browser would have to download and parse the whole file before anything
+# draws, which reads as a hung page
+_TCK_MAX_BYTES = 80 * 1024 * 1024
+
+
+def _tractogram_section(
+    subject_name: str,
+    info,
+    style: Style,
+    warnings: list[str],
+    reports_dir: Path,
+    bundle: bool,
+    mni_ref: str | None,
+) -> dict:
+    """Interactive niivue panel for one per-subject ``.tck`` tractogram.
+
+    The panel loads the MNI T1 underlay as a volume and the tractogram as
+    a niivue mesh (the vendored 0.45 bundle ships a TCK mesh loader).
+    Bundle mode skips the panel with a note — embedding tens of MB of
+    streamlines as base64 would explode the single-file report. Files
+    over ``_TCK_MAX_BYTES`` also degrade to a note.
+    """
+    from lacuna.core.data_types import Tractogram
+
+    desc = info.desc or "tractogram"
+    heading = desc
+    slot = f"{subject_name}: {info.analysis}-{desc}"
+
+    if bundle:
+        return {
+            "heading": heading,
+            "body_html": (
+                '<p class="map-note">tractogram panels are reference-mode only — '
+                "embedding .tck data in a bundle is impractical; rebuild without "
+                "--bundle and serve with lacuna view</p>"
+            ),
+        }
+
+    size_bytes = info.path.stat().st_size
+    if size_bytes > _TCK_MAX_BYTES:
+        size_mb = size_bytes / (1024 * 1024)
+        return {
+            "heading": heading,
+            "body_html": (
+                f'<p class="map-note">tractogram too large for interactive display '
+                f"({size_mb:.0f} MB)</p>"
+            ),
+        }
+
+    container = Tractogram(name=f"{info.analysis}-{desc}", tractogram_path=info.path)
+    data_ref = os.path.relpath(info.path, reports_dir).replace(os.sep, "/")
+    result = _safe_render(
+        warnings,
+        f"{slot} niivue",
+        render,
+        container,
+        "niivue",
+        style,
+        data_ref=data_ref,
+        bg_ref=mni_ref,
+    )
+    if not result["ok"]:
+        return {"heading": heading, "body_html": _error_card(result["error"])}
+    return {"heading": heading, "body_html": _nv_panel_div(result["value"])}
 
 
 def _feature_section(
@@ -712,16 +891,71 @@ def build_reports(
                 thumb = thumb or sec_thumb
 
             # one <h2> group per analysis (canonical fd, fnm, snm, afnm
-            # order; unknown analyses appended alphabetically), feature
-            # sections as <h3> children with volume sections first
+            # order; unknown analyses appended alphabetically). Section
+            # order within an analysis: voxel-map (volume) sections,
+            # then tractogram panels, then connectivity-matrix heatmaps
+            # (tabular-ish), then parcel tables.
             by_analysis: dict[str, list] = {}
             for feature in subj.features:
                 by_analysis.setdefault(feature.analysis, []).append(feature)
+            matrices_by: dict[str, list] = {}
+            for matrix_info in subj.connectivity_matrices:
+                matrices_by.setdefault(matrix_info.analysis, []).append(matrix_info)
+            tracts_by: dict[str, list] = {}
+            for tract_info in subj.tractograms:
+                tracts_by.setdefault(tract_info.analysis, []).append(tract_info)
 
+            analysis_names = sorted(
+                set(by_analysis) | set(matrices_by) | set(tracts_by), key=_analysis_sort_key
+            )
             analysis_groups: list[dict] = []
-            for analysis in sorted(by_analysis, key=_analysis_sort_key):
+            for analysis in analysis_names:
+                features = sorted(by_analysis.get(analysis, []), key=_feature_sort_key)
+                voxel_features = [f for f in features if f.kind == "voxel"]
+                parcel_features = [f for f in features if f.kind != "voxel"]
+
                 feature_sections: list[dict] = []
-                for feature in sorted(by_analysis[analysis], key=_feature_sort_key):
+                for feature in voxel_features:
+                    section, sec_thumb = _feature_section(
+                        subject_name,
+                        feature,
+                        style,
+                        warnings,
+                        image_root,
+                        reports_dir,
+                        bundle,
+                        mni_ref,
+                        mni_bg,
+                    )
+                    feature_sections.append(section)
+                    thumb = thumb or sec_thumb
+                for tract_info in sorted(tracts_by.get(analysis, []), key=lambda t: t.path.name):
+                    feature_sections.append(
+                        _tractogram_section(
+                            subject_name,
+                            tract_info,
+                            style,
+                            warnings,
+                            reports_dir,
+                            bundle,
+                            mni_ref,
+                        )
+                    )
+                for matrix_info in sorted(
+                    matrices_by.get(analysis, []), key=lambda m: (m.atlas, m.desc or "")
+                ):
+                    feature_sections.append(
+                        _connectivity_matrix_section(
+                            subject_name,
+                            matrix_info,
+                            style,
+                            warnings,
+                            image_root,
+                            reports_dir,
+                            bundle,
+                        )
+                    )
+                for feature in parcel_features:
                     section, sec_thumb = _feature_section(
                         subject_name,
                         feature,

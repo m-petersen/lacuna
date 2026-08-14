@@ -26,6 +26,11 @@
 // (nv.setOpacity(overlayIndex, v) — verified in the vendored 0.45
 // bundle: it sets volumes[i].opacity and redraws), and a live overlay
 // threshold (volume.cal_min + nv.updateGLVolume()).
+//
+// Tractogram panels carry config.meshes (a .tck URL) instead of an
+// overlay volume: the mesh loads via nv.loadMeshes AFTER the underlay
+// volume, the panel starts in 3-D render view (fibers are a 3-D
+// object), and the control row offers the view select only.
 (function () {
   "use strict";
 
@@ -58,6 +63,7 @@
 
   function addControls(panel, nv, config) {
     var volumes = config.volumes || [];
+    var hasMeshes = !!(config.meshes && config.meshes.length);
     var overlayIndex = -1;
     for (var i = volumes.length - 1; i >= 0; i--) {
       // overlays always carry cal_min; the anatomical underlay never does
@@ -66,13 +72,13 @@
         break;
       }
     }
-    if (overlayIndex < 0) return; // base-only panel: nothing to control
+    if (overlayIndex < 0 && !hasMeshes) return; // base-only panel: nothing to control
 
-    var overlay = volumes[overlayIndex];
     var row = document.createElement("div");
     row.className = "nv-controls";
 
-    // view mode: multiplanar (default) / single planes / 3D render
+    // view mode: multiplanar (default) / single planes / 3D render;
+    // mesh (tractogram) panels start in 3D render, where fibers live
     var view = document.createElement("select");
     view.className = "nv-view";
     var modes = ["MULTIPLANAR", "AXIAL", "SAGITTAL", "CORONAL", "RENDER"];
@@ -83,40 +89,45 @@
       opt.textContent = labels[m];
       view.appendChild(opt);
     }
+    if (hasMeshes) view.value = "RENDER";
     view.addEventListener("input", function () {
       nv.setSliceType(niivue.SLICE_TYPE[view.value]);
     });
     row.appendChild(makeLabeled("view", view));
 
-    // overlay opacity 0..1, default from the config
-    var opacity = document.createElement("input");
-    opacity.type = "range";
-    opacity.className = "nv-opacity";
-    opacity.min = "0";
-    opacity.max = "1";
-    opacity.step = "0.05";
-    opacity.value = String(overlay.opacity !== undefined ? overlay.opacity : 1);
-    opacity.addEventListener("input", function () {
-      nv.setOpacity(overlayIndex, parseFloat(opacity.value));
-    });
-    row.appendChild(makeLabeled("opacity", opacity));
+    if (overlayIndex >= 0) {
+      var overlay = volumes[overlayIndex];
 
-    // overlay threshold: live cal_min sweep across the config's range
-    var calMin = overlay.cal_min;
-    var calMax = overlay.cal_max !== undefined ? overlay.cal_max : calMin + 1;
-    if (calMax > calMin) {
-      var threshold = document.createElement("input");
-      threshold.type = "range";
-      threshold.className = "nv-threshold";
-      threshold.min = String(calMin);
-      threshold.max = String(calMax);
-      threshold.step = String((calMax - calMin) / 100);
-      threshold.value = String(calMin);
-      threshold.addEventListener("input", function () {
-        nv.volumes[overlayIndex].cal_min = parseFloat(threshold.value);
-        nv.updateGLVolume();
+      // overlay opacity 0..1, default from the config
+      var opacity = document.createElement("input");
+      opacity.type = "range";
+      opacity.className = "nv-opacity";
+      opacity.min = "0";
+      opacity.max = "1";
+      opacity.step = "0.05";
+      opacity.value = String(overlay.opacity !== undefined ? overlay.opacity : 1);
+      opacity.addEventListener("input", function () {
+        nv.setOpacity(overlayIndex, parseFloat(opacity.value));
       });
-      row.appendChild(makeLabeled("threshold", threshold));
+      row.appendChild(makeLabeled("opacity", opacity));
+
+      // overlay threshold: live cal_min sweep across the config's range
+      var calMin = overlay.cal_min;
+      var calMax = overlay.cal_max !== undefined ? overlay.cal_max : calMin + 1;
+      if (calMax > calMin) {
+        var threshold = document.createElement("input");
+        threshold.type = "range";
+        threshold.className = "nv-threshold";
+        threshold.min = String(calMin);
+        threshold.max = String(calMax);
+        threshold.step = String((calMax - calMin) / 100);
+        threshold.value = String(calMin);
+        threshold.addEventListener("input", function () {
+          nv.volumes[overlayIndex].cal_min = parseFloat(threshold.value);
+          nv.updateGLVolume();
+        });
+        row.appendChild(makeLabeled("threshold", threshold));
+      }
     }
 
     panel.appendChild(row);
@@ -156,6 +167,12 @@
       // loadVolumes, or the volumes never draw.
       await nv.attachToCanvas(canvas);
       await nv.loadVolumes(config.volumes || []);
+      if (config.meshes && config.meshes.length) {
+        // tractogram panels: the .tck loads as a niivue mesh (0.45 ships
+        // a TCK reader); fibers are a 3-D object, so start in render view
+        await nv.loadMeshes(config.meshes);
+        nv.setSliceType(niivue.SLICE_TYPE.RENDER);
+      }
       addControls(panel, nv, config);
       panel.dataset.nvLoaded = "1"; // success marker (also used by tests)
       clearTimeout(watchdog);

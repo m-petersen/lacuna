@@ -30,8 +30,15 @@ from lacuna.viz.style import Style, semantic_cmap, value_range
 # maps use "redyell" for positives plus colormapNegative "blue2cyan"
 # for negatives (niivue's idiomatic diverging display, hue-compatible
 # with matplotlib's RdBu_r: warm = positive, cool = negative).
-# "redyell" (red -> orange -> yellow) is also the closest sequential
-# match to YlOrRd's hue family. Significance maps are displayed on the
+# Non-negative "load" maps (disconnection %, overlap, TDI) pair with
+# matplotlib's "Reds" in the static figures; the vendored 0.45 bundle
+# ships no white-to-red ramp (candidates checked by executing the
+# bundle and dumping cmapper's control points: "afni_reds_inv" starts
+# yellow, "hot"/"hotiron" pass through yellow/white), so panels use
+# "red" — the single-hue black->red intensity ramp. Its dark low end is
+# invisible anyway: alpha ramps from 0 at LUT index 0, so low values
+# fade to transparent over the T1 and only the red hue family reads,
+# matching the Reds slices. Significance maps are displayed on the
 # SIGNIFICANCE scale (1−p, derived by the report builder), so forward
 # "magma" (bundled in niivue 0.45; bright at HIGH values) is exactly
 # right: bright = high 1−p = significant, matching the static "magma"
@@ -40,6 +47,7 @@ from lacuna.viz.style import Style, semantic_cmap, value_range
 # the anatomy).
 _NIIVUE_CMAPS = {
     "stat": "redyell",
+    "load": "red",
     "pvalue": "magma",
     "binary": "gray",
     "lesion": "red",

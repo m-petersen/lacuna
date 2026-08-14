@@ -22,7 +22,7 @@ class TestSemanticCmap:
         assert semantic_cmap("stat") == "RdBu_r"
 
     def test_load_maps_get_sequential(self):
-        assert semantic_cmap("load") == "YlOrRd"
+        assert semantic_cmap("load") == "Reds"
 
     def test_pvalue_maps(self):
         # significance scale (1-p): forward magma, bright = significant

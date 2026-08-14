@@ -1672,7 +1672,6 @@ def _run_analysis_workflow(config: RunConfig) -> int:
         if result == EXIT_SUCCESS:
             logger.info(f"Results saved to: {config.output_dir}")
             logger.info("Lacuna CLI completed successfully")
-            print(f"Next: lacuna report {config.output_dir}")
 
         return result
 

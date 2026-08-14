@@ -211,7 +211,7 @@ class TestBuildReports:
 
         build_reports(root)
         html = (root / "reports" / "sub-01_report.html").read_text()
-        assert '"colormap": "redyell"' in html  # load semantic, not stat
+        assert '"colormap": "red"' in html  # load semantic (Reds family), not stat
 
     @staticmethod
     def _pvalue_tree(tmp_path):
@@ -391,6 +391,8 @@ class TestSectionOrdering:
     def test_lesion_first_then_canonical_analysis_order(self, derivatives):
         # first hierarchy: lesion section, then analyses in canonical
         # fd -> fnm -> snm -> afnm order (NOT discovery order)
+        import re
+
         from lacuna.viz.report.build import build_reports
 
         build_reports(derivatives)
@@ -399,6 +401,10 @@ class TestSectionOrdering:
         fd_at = html.index("<h2>fd</h2>")
         fnm_at = html.index("<h2>fnm</h2>")
         assert lesion_at < fd_at < fnm_at
+        # invariant: whenever a lesion mask exists, the lesion section is
+        # the FIRST section on the page — before every analysis group
+        headings = re.findall(r"<h2>([^<]+)</h2>", html)
+        assert headings[0] == "Lesion"
 
     def test_volume_before_tabular_within_analysis(self, tmp_path):
         # second hierarchy: within one analysis, voxel-map (volume)
@@ -788,7 +794,7 @@ class TestGroupReports:
 
         # sequential load colors for spread/enhancement maps
         for stem in ("std_dev_t1", "tfce_t1"):
-            assert overlays[f"{stem}.nii.gz"]["colormap"] == "redyell", stem
+            assert overlays[f"{stem}.nii.gz"]["colormap"] == "red", stem
             assert "colormapNegative" not in overlays[f"{stem}.nii.gz"], stem
             assert slice_calls[stem]["semantic"] == "load", stem
 
@@ -1024,3 +1030,365 @@ class TestBundleMode:
         assert "niivue" in html.lower()  # JS inlined
         # no external local references
         assert 'src="assets/' not in html and 'href="assets/' not in html
+
+
+def _snm_matrix_tree(tmp_path, atlas="testatlas", regions=None):
+    """Derivatives tree with the real SNM connectivity-matrix naming."""
+    from .conftest import write_connmatrix, write_nifti, write_parcelstats
+
+    root = tmp_path / "derivatives"
+    anat = root / "sub-01" / "anat"
+    write_nifti(anat / "sub-01_space-MNI152NLin6Asym_method-snm_desc-disconnectionpct.nii.gz")
+    write_parcelstats(
+        anat / f"sub-01_label-lesion_method-snm_atlas-{atlas}_desc-disconnectionpct_parcelstats.tsv"
+    )
+    write_connmatrix(
+        anat / f"sub-01_label-lesion_method-snm_atlas-{atlas}_desc-disconnectionpct_connmatrix.tsv",
+        regions=regions,
+    )
+    return root
+
+
+class TestConnectivityMatrixDiscovery:
+    def test_finds_connmatrix_tsvs(self, tmp_path):
+        from lacuna.viz.report.discovery import discover_report_inputs
+
+        root = _snm_matrix_tree(tmp_path)
+        inputs = discover_report_inputs(root)
+        matrices = inputs.subjects["sub-01"].connectivity_matrices
+        assert len(matrices) == 1
+        info = matrices[0]
+        assert info.analysis == "snm"
+        assert info.atlas == "testatlas"
+        assert info.desc == "disconnectionpct"
+        assert info.path.name.endswith("_connmatrix.tsv")
+
+    def test_connmatrix_tsvs_are_not_parcel_features(self, tmp_path):
+        # a *_connmatrix.tsv must never be mistaken for a parcelstats table
+        from lacuna.viz.report.discovery import discover_report_inputs
+
+        root = _snm_matrix_tree(tmp_path)
+        inputs = discover_report_inputs(root)
+        for feature in inputs.subjects["sub-01"].features:
+            for path, _entities in feature.files.get("sub-01", []):
+                assert not path.name.endswith("_connmatrix.tsv")
+
+
+class TestConnectivityMatrixSections:
+    def test_loader_reads_matrix_and_sidecar_labels(self, tmp_path):
+        from lacuna.viz.report.build import _load_connectivity_matrix
+
+        from .conftest import write_connmatrix
+
+        path = write_connmatrix(tmp_path / "m_connmatrix.tsv", regions=["r1", "r2", "r3"])
+        container = _load_connectivity_matrix(path, "disconnectionpct")
+        assert container.matrix.shape == (3, 3)
+        assert container.region_labels == ["r1", "r2", "r3"]
+
+    def test_loader_survives_missing_sidecar(self, tmp_path):
+        from lacuna.viz.report.build import _load_connectivity_matrix
+
+        from .conftest import write_connmatrix
+
+        path = write_connmatrix(
+            tmp_path / "m_connmatrix.tsv", regions=["r1", "r2", "r3"], sidecar=False
+        )
+        container = _load_connectivity_matrix(path, "disconnectionpct")
+        assert container.matrix.shape == (3, 3)
+        assert container.region_labels == ["r1", "r2", "r3"]  # header row fallback
+
+    def test_heatmap_section_in_owning_analysis_group(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        root = _snm_matrix_tree(tmp_path)
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        snm_at = html.index("<h2>snm</h2>")
+        block = html[snm_at:]
+        assert "disconnectionpct (testatlas)" in block
+        assert (root / "reports" / "assets" / "sub-01").glob("*heatmap*.png")
+        heatmap_pngs = list((root / "reports" / "assets" / "sub-01").glob("*heatmap*.png"))
+        assert len(heatmap_pngs) == 1
+
+    def test_matrix_section_after_volumes_before_parcel_tables(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        root = _snm_matrix_tree(tmp_path)
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        block = html[html.index("<h2>snm</h2>") :]
+        volume_at = block.index("data-nv-config")
+        matrix_at = block.index("disconnectionpct (testatlas)")
+        table_at = block.index("parcel-table")
+        assert volume_at < matrix_at < table_at
+
+    def test_unmapped_atlas_gets_heatmap_without_error_card(self, tmp_path):
+        # ROI folds replaced parcel surfaces; same policy here — no
+        # degradation card for atlases yabplot doesn't know, just the heatmap
+        from lacuna.viz.report.build import build_reports
+
+        root = _snm_matrix_tree(tmp_path, atlas="testatlas")
+        result = build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        block = html[html.index("disconnectionpct (testatlas)") :]
+        section_block = block[: block.index("</section>")]
+        assert 'class="degraded"' not in section_block
+        assert "<img" in section_block
+        assert not any("connectome3d" in w for w in result.warnings)
+
+    def test_mapped_atlas_attempts_connectome3d(self, tmp_path, monkeypatch):
+        from lacuna.core.data_types import ConnectivityMatrix
+        from lacuna.viz import registry
+        from lacuna.viz.report.build import build_reports
+
+        regions = [f"region{i}" for i in range(16)]
+        root = _snm_matrix_tree(tmp_path, atlas="tian2020parcels16", regions=regions)
+
+        calls = []
+
+        def stub(container, style, *, output_path, atlas_name):
+            calls.append(atlas_name)
+            from pathlib import Path
+
+            output_path = Path(output_path)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+            return output_path
+
+        monkeypatch.setitem(registry._REGISTRY, (ConnectivityMatrix, "connectome3d"), stub)
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        assert calls == ["tian2020parcels16"]
+        block = html[html.index("disconnectionpct (tian2020parcels16)") :]
+        section_block = block[: block.index("</section>")]
+        assert section_block.count("<img") == 2  # heatmap + 3-D connectome
+
+    def test_connectome3d_unavailable_is_silently_skipped(self, tmp_path, monkeypatch):
+        from lacuna.core.data_types import ConnectivityMatrix
+        from lacuna.viz import registry
+        from lacuna.viz.errors import RendererUnavailable
+        from lacuna.viz.report.build import build_reports
+
+        regions = [f"region{i}" for i in range(16)]
+        root = _snm_matrix_tree(tmp_path, atlas="tian2020parcels16", regions=regions)
+
+        def unavailable(container, style, **kwargs):
+            raise RendererUnavailable("yabplot is not installed")
+
+        monkeypatch.setitem(registry._REGISTRY, (ConnectivityMatrix, "connectome3d"), unavailable)
+        result = build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        block = html[html.index("disconnectionpct (tian2020parcels16)") :]
+        section_block = block[: block.index("</section>")]
+        assert 'class="degraded"' not in section_block
+        assert section_block.count("<img") == 1  # heatmap only
+        assert not any("yabplot" in w for w in result.warnings)
+
+    def test_broken_matrix_tsv_degrades_to_error_card(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        root = _snm_matrix_tree(tmp_path)
+        matrix_path = next((root / "sub-01" / "anat").glob("*_connmatrix.tsv"))
+        matrix_path.write_text("not\ta\tmatrix\n1\t2\n")
+        result = build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        assert 'class="degraded"' in html
+        assert any("load" in w for w in result.warnings)
+
+    def test_matrix_heatmap_embedded_in_bundle(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        root = _snm_matrix_tree(tmp_path)
+        build_reports(root, bundle=True)
+        html = (root / "reports" / "sub-01_report.bundle.html").read_text()
+        assert "disconnectionpct (testatlas)" in html
+        assert "data:image/png;base64," in html
+
+
+def _snm_tck_tree(tmp_path):
+    """Derivatives tree with the real SNM keep_intermediate tck naming."""
+    from .conftest import write_nifti, write_tck
+
+    root = tmp_path / "derivatives"
+    anat = root / "sub-01" / "anat"
+    write_nifti(anat / "sub-01_space-MNI152NLin6Asym_method-snm_desc-disconnectionpct.nii.gz")
+    write_tck(anat / "sub-01_label-lesion_method-snm_desc-masktractogram_tractogram.tck")
+    return root
+
+
+class TestTractogramDiscovery:
+    def test_finds_tck_files(self, tmp_path):
+        from lacuna.viz.report.discovery import discover_report_inputs
+
+        root = _snm_tck_tree(tmp_path)
+        inputs = discover_report_inputs(root)
+        tracts = inputs.subjects["sub-01"].tractograms
+        assert len(tracts) == 1
+        assert tracts[0].analysis == "snm"
+        assert tracts[0].desc == "masktractogram"
+        assert tracts[0].path.name.endswith("_tractogram.tck")
+
+
+class TestTractogramSections:
+    def test_panel_config_has_underlay_volume_and_tck_mesh(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        root = _snm_tck_tree(tmp_path)
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        block = html[html.index("<h3>masktractogram</h3>") :]
+        configs = _panel_configs(block)
+        assert configs, "no niivue panel in the tractogram section"
+        config = configs[0]
+        assert config["volumes"][0]["url"].endswith("mni_t1_brain.nii.gz")
+        meshes = config["meshes"]
+        assert len(meshes) == 1
+        assert meshes[0]["url"].endswith("_tractogram.tck")
+        assert meshes[0]["name"].endswith(".tck")
+        # relative reference must resolve from reports/
+        assert (root / "reports" / meshes[0]["url"]).resolve().is_file()
+
+    def test_tract_panel_after_volumes_before_matrices(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        from .conftest import write_connmatrix
+
+        root = _snm_tck_tree(tmp_path)
+        write_connmatrix(
+            root
+            / "sub-01"
+            / "anat"
+            / "sub-01_label-lesion_method-snm_atlas-testatlas_desc-disconnectionpct_connmatrix.tsv"
+        )
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        block = html[html.index("<h2>snm</h2>") :]
+        assert (
+            block.index("<h3>disconnectionpct</h3>")
+            < block.index("<h3>masktractogram</h3>")
+            < block.index("<h3>disconnectionpct (testatlas)</h3>")
+        )
+
+    def test_oversized_tck_degrades_to_note(self, tmp_path, monkeypatch):
+        from lacuna.viz.report import build as build_module
+
+        root = _snm_tck_tree(tmp_path)
+        monkeypatch.setattr(build_module, "_TCK_MAX_BYTES", 10)
+        build_module.build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        block = html[html.index("<h3>masktractogram</h3>") :]
+        section_block = block[: block.index("</section>")]
+        assert "tractogram too large for interactive display" in section_block
+        assert "MB)" in section_block
+        assert "data-nv-config" not in section_block
+
+    def test_bundle_mode_skips_tck_with_note(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        root = _snm_tck_tree(tmp_path)
+        build_reports(root, bundle=True)
+        html = (root / "reports" / "sub-01_report.bundle.html").read_text()
+        block = html[html.index("<h3>masktractogram</h3>") :]
+        section_block = block[: block.index("</section>")]
+        assert "reference-mode only" in section_block
+        assert "data-nv-config" not in section_block
+        assert "_tractogram.tck" not in section_block  # no reference, no embedded data
+
+    def test_report_js_loads_meshes_after_volumes(self):
+        from pathlib import Path
+
+        import lacuna.viz.report.build as build_module
+
+        report_js = (Path(build_module.__file__).parent / "assets" / "report.js").read_text()
+        assert "loadMeshes" in report_js
+        assert report_js.index("loadVolumes") < report_js.index("loadMeshes")
+
+    def test_tractogram_renderer_config(self, tmp_path):
+        from lacuna.core.data_types import Tractogram
+        from lacuna.viz.registry import render
+        from lacuna.viz.style import Style
+
+        from .conftest import write_tck
+
+        tck = write_tck(tmp_path / "sub-01_method-snm_desc-masktractogram_tractogram.tck")
+        container = Tractogram(name="snm-masktractogram", tractogram_path=tck)
+        config = render(
+            container, "niivue", Style(), data_ref="../sub-01/anat/x_tractogram.tck", bg_ref=None
+        )
+        assert config["volumes"] == []
+        assert config["meshes"][0]["url"] == "../sub-01/anat/x_tractogram.tck"
+        assert config["meshes"][0]["name"].endswith(".tck")
+
+
+class TestMatrixFolds:
+    def test_matrix_section_is_collapsed_fold(self, tmp_path):
+        # matrices are reference material: folded into a collapsed
+        # <details> exactly like the ROI tables, untoggled by default
+        from lacuna.viz.report.build import build_reports
+
+        root = _snm_matrix_tree(tmp_path)
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        block = html[html.index("disconnectionpct (testatlas)") :]
+        section_block = block[: block.index("</section>")]
+        assert '<details class="roi-fold">' in section_block
+        assert "<details open" not in section_block
+        assert "disconnectionpct matrix — testatlas (3×3)" in section_block
+        # the heatmap lives INSIDE the fold
+        assert section_block.index("<details") < section_block.index("<img")
+
+
+class TestIntermediateArtifactExclusion:
+    def test_warpedatlas_outputs_excluded(self, tmp_path):
+        # SNM keep_intermediate exports warped atlases as
+        # desc-warpedatlas<slug> voxel maps — intermediates, never
+        # report sections
+        from lacuna.viz.report.build import build_reports
+        from lacuna.viz.report.discovery import discover_report_inputs
+
+        from .conftest import write_nifti
+
+        root = tmp_path / "derivatives"
+        anat = root / "sub-01" / "anat"
+        write_nifti(anat / "sub-01_space-MNI152NLin6Asym_method-snm_desc-disconnectionpct.nii.gz")
+        write_nifti(
+            anat
+            / (
+                "sub-01_label-lesion_method-snm_space-MNI152NLin6Asym_"
+                "desc-warpedatlasschaefer2018parcels100networks7.nii.gz"
+            )
+        )
+
+        inputs = discover_report_inputs(root)
+        descs = {f.desc for f in inputs.subjects["sub-01"].features}
+        assert "disconnectionpct" in descs
+        assert not any(d and d.startswith("warpedatlas") for d in descs)
+
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        assert "warpedatlas" not in html
+
+    def test_intact_tractogram_excluded(self, tmp_path):
+        # only the lesion-associated MASK tractogram is visualized; the
+        # intact (post-disconnection) complement is an intermediate
+        from lacuna.viz.report.build import build_reports
+        from lacuna.viz.report.discovery import discover_report_inputs
+
+        from .conftest import write_tck
+
+        root = _snm_tck_tree(tmp_path)
+        write_tck(
+            root
+            / "sub-01"
+            / "anat"
+            / "sub-01_label-lesion_method-snm_desc-intacttractogram_tractogram.tck"
+        )
+
+        inputs = discover_report_inputs(root)
+        descs = [t.desc for t in inputs.subjects["sub-01"].tractograms]
+        assert descs == ["masktractogram"]
+
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        assert "masktractogram" in html
+        assert "intacttractogram" not in html
