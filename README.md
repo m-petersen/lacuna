@@ -90,4 +90,4 @@ Lacuna is built following the [FAIR-BioRS guidelines](https://fair-biors.org/doc
 
 ## License
 
-GPL-3.0 — see [LICENSE](LICENSE).
+GPL-3.0-or-later — see [LICENSE](LICENSE).

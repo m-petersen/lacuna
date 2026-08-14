@@ -7,7 +7,7 @@
   "codeRepository": "https://github.com/m-petersen/lacuna",
   "url": "https://lacuna-py.readthedocs.io",
   "issueTracker": "https://github.com/m-petersen/lacuna/issues",
-  "license": "https://spdx.org/licenses/GPL-3.0-only.html",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later.html",
   "programmingLanguage": "Python",
   "runtimePlatform": "Python 3",
   "operatingSystem": "Linux, macOS",

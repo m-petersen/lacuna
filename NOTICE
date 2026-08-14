@@ -1,7 +1,7 @@
 Lacuna — Third-Party Data and Software Notices
 ==============================================
 
-The Lacuna source code is licensed under the GNU General Public License v3.0 (see the LICENSE
+The Lacuna source code is licensed under the GNU General Public License v3.0 or later (see the LICENSE
 file). This NOTICE documents third-party material that Lacuna depends on,
 bundles, or downloads at runtime. Each item is governed by its OWN license,
 not by Lacuna's GPL-3.0 license.
