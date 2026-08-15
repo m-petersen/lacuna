@@ -417,6 +417,92 @@ class TestSaveLoadSet:
         with pytest.raises(RefmapError):
             load_set(tmp_path / "nonexistent")
 
+    def test_roundtrip_preserves_collection_provenance(self, tmp_path):
+        """A bundled-style set's commit pin / systems / map-id map survive save+load.
+
+        Not the same thing as ``test_metadata_has_commit_pin``, which only
+        checks the builder: this asserts the pin is still answerable from a
+        set read back off disk, which is where it actually matters (a
+        prepared set is loaded, never rebuilt, at analysis time).
+        """
+        src = tmp_path / "src"
+        src.mkdir()
+        _populate_full_collection(src)
+        refset = build_reference_set(src, name="nt", domain="neurotransmitter")
+        coll = load_collection()
+
+        cache = tmp_path / "cache"
+        save_set(refset, cache)
+        loaded = load_set(cache)
+
+        assert loaded.metadata["nispace_commit"] == coll["nispace_commit"]
+        assert loaded.metadata["collection"] == coll["collection_name"]
+        assert loaded.metadata["systems"] == refset.metadata["systems"]
+        assert loaded.metadata["target_to_map_id"] == refset.metadata["target_to_map_id"]
+        assert loaded.metadata["source"] == {
+            "type": "dir",
+            "path": str(src),
+            "parcellation": None,
+        }
+
+    def test_roundtrip_preserves_roi_parcellation_identity(self, tmp_path):
+        """An ROI-painted set still knows its parcellation after save+load."""
+        import pandas as pd
+
+        from lacuna.refmaps.roi import build_set_from_roi_table
+
+        affine = np.eye(4) * 2
+        affine[3, 3] = 1
+        parc_data = np.zeros((4, 4, 4), dtype="int16")
+        parc_data[0, :, :] = 1
+        parc_data[1, :, :] = 2
+        parc_path = tmp_path / "parc.nii.gz"
+        nib.save(nib.Nifti1Image(parc_data, affine), str(parc_path))
+        labels_path = tmp_path / "labels.txt"
+        labels_path.write_text("1 regionA\n2 regionB\n")
+        table_path = tmp_path / "table.tsv"
+        pd.DataFrame({"region": ["regionA", "regionB"], "X": [1.0, 2.0], "Y": [3.0, 5.0]}).to_csv(
+            table_path, sep="\t", index=False
+        )
+
+        refset = build_set_from_roi_table(
+            table_path,
+            parcellation_img=parc_path,
+            parcellation_labels=labels_path,
+            name="roi",
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+            normalize="none",
+        )
+        assert refset.metadata["source"] == {
+            "type": "roi_table",
+            "path": str(table_path),
+            "parcellation": str(parc_path),
+        }
+
+        cache = tmp_path / "cache"
+        save_set(refset, cache)
+        provenance = json.loads((cache / PROVENANCE_FILENAME).read_text())
+        assert provenance["source"]["parcellation"] == str(parc_path)
+
+        loaded = load_set(cache)
+        assert loaded.metadata["source"] == refset.metadata["source"]
+
+    def test_roundtrip_omits_absent_collection_keys(self, tmp_path):
+        """A plain (non-collection) set gains no empty provenance keys."""
+        src = tmp_path / "plain"
+        src.mkdir()
+        _write_plain_map(src, "alpha.nii.gz")
+        _write_plain_map(src, "beta.nii.gz")
+        refset = build_reference_set(src, name="plain", space="MNI152NLin6Asym")
+
+        cache = tmp_path / "cache"
+        save_set(refset, cache)
+        provenance = json.loads((cache / PROVENANCE_FILENAME).read_text())
+        for key in ("nispace_commit", "collection", "systems", "target_to_map_id"):
+            assert key not in provenance
+            assert key not in load_set(cache).metadata
+
 
 # ---------------------------------------------------------------------------
 # save_set writes the provenance.json sidecar

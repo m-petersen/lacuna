@@ -86,6 +86,9 @@ Fitting jointly only works as advertised if the design is reasonably well-condit
 `lacuna` computes per-target Variance Inflation Factors (VIF) and a condition number at
 prepare time (`_check_stage1_collinearity`) and stores them on the functional product's
 metadata (`vif`, `max_vif`, `condition_number`), surfaced on the fingerprint result.
+**The per-target VIF is the primary diagnostic**; the condition number is a companion
+signal, and — see "Reading the diagnostic" below — it is the condition number of the
+design's *correlation* matrix, not of `XᵀX`.
 
 **Setup.** The bundled 22-target set, z-scored, regressed on the pipeline's actual
 stage-1 design (the intersection of all 22 maps' nonzero support — 96,961 of 902,629
@@ -98,7 +101,7 @@ voxels on the 2mm grid).
 | Min VIF | 2.1 |
 | Targets with VIF > 10 | 6 / 22 |
 | Targets with VIF > 5 | 16 / 22 |
-| cond(XᵀX) | 354 (below `lacuna`'s warning threshold of 1000) |
+| cond(XᵀX) | 354 *(measured at the time; `lacuna` no longer computes or thresholds this — see below)* |
 
 The worst pairwise correlations cluster in the dopamine system (`D23`–`FDOPA` r=0.946,
 `D1`–`FDOPA` r=0.916, `D1`–`D23` r=0.894) and in a few cross-system pairs driven by
@@ -110,16 +113,36 @@ collinearity. It means that if a target *with* high VIF (`D23`, `FDOPA`, `D1`, `
 `M1`, `5HT2a` — the six with VIF > 10) comes back with a significant beta, that
 attribution is comparatively fragile: which of two nearly-collinear maps "wins" can
 depend on the exact residual structure of a given dataset, so it is worth checking the
-correlated neighbors (via `correlation_matrix.tsv` in the raw results, or the reported
-VIF itself) before treating a single map as the specific pharmacological story. This
-matters most for the dopamine and acetylcholine clusters, where several targets share
-VIF > 10.
+correlated neighbors (via the full matrix in
+[`validation-data/correlation_matrix.tsv`](validation-data/correlation_matrix.tsv), or
+the reported VIF itself) before treating a single map as the specific pharmacological
+story. This matters most for the dopamine and acetylcholine clusters, where several
+targets share VIF > 10.
 
-One diagnostic caveat: unlike VIF, the condition number of `XᵀX` is not scale-invariant
-— two designs that are statistically identical (same VIFs) can differ several-fold in
-condition number purely because their columns happen to be scaled differently. The
-per-target VIF is the diagnostic to trust; the condition-number warning is a coarser,
-scale-dependent backstop.
+**What `condition_number` in the sidecar actually is.** It is the condition number of
+the stage-1 design's **correlation** matrix — *not* of `XᵀX`. The distinction is the
+whole point: `cond(XᵀX)` is not scale-invariant, so two designs that are statistically
+identical (per-target affine transforms of each other, hence *identical* VIFs) can
+report several-fold different condition numbers purely because their columns happen to
+be scaled differently. That is not hypothetical — in the ROI-vs-voxel experiment
+([`validation-data/roi-vs-voxel-v2.md`](validation-data/roi-vs-voxel-v2.md) §2.8) two
+such arms measured 465.5 vs. 2164.6, and an earlier `cond(XᵀX) > 1000` warning fired on
+the *better*-conditioned of the two. That warning was removed. The correlation matrix is
+scale-free by construction, so the reported number cannot be moved by rescaling a map.
+
+`lacuna` warns when it exceeds **100** — the level that empirically accompanies
+per-target VIFs in the tens, i.e. the same regime as the `VIF > 10` warning. It exists
+to catch designs whose collinearity is *spread across many targets* rather than
+concentrated in a few, where no single VIF need cross its own threshold. **VIF remains
+the primary diagnostic**; treat the condition number as a companion signal, not an
+independent verdict.
+
+Two conditions are hard failures rather than warnings, because betas from them are
+meaningless rather than merely fragile: a target map that is **constant** over the
+stage-1 mask (zero variance, undefined VIF), and a **rank-deficient** centred design
+(target maps that are exact linear combinations of each other — guaranteed, for
+instance, when an ROI table has more target columns than the parcellation has parcels).
+Both errors name the set and the offending target(s).
 
 ## 3. ROI-level vs. voxel-level reference data
 

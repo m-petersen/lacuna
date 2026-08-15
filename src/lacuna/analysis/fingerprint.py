@@ -142,7 +142,20 @@ class Fingerprint(BaseAnalysis):
     rank lesions in opposite orders depending on which lens dominates.
     """
 
-    batch_strategy: str = "parallel"
+    #: Sequential, deliberately -- not "parallel". Both expensive lenses are
+    #: memory-bound on a per-worker resource that cannot be shared across
+    #: processes: the structural lens caches the voxelized tractogram on the
+    #: instance (``_voxelized_tractogram_cache``, designed for exactly this
+    #: sequential reuse), and the functional lens streams the whole connectome
+    #: per subject. Under the loky backend each worker unpickles its own copy
+    #: of the analysis, so the cache is rebuilt per worker and its footprint
+    #: multiplies by the worker count (for dTOR-985 the structural lens peaks
+    #: ~2.5 GB and retains ~1.3 GB *per worker*), while the functional lens
+    #: performs a full connectome pass per subject x worker. Sequential runs
+    #: pay the tractogram load exactly once for the whole batch. This matches
+    #: the other tractogram analysis (SNM, "sequential"); the other connectome
+    #: analysis (FNM) uses "vectorized" for the same shared-resource reason.
+    batch_strategy: str = "sequential"
 
     def __init__(
         self,
@@ -559,13 +572,20 @@ class Fingerprint(BaseAnalysis):
         a warning names the subject and set: the mean itself is not wrong,
         but with only a handful of streamlines it can be dominated by noise
         (see the module-level comment on ``_MIN_RELIABLE_STREAMLINES``).
+
+        A lesion that intersects NO streamline scores NaN for every target,
+        the same convention :meth:`_focal_result` uses for a lesion that
+        misses the set's support entirely, and for the same reason: there is
+        no data, and 0.0 would put the lesion at the set's mean and rank it
+        as an ordinary result. ``n_streamlines=0`` in the sidecar makes the
+        count visible, and the reliability warning below fires (0 is below
+        any floor) naming the subject and set.
         """
         prod = self._structural_products[set_name]
         n_intersecting = int(len(intersecting_ids))
         if n_intersecting == 0:
-            # Port-source convention: no intersecting streamlines -> 0.0, n=0.
-            scores = dict.fromkeys(prod.targets, 0.0)
-            se = dict.fromkeys(prod.targets, 0.0)
+            scores = dict.fromkeys(prod.targets, float("nan"))
+            se = dict.fromkeys(prod.targets, float("nan"))
         else:
             values = prod.endpoint_values[intersecting_ids]  # (n_intersecting, k)
             means = values.mean(axis=0, dtype=np.float64)
@@ -574,7 +594,20 @@ class Fingerprint(BaseAnalysis):
             scores = {t: float(m) for t, m in zip(prod.targets, means, strict=True)}
             se = {t: float(v) for t, v in zip(prod.targets, se_values, strict=True)}
 
-        if n_intersecting < _MIN_RELIABLE_STREAMLINES:
+        if n_intersecting == 0:
+            subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
+            logger.warning(
+                "Fingerprint structural lens: lesion for '%s' intersects NO "
+                "streamline of %s for reference-map set '%s'. All %d target "
+                "scores are NaN; the sidecar records n_streamlines=0. Check "
+                "that the lesion and the tractogram cover the same territory "
+                "and are in the same space.",
+                subject_id,
+                self.tractogram_path,
+                set_name,
+                len(prod.targets),
+            )
+        elif n_intersecting < _MIN_RELIABLE_STREAMLINES:
             subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
             logger.warning(
                 "Fingerprint structural lens: lesion for '%s' intersects only "

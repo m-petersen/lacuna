@@ -261,7 +261,7 @@ class TestStructuralLens:
             assert parcel.data[target] == pytest.approx(expected, rel=1e-5)
         assert parcel.metadata["lens"] == "structural"
 
-    def test_no_intersecting_streamlines_scores_zero(self, refmaps_dir, small_refset, tmp_path):
+    def test_no_intersecting_streamlines_scores_nan(self, refmaps_dir, small_refset, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
 
         # Streamlines confined near the origin (x < 1.2 mm -> voxel x == 0/1
@@ -284,11 +284,14 @@ class TestStructuralLens:
         result = analysis.run(lesion)
         parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
         assert parcel.metadata["n_streamlines"] == 0
-        assert all(v == 0.0 for v in parcel.data.values())
-        # se is still reported (all zero, matching the score convention) so
+        # NaN, not 0.0: there is no data, and 0.0 would place the lesion at
+        # the set's mean and rank it as an ordinary result -- the same
+        # convention the focal lens uses for a lesion that misses the set.
+        assert all(np.isnan(v) for v in parcel.data.values())
+        # se is still reported (all NaN, matching the score convention) so
         # the key is always present regardless of streamline count.
         assert set(parcel.metadata["se"]) == set(small_refset.targets)
-        assert all(v == 0.0 for v in parcel.metadata["se"].values())
+        assert all(np.isnan(v) for v in parcel.metadata["se"].values())
 
     def test_se_computed_correctly_with_known_variance(self, refmaps_dir, tmp_path):
         """se == std/sqrt(n) across intersecting streamlines, for a known distribution.

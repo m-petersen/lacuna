@@ -1449,6 +1449,10 @@ def aggregate_parcelstats(
                 [],
             ),
             "ntf": (["ntf", "neurotransmitterfingerprinting"], []),
+            # The analysis class is named Fingerprint; accept that spelling too
+            # so a user filtering by the class name gets the same files as
+            # filtering by the CLI target name.
+            "fingerprint": (["ntf", "neurotransmitterfingerprinting"], []),
         }
         filter_lower = analysis_filter.lower()
         method_kw, desc_kw = _analysis_patterns.get(filter_lower, ([filter_lower], []))

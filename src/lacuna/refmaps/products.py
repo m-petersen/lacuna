@@ -252,8 +252,9 @@ def _parcel_partition(x_masked: np.ndarray) -> dict[str, np.ndarray] | None:
 
     and the first term does not depend on ``b``. Solving the second form
     costs a 400x22 least squares instead of a 130000x22 one (measured
-    2.2-5.7x faster on the real sets, see ``/tmp/roi_vs_voxel_v2/RESULTS.md``
-    §2.9, agreeing with the voxel path to 1.4e-15 relative). It is an
+    2.2-5.7x faster on the real sets, see
+    ``docs/explanation/validation-data/roi-vs-voxel-v2.md`` §2.9, agreeing
+    with the voxel path to 1.4e-15 relative). It is an
     optimisation, not a method: unweighted parcel regression is a genuinely
     different estimator and is NOT what this does.
 
@@ -379,7 +380,8 @@ def _check_stage1_collinearity(
     inflation factor (VIF)**, because it is scale-invariant: it is computed
     from the correlation matrix, so rescaling a target map cannot change it.
     ``cond(X^T X)`` is not, and that is not a theoretical concern -- in the
-    ROI-vs-voxel experiment (``/tmp/roi_vs_voxel_v2/RESULTS.md`` §2.8) two
+    ROI-vs-voxel experiment
+    (``docs/explanation/validation-data/roi-vs-voxel-v2.md`` §2.8) two
     designs that were per-target affine transforms of each other, hence
     statistically identical with *identical* VIFs, had condition numbers
     differing by 4.6x (465.5 vs 2164.6), and the old ``cond > 1000`` warning
@@ -388,6 +390,18 @@ def _check_stage1_collinearity(
     matrix, which is scale-free and consistent with the VIF rule (a
     correlation-matrix condition number above ~100 accompanies VIFs in the
     tens); it is a companion signal only, and VIF remains primary.
+
+    Both hard-failure checks run on the **column-centred** design, because
+    that is what the solver actually sees: :func:`_stage1_timeseries` (and its
+    parcel-space twin) demeans every column before ``lstsq``. Checking the
+    uncentred matrix instead lets a *constant* target column look full-rank --
+    it is rank-1 on its own, but contributes nothing once centred -- and that
+    column then reaches :func:`numpy.corrcoef` as a zero-variance divide,
+    producing a NaN row that ``np.linalg.inv`` accepts silently (so the VIF
+    comparisons below quietly do nothing) until ``np.linalg.cond`` finally
+    dies with a bare ``LinAlgError: SVD did not converge``, naming neither the
+    set nor the target. Zero-variance columns are therefore detected up front
+    and reported by name, before the correlation matrix is formed.
 
     Parameters
     ----------
@@ -411,7 +425,9 @@ def _check_stage1_collinearity(
     Raises
     ------
     RefmapError
-        If the stage-1 design matrix is exactly rank-deficient
+        If any target map is constant over the stage-1 mask (zero variance,
+        hence no contribution to the regression and an undefined VIF), if the
+        centred stage-1 design matrix is exactly rank-deficient
         (``matrix_rank < n_targets``), or if its correlation matrix is
         numerically singular (targets collinear to the point that VIF is
         undefined -- effectively the same failure mode by a different
@@ -420,11 +436,28 @@ def _check_stage1_collinearity(
     x_check = refset_matrix[:, stage1_mask].T  # (n_vox_s1, n_targets)
     n_targets = x_check.shape[1]
 
+    # Centre first: this is the design the solver sees (see docstring).
+    x_check = x_check - x_check.mean(axis=0, keepdims=True)
+
+    constant = [t for t, sd in zip(targets, x_check.std(axis=0), strict=True) if sd == 0.0]
+    if constant:
+        raise RefmapError(
+            f"Set '{set_name}': target map(s) {', '.join(constant)} are constant "
+            "over the stage-1 mask (the intersection of all target maps' nonzero "
+            "support within the connectome mask), so they carry no variance for "
+            "the stage-1 regression to fit and their variance inflation factors "
+            "are undefined. A constant map contributes nothing to the "
+            "fingerprint: remove it from the set and rebuild "
+            "('lacuna prepare ntf --overwrite'), or check the map for a masking "
+            "or resampling error that flattened it."
+        )
+
     rank = int(np.linalg.matrix_rank(x_check))
     if rank < n_targets:
         raise RefmapError(
             f"Set '{set_name}': stage-1 regressor matrix is rank-deficient "
-            f"(rank {rank} < {n_targets} targets) within the connectome mask. "
+            f"(rank {rank} < {n_targets} targets) within the connectome mask, "
+            "after the column-centring the stage-1 solver applies. "
             "This happens when target maps are exact linear combinations of "
             "each other -- e.g. an ROI table with more targets than parcels. "
             "Betas from a rank-deficient design are not meaningful; reduce "

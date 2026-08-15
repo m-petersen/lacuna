@@ -162,48 +162,6 @@ class TestReferenceMapSetGetMap:
             refset.get_map("gaba")
 
 
-class TestReferenceMapSetSubset:
-    """Tests for the subset method."""
-
-    @pytest.fixture
-    def refset(self):
-        from lacuna.refmaps.types import ReferenceMapSet
-
-        return ReferenceMapSet(
-            name="nt",
-            maps=_make_maps("serotonin", "dopamine", "acetylcholine"),
-            space="MNI152NLin6Asym",
-            resolution=2.0,
-            domain="neurotransmitter",
-            metadata={"source": "test"},
-        )
-
-    def test_subset_valid_targets(self, refset):
-        """subset returns a new ReferenceMapSet with only the requested targets, in request order."""
-        sub = refset.subset(["serotonin", "dopamine"])
-        assert isinstance(sub, type(refset))
-        assert sub.targets == ["serotonin", "dopamine"]
-
-    def test_subset_preserves_metadata(self, refset):
-        """subset carries over name, space, resolution, domain, and metadata."""
-        sub = refset.subset(["serotonin"])
-        assert sub.name == refset.name
-        assert sub.space == refset.space
-        assert sub.resolution == refset.resolution
-        assert sub.domain == refset.domain
-        assert sub.metadata == refset.metadata
-
-    def test_subset_invalid_target_raises_key_error(self, refset):
-        """subset raises KeyError when a requested target is missing."""
-        with pytest.raises(KeyError):
-            refset.subset(["serotonin", "norepinephrine"])
-
-    def test_subset_returns_new_instance(self, refset):
-        """subset returns a new set, not the same object."""
-        sub = refset.subset(["serotonin"])
-        assert sub is not refset
-
-
 class TestReferenceMapSetToMatrix:
     """Tests for the to_matrix method."""
 

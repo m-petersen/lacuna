@@ -1,7 +1,19 @@
 """Scoring functions for reference-map / lesion overlap computation.
 
-All functions accept an optional parcel_mask parameter for regional scoring.
-Zero reference-map values are always excluded from scoring.
+Treatment of exact-zero reference-map values differs per function, because
+what a zero *means* differs:
+
+- :func:`score_focal` excludes them. A voxel that is exactly 0.0 in a map is
+  outside that map's support (an ROI-painted map's unpainted background is
+  literally 0.0, indistinguishable from a legitimately-zero parcel value --
+  see :func:`lacuna.refmaps.roi.build_set_from_roi_table`), so averaging it in
+  would drag the score toward the set's mean with data that does not exist.
+  When no in-mask voxel survives, the score is NaN, not 0.0.
+- :func:`score_functional_temporal` has no notion of a per-voxel zero at all:
+  it consumes prepared per-target *timeseries*, not maps.
+
+:func:`score_focal` also accepts an optional ``parcel_mask`` for regional
+scoring.
 """
 
 from __future__ import annotations
@@ -57,96 +69,6 @@ def score_focal(
         else:
             raise ValueError(f"Unknown aggregation: {aggregation}")
     return scores
-
-
-def score_structural_endpoints(
-    refset: ReferenceMapSet,
-    endpoints_start: np.ndarray,
-    endpoints_end: np.ndarray,
-    intersecting_ids: np.ndarray,
-    parcel_mask: np.ndarray | None = None,
-    endpoint_combine: str = "mean",
-    aggregation: str = "mean",
-) -> tuple[dict[str, float], int]:
-    """Score reference-map values at streamline endpoints for lesion-intersecting streamlines.
-
-    For each intersecting streamline, combines the reference-map values at
-    its two endpoints (``endpoint_combine``), then aggregates these
-    per-streamline scores across all intersecting streamlines
-    (``aggregation``).
-
-    Parameters
-    ----------
-    refset : ReferenceMapSet
-        Z-scored reference-map set.
-    endpoints_start : np.ndarray
-        Voxel coordinates of streamline start points. Shape (n_streamlines, 3).
-    endpoints_end : np.ndarray
-        Voxel coordinates of streamline end points. Shape (n_streamlines, 3).
-    intersecting_ids : np.ndarray
-        Indices of streamlines that intersect the lesion.
-    parcel_mask : np.ndarray or None
-        If provided, only include streamlines with at least one endpoint
-        in this parcel.
-    endpoint_combine : {"mean", "sum", "product"}, default "mean"
-        How to combine the two endpoints of one streamline.
-    aggregation : {"mean", "sum"}, default "mean"
-        How to aggregate per-streamline scores across all streamlines.
-        ``"mean"`` (mean across intersecting streamlines) is the spec
-        default; ``"sum"`` is preserved as an option for callers that want
-        a magnitude proportional to streamline count.
-
-    Returns
-    -------
-    tuple[dict[str, float], int]
-        ({target_name: score}, streamline_count).
-        Streamline count is the number of intersecting streamlines used.
-    """
-    if len(intersecting_ids) == 0:
-        return dict.fromkeys(refset.targets, 0.0), 0
-
-    # Get endpoints for intersecting streamlines
-    starts = endpoints_start[intersecting_ids]
-    ends = endpoints_end[intersecting_ids]
-
-    # Optional parcel filtering
-    if parcel_mask is not None:
-        parcel_bool = parcel_mask.astype(bool)
-        in_parcel = (
-            parcel_bool[starts[:, 0], starts[:, 1], starts[:, 2]]
-            | parcel_bool[ends[:, 0], ends[:, 1], ends[:, 2]]
-        )
-        starts = starts[in_parcel]
-        ends = ends[in_parcel]
-        if len(starts) == 0:
-            return dict.fromkeys(refset.targets, 0.0), 0
-
-    count = len(starts)
-    scores = {}
-    for target in refset.targets:
-        data = refset.get_map(target).get_fdata()
-        val_start = data[starts[:, 0], starts[:, 1], starts[:, 2]]
-        val_end = data[ends[:, 0], ends[:, 1], ends[:, 2]]
-
-        if endpoint_combine == "mean":
-            per_streamline = (val_start + val_end) / 2.0
-        elif endpoint_combine == "sum":
-            per_streamline = val_start + val_end
-        elif endpoint_combine == "product":
-            per_streamline = val_start * val_end
-        else:
-            raise ValueError(
-                f"endpoint_combine must be 'mean', 'sum', or 'product'; got '{endpoint_combine}'"
-            )
-
-        if aggregation == "sum":
-            scores[target] = float(np.sum(per_streamline))
-        elif aggregation == "mean":
-            scores[target] = float(np.mean(per_streamline)) if count else 0.0
-        else:
-            raise ValueError(f"aggregation must be 'sum' or 'mean'; got '{aggregation}'")
-
-    return scores, count
 
 
 def score_functional_temporal(

@@ -4,11 +4,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 
-from lacuna.refmaps.scoring import (
-    score_focal,
-    score_functional_temporal,
-    score_structural_endpoints,
-)
+from lacuna.refmaps.scoring import score_focal, score_functional_temporal
 from lacuna.refmaps.types import ReferenceMapSet
 
 
@@ -79,56 +75,6 @@ class TestScoreFocal:
         parcel_mask[5, 5, 5] = True  # only one voxel overlaps
         scores = score_focal(simple_refset, lesion_mask, parcel_mask=parcel_mask)
         assert scores["D1"] == pytest.approx(1.0)
-
-
-class TestScoreStructuralEndpoints:
-    def test_default_aggregation_is_mean(self, simple_refset):
-        # 3 streamlines, each with 2 endpoints (start, end) in (x,y,z)
-        endpoints_start = np.array([[5, 5, 5], [5, 5, 6], [5, 5, 7]], dtype=np.int32)
-        endpoints_end = np.array([[5, 5, 8], [5, 5, 9], [5, 5, 5]], dtype=np.int32)
-        intersecting_ids = np.array([0, 2])  # streamlines 0 and 2 intersect lesion
-
-        scores, count = score_structural_endpoints(
-            simple_refset, endpoints_start, endpoints_end, intersecting_ids
-        )
-        assert count == 2
-        # D1 is 1.0 everywhere -> each streamline mean = 1.0 -> mean of 2 = 1.0
-        assert scores["D1"] == pytest.approx(1.0)
-
-    def test_sum_aggregation_preserved_as_option(self, simple_refset):
-        endpoints_start = np.array([[5, 5, 5], [5, 5, 6], [5, 5, 7]], dtype=np.int32)
-        endpoints_end = np.array([[5, 5, 8], [5, 5, 9], [5, 5, 5]], dtype=np.int32)
-        intersecting_ids = np.array([0, 2])
-
-        scores, count = score_structural_endpoints(
-            simple_refset,
-            endpoints_start,
-            endpoints_end,
-            intersecting_ids,
-            aggregation="sum",
-        )
-        assert count == 2
-        # D1 is 1.0 everywhere -> each streamline mean = 1.0 -> sum of 2 = 2.0
-        assert scores["D1"] == pytest.approx(2.0)
-
-    def test_returns_streamline_count(self, simple_refset):
-        endpoints_start = np.array([[5, 5, 5]], dtype=np.int32)
-        endpoints_end = np.array([[5, 5, 6]], dtype=np.int32)
-        intersecting_ids = np.array([0])
-        _, count = score_structural_endpoints(
-            simple_refset, endpoints_start, endpoints_end, intersecting_ids
-        )
-        assert count == 1
-
-    def test_empty_intersecting_returns_zero(self, simple_refset):
-        endpoints_start = np.array([[5, 5, 5]], dtype=np.int32)
-        endpoints_end = np.array([[5, 5, 6]], dtype=np.int32)
-        intersecting_ids = np.array([], dtype=np.int32)
-        scores, count = score_structural_endpoints(
-            simple_refset, endpoints_start, endpoints_end, intersecting_ids
-        )
-        assert count == 0
-        assert scores["D1"] == 0.0
 
 
 class TestScoreFunctionalTemporal:

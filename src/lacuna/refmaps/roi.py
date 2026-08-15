@@ -159,8 +159,14 @@ def build_set_from_roi_table(
         domain=domain,
         metadata={
             "normalize": normalize,
-            "source": "roi_table",
-            "table": str(table_path),
-            "parcellation": str(parcellation_img),
+            # Same shape as build_reference_set's source descriptor (type /
+            # path / parcellation) so save_set can persist one polymorphic
+            # thing rather than special-casing per source kind -- and so the
+            # parcellation identity survives a save/load round trip.
+            "source": {
+                "type": "roi_table",
+                "path": str(table_path),
+                "parcellation": str(parcellation_img),
+            },
         },
     )

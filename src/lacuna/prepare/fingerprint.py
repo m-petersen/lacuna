@@ -20,7 +20,9 @@ Overwrite semantics: without ``--overwrite``, a set or product that already
 exists on disk is left untouched and reported with a note rather than
 failing the whole build (sets are still loaded from disk so later steps --
 e.g. products -- see the complete requested set list). ``--overwrite``
-rebuilds everything requested.
+rebuilds everything requested. A reused set keeps the ``--normalize`` domain
+it was built with; when that differs from the domain this run asked for, a
+warning says so rather than letting the mismatch pass silently.
 """
 
 from __future__ import annotations
@@ -235,6 +237,35 @@ def _build_set(
     )
 
 
+def _warn_on_normalize_mismatch(
+    name: str, set_dir: Path, existing: ReferenceMapSet, requested: str
+) -> None:
+    """Warn when a reused on-disk set was normalized over a different domain.
+
+    Reusing an existing set (no ``--overwrite``) silently ignores
+    ``--normalize``: the maps on disk keep whatever domain they were built
+    with. That is not cosmetic -- switching between ``own-support`` and
+    ``common-support`` moves the focal fingerprint by Spearman 0.855 and
+    changes the top target 39% of the time (see
+    ``docs/explanation/04-fingerprint-validation.md`` §4) -- so a user who
+    asked for one domain and got another must be told, loudly, rather than
+    silently receiving a differently-referenced fingerprint.
+    """
+    stored = existing.metadata.get("normalize")
+    if stored is None or str(stored) == requested:
+        return
+    print(
+        f"[prepare ntf] WARNING: set '{name}' at {set_dir} was built with "
+        f"--normalize {stored!s}, but this run requested --normalize {requested}. "
+        "The existing set is being REUSED AS-IS, so its maps keep the "
+        f"{stored!s} domain and --normalize {requested} has no effect. "
+        "Normalization domain changes which targets a fingerprint ranks "
+        "highest; pass --overwrite to rebuild the set with "
+        f"--normalize {requested}.",
+        file=sys.stderr,
+    )
+
+
 # ----------------------------------------------------------------------
 # Product building (overwrite-aware filtering)
 # ----------------------------------------------------------------------
@@ -331,7 +362,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
             )
 
         sets: list[ReferenceMapSet] = []
-        with tempfile.TemporaryDirectory(prefix="lacuna_fp_parcellation_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="lacuna_ntf_parcellation_") as tmp:
             parcellation = None
             if parcellation_spec:
                 parcellation = _resolve_parcellation(parcellation_spec, work_dir=Path(tmp))
@@ -343,7 +374,9 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                         f"[prepare ntf] set '{name}' already exists at {set_dir}; "
                         "skipping build (use --overwrite to rebuild)."
                     )
-                    sets.append(load_set(set_dir))
+                    existing = load_set(set_dir)
+                    _warn_on_normalize_mismatch(name, set_dir, existing, normalize)
+                    sets.append(existing)
                     continue
 
                 refset = _build_set(

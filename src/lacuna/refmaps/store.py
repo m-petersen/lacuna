@@ -46,6 +46,13 @@ SCHEMA_VERSION = 1
 #: explicit ``normalize`` key (lacuna's only behaviour at that time).
 LEGACY_NORMALIZE = "own-support"
 
+#: Build-provenance keys carried verbatim through ``save_set``/``load_set``
+#: alongside the fixed schema fields. These are set *identity*, not cosmetics:
+#: without them a saved bundled set cannot say which NiSpace commit it was
+#: pinned to, and an ROI-painted set cannot say which parcellation gave its
+#: regions their voxels. Absent keys are simply not written.
+PROVENANCE_EXTRA_KEYS = ("nispace_commit", "collection", "systems", "target_to_map_id")
+
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9_.+-]")
 _SPACE_ENTITY_RE = re.compile(r"(?:^|_)space-([A-Za-z0-9]+)")
 _NT_MAP_FILENAME_TEMPLATE = "{map_id}_space-MNI152NLin6Asym_desc-proc.nii.gz"
@@ -282,6 +289,14 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
     and build provenance. Callers building the per-set cache layout
     (``<cache>/sets/<name>/``) pass that resolved directory as
     *cache_dir*.
+
+    Build provenance is persisted in full, not summarized: the whole
+    ``source`` descriptor (including an ROI-painted set's ``parcellation``)
+    plus every :data:`PROVENANCE_EXTRA_KEYS` entry the set carries (the
+    bundled NT collection's ``nispace_commit`` pin, ``collection`` name,
+    ``systems`` grouping and ``target_to_map_id`` traceability).
+    :func:`load_set` restores all of them, so a round-tripped set answers
+    "where did these maps come from?" exactly as the freshly built one does.
     """
     cache_dir = Path(cache_dir)
 
@@ -304,7 +319,7 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
     for target, filename in files.items():
         nib.save(refset.get_map(target), str(cache_dir / filename))
 
-    default_source = {"type": "dir", "path": None, "parcellation": None}
+    default_source = {"type": "unknown", "path": None, "parcellation": None}
     provenance = {
         "schema_version": SCHEMA_VERSION,
         "name": refset.name,
@@ -313,9 +328,15 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
         "resolution": refset.resolution,
         "targets": list(refset.targets),
         "normalize": str(refset.metadata.get("normalize", LEGACY_NORMALIZE)),
-        "source": refset.metadata.get("source", default_source),
+        # The source descriptor is persisted whole, not rebuilt from a fixed
+        # key list: it is what records *where the maps came from*, including
+        # the parcellation identity for an ROI-painted set.
+        "source": refset.metadata.get("source") or default_source,
         "lacuna_version": __version__,
     }
+    for key in PROVENANCE_EXTRA_KEYS:
+        if key in refset.metadata:
+            provenance[key] = refset.metadata[key]
     if needs_files_map:
         provenance["files"] = files
 
@@ -378,15 +399,20 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
             raise RefmapError(f"Map file missing for target '{target}': {map_path}")
         maps[target] = nib.load(str(map_path))
 
+    metadata: dict = {
+        "normalize": normalize,
+        "source": provenance.get("source"),
+        "lacuna_version": provenance.get("lacuna_version"),
+    }
+    for key in PROVENANCE_EXTRA_KEYS:
+        if key in provenance:
+            metadata[key] = provenance[key]
+
     return ReferenceMapSet(
         name=provenance["name"],
         maps=maps,
         space=provenance["space"],
         resolution=provenance["resolution"],
         domain=provenance["domain"],
-        metadata={
-            "normalize": normalize,
-            "source": provenance.get("source"),
-            "lacuna_version": provenance.get("lacuna_version"),
-        },
+        metadata=metadata,
     )

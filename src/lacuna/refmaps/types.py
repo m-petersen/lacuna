@@ -90,36 +90,6 @@ class ReferenceMapSet:
             raise KeyError(target)
         return self.maps[target]
 
-    def subset(self, targets: list[str]) -> ReferenceMapSet:
-        """Return a new set containing only the specified targets.
-
-        Parameters
-        ----------
-        targets : list[str]
-            Target names to keep.
-
-        Returns
-        -------
-        ReferenceMapSet
-
-        Raises
-        ------
-        KeyError
-            If any requested target is absent from this set.
-        """
-        for t in targets:
-            if t not in self.maps:
-                raise KeyError(t)
-
-        return ReferenceMapSet(
-            name=self.name,
-            maps={t: self.maps[t] for t in targets},
-            space=self.space,
-            resolution=self.resolution,
-            domain=self.domain,
-            metadata=dict(self.metadata),
-        )
-
     def to_matrix(self, mask: np.ndarray) -> np.ndarray:
         """Extract masked voxels for all targets into a 2-D matrix.
 

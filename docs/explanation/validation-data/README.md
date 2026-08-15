@@ -14,6 +14,7 @@ which extracts and cites the numbers these files contain.
 | `roi-vs-voxel-v2.md` | The correction: isolates re-referencing from resolution loss, identifies the normalization-domain bug, and establishes `common-support` normalization + voxel-count weighting as the fix. |
 | `roi-native-vs-voxel.md` | Follow-up under the corrected normalization: ROI-native (no painting) vs voxel-native fingerprints, per lens, with and without footprint weighting. |
 | `lens-comparison.md` | Cross-lens comparison (focal/structural/functional) at fixed voxel-native ingestion: agreement, shared vs. unique variance, and the magnitude anti-correlation. |
+| `correlation_matrix.tsv` | The full 22×22 target-by-target Pearson correlation matrix of the bundled NT set over the stage-1 mask — the raw table behind `nt-collinearity.md`'s worst-pair list. |
 
 Do not read `roi-vs-voxel-v1.md` in isolation and re-derive its per-target bias table or
 its "coverage beats granularity" recommendation — both are superseded by

@@ -415,6 +415,41 @@ class TestBaseSets:
         assert rc == 0
         assert calls["n"] == 1
 
+    def test_normalize_mismatch_on_reuse_warns(self, dir_source, tmp_path, capsys):
+        """Reusing a set built with a different --normalize must not pass silently."""
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=[str(dir_source)], output=out, normalize="own-support")
+        )
+        assert rc == 0
+        capsys.readouterr()
+
+        rc2 = run_prepare_fingerprint_cli(
+            _args(reference_maps=[str(dir_source)], output=out, normalize="common-support")
+        )
+        assert rc2 == 0
+        captured = capsys.readouterr()
+        message = captured.err + captured.out
+        assert "WARNING" in message
+        assert "own-support" in message  # the stored domain
+        assert "common-support" in message  # the requested domain
+        assert "--overwrite" in message
+
+        # And the set on disk really is still the domain it was built with.
+        assert load_set(out / "sets" / dir_source.name).metadata["normalize"] == "own-support"
+
+    def test_normalize_match_on_reuse_is_silent(self, dir_source, tmp_path, capsys):
+        out = tmp_path / "out"
+        run_prepare_fingerprint_cli(
+            _args(reference_maps=[str(dir_source)], output=out, normalize="common-support")
+        )
+        capsys.readouterr()
+        run_prepare_fingerprint_cli(
+            _args(reference_maps=[str(dir_source)], output=out, normalize="common-support")
+        )
+        captured = capsys.readouterr()
+        assert "WARNING" not in captured.err + captured.out
+
 
 # ---------------------------------------------------------------------------
 # Set-name validation: the resolved set name must be a plain alphanumeric

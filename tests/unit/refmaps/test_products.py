@@ -204,7 +204,11 @@ class TestFunctionalProduct:
         # be resampled onto the connectome grid rather than erroring.
         fine_affine = np.diag([1.0, 1.0, 1.0, 1.0])
         fine_shape = (8, 8, 8)
-        data = np.ones(fine_shape, dtype=np.float32)
+        # Varying (and everywhere-nonzero) so the resampled map still has
+        # variance over the stage-1 mask: a constant map is rejected by the
+        # zero-variance guard, which is a different behaviour than the
+        # resampling this test is about.
+        data = (np.arange(np.prod(fine_shape), dtype=np.float32) + 1.0).reshape(fine_shape)
         refset = ReferenceMapSet(
             name="fine",
             maps={"F1": nib.Nifti1Image(data, fine_affine)},
@@ -415,6 +419,73 @@ class TestFunctionalProduct:
             build_functional_product(
                 [refset], connectome_path=fake_connectome, output_dir=tmp_path / "out"
             )
+
+    def test_constant_target_raises_naming_set_and_target(self, fake_connectome, tmp_path):
+        """A zero-variance target is reported by name, not as an opaque SVD failure.
+
+        A map that is constant (but nonzero) over the stage-1 mask used to
+        survive the rank check -- which ran on the UNCENTERED matrix, where a
+        constant column is rank-1 on its own -- and then produce a NaN row out
+        of ``np.corrcoef``. ``np.linalg.inv`` accepts NaN silently, so the VIF
+        comparisons quietly did nothing and ``np.linalg.cond`` finally raised
+        a bare ``LinAlgError: SVD did not converge``, which surfaced through
+        the CLI as "Error: SVD did not converge" naming neither the set nor
+        the target.
+        """
+        rng = np.random.default_rng(11)
+        n_vox = len(VOXEL_COORDS)
+        refset = _make_refset(
+            "flat",
+            {
+                "T1": rng.standard_normal(n_vox) + 5.0,
+                "T2": rng.standard_normal(n_vox) + 5.0,
+                "FLAT": np.full(n_vox, 3.0),
+            },
+        )
+        with pytest.raises(RefmapError) as excinfo:
+            build_functional_product(
+                [refset], connectome_path=fake_connectome, output_dir=tmp_path / "out"
+            )
+        message = str(excinfo.value)
+        assert "flat" in message  # the set
+        assert "FLAT" in message  # the offending target
+        assert "constant" in message
+        assert "SVD" not in message
+
+    def test_rank_check_runs_on_the_centered_design(self):
+        """Rank deficiency that only appears after centring is still caught.
+
+        ``_stage1_timeseries`` demeans every column before ``lstsq``, so the
+        design the solver sees is the centred one. ``T2 = 1 - T1`` is
+        full-rank uncentred but collapses to a single direction once centred,
+        so the solver has a rank-1 problem for 2 targets; the check must fail
+        it, with the actionable rank-deficiency message.
+        """
+        from lacuna.refmaps.products import _check_stage1_collinearity
+
+        rng = np.random.default_rng(12)
+        t1 = rng.uniform(0.2, 0.8, 64)
+        matrix = np.vstack([t1, 1.0 - t1])  # (n_targets, n_voxels), float64
+        mask = np.ones(matrix.shape[1], dtype=bool)
+
+        x = matrix.T
+        assert np.linalg.matrix_rank(x) == 2  # full rank BEFORE centring
+        assert np.linalg.matrix_rank(x - x.mean(axis=0)) == 1  # deficient after
+
+        with pytest.raises(RefmapError, match="rank-deficient"):
+            _check_stage1_collinearity("mirror", ["T1", "T2"], matrix, mask)
+
+    def test_constant_column_check_precedes_corrcoef(self):
+        """The zero-variance guard fires before np.corrcoef can emit a NaN row."""
+        from lacuna.refmaps.products import _check_stage1_collinearity
+
+        rng = np.random.default_rng(13)
+        matrix = np.vstack(
+            [rng.standard_normal(64) + 5.0, np.full(64, 3.0), rng.standard_normal(64) + 5.0]
+        )
+        mask = np.ones(matrix.shape[1], dtype=bool)
+        with pytest.raises(RefmapError, match="constant"):
+            _check_stage1_collinearity("s", ["A", "FLAT", "B"], matrix, mask)
 
     def test_parcel_fast_path_matches_voxel_space_exactly(self, fake_connectome, tmp_path):
         """A piecewise-constant design is solved in parcel space, identically.
