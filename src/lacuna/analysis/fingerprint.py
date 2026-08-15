@@ -48,6 +48,7 @@ convention.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -71,6 +72,8 @@ if TYPE_CHECKING:
 
     from lacuna.core.subject_data import SubjectData
     from lacuna.refmaps.types import ReferenceMapSet
+
+logger = logging.getLogger(__name__)
 
 VALID_LENSES = ("focal", "structural", "functional")
 
@@ -309,10 +312,38 @@ class Fingerprint(BaseAnalysis):
     # ------------------------------------------------------------------
 
     def _focal_result(self, refset: ReferenceMapSet, mask_data: SubjectData) -> ParcelData:
+        """Score in-lesion reference values, loudly when the lesion misses the set.
+
+        A lesion with no overlap at all with the set's support (e.g. a
+        cerebellar lesion against a cortex-only ROI-painted set) scores NaN
+        for every target. NaN is the honest value -- there is no data, and
+        emitting 0.0 would put the lesion at the set's mean and rank it as
+        an ordinary result -- but a silent all-NaN fingerprint is not
+        acceptable, so this warns naming the subject and set, and records
+        ``n_voxels`` (0 in that case) in the result metadata so the count is
+        visible in the sidecar.
+        """
         from lacuna.refmaps.scoring import score_focal
 
         lesion = self._lesion_on_set_grid(refset, mask_data.mask_img)
         scores = score_focal(refset, lesion, aggregation="mean")
+        n_voxels = self._focal_support_voxels(refset, lesion)
+
+        if n_voxels == 0:
+            subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
+            logger.warning(
+                "Fingerprint focal lens: lesion for '%s' has zero overlap with "
+                "reference-map set '%s' (%d lesion voxel(s), none of them inside "
+                "the set's support). All %d target scores are NaN; the sidecar "
+                "records n_voxels=0. Check that the lesion and the set cover the "
+                "same territory -- an ROI-painted set only covers its "
+                "parcellation's footprint.",
+                subject_id,
+                refset.name,
+                int(np.count_nonzero(lesion)),
+                len(refset.targets),
+            )
+
         return ParcelData(
             name=f"fingerprint_{refset.name}_focal",
             data=scores,
@@ -322,9 +353,23 @@ class Fingerprint(BaseAnalysis):
                 "set": refset.name,
                 "lens": "focal",
                 "method": "mean",
+                "n_voxels": n_voxels,
                 "refmaps_dir": str(self.refmaps_dir),
             },
         )
+
+    @staticmethod
+    def _focal_support_voxels(refset: ReferenceMapSet, lesion: np.ndarray) -> int:
+        """Number of lesion voxels that contribute to at least one target score.
+
+        A voxel counts when it is nonzero in at least one of the set's maps,
+        matching :func:`~lacuna.refmaps.scoring.score_focal`'s treatment of
+        exact zeros as background. Zero here means every target is NaN.
+        """
+        overlap = np.zeros(lesion.shape, dtype=bool)
+        for target in refset.targets:
+            overlap |= (refset.get_map(target).get_fdata() != 0) & lesion
+        return int(np.count_nonzero(overlap))
 
     @staticmethod
     def _lesion_on_set_grid(refset: ReferenceMapSet, mask_img: nib.Nifti1Image) -> np.ndarray:

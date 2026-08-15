@@ -24,6 +24,8 @@ from nibabel.streamlines import Tractogram
 from lacuna.assets.connectomes.functional_io import list_connectome_batch_files
 from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.products import (
+    _parcel_partition,
+    _stage1_timeseries,
     build_functional_product,
     build_structural_product,
     iter_connectome_subject_keys,
@@ -286,6 +288,59 @@ class TestFunctionalProduct:
         messages = [record.getMessage() for record in caplog.records]
         assert any("T1" in m and "T2" in m and "VIF" in m for m in messages)
 
+    def test_collinearity_diagnostics_are_scale_invariant(self, fake_connectome, tmp_path, caplog):
+        """Per-target rescaling must not move ANY reported diagnostic.
+
+        Two designs that are per-target affine transforms of one another are
+        statistically identical -- same VIFs, same partial betas up to a
+        positive rescaling. ``cond(X^T X)`` is not scale-invariant and used
+        to swing by orders of magnitude between such arms (measured: 4.6x on
+        real sets, with the old ``cond > 1000`` warning firing on the
+        better-conditioned one). The reported condition number is now that
+        of the correlation matrix, so it cannot.
+        """
+        rng = np.random.default_rng(5)
+        n_vox = len(VOXEL_COORDS)
+        t1 = rng.standard_normal(n_vox) + 5.0
+        t2 = rng.standard_normal(n_vox) + 5.0
+        plain = _make_refset("plain", {"T1": t1, "T2": t2})
+        rescaled = _make_refset("rescaled", {"T1": 1000.0 * t1 + 7.0, "T2": 0.001 * t2 - 2.0})
+
+        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
+            build_functional_product(
+                [plain, rescaled], connectome_path=fake_connectome, output_dir=tmp_path
+            )
+
+        a = load_functional_product(tmp_path, "plain").metadata
+        b = load_functional_product(tmp_path, "rescaled").metadata
+        # Tolerance is float32 map storage, not the diagnostic: the two arms
+        # are the same design in exact arithmetic.
+        for target in ("T1", "T2"):
+            assert a["vif"][target] == pytest.approx(b["vif"][target], rel=1e-4)
+        assert a["condition_number"] == pytest.approx(b["condition_number"], rel=1e-4)
+
+        # Neither arm is actually collinear, so neither warns -- in
+        # particular the rescaled one does not, which cond(X^T X) > 1000
+        # could not have managed (its X^T X condition number is ~1e12).
+        messages = [record.getMessage() for record in caplog.records]
+        assert not any("condition number" in m for m in messages)
+
+    def test_condition_number_is_the_correlation_matrix_one(
+        self, fake_connectome, small_refset, tmp_path
+    ):
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        prod = load_functional_product(tmp_path, small_refset.name)
+        x = np.column_stack(
+            [
+                np.asarray(small_refset.get_map(t).dataobj)[tuple(np.array(VOXEL_COORDS).T)]
+                for t in small_refset.targets
+            ]
+        )
+        expected = float(np.linalg.cond(np.corrcoef(x, rowvar=False)))
+        assert prod.metadata["condition_number"] == pytest.approx(expected, rel=1e-6)
+
     def test_no_vif_warning_for_near_orthogonal_maps(self, fake_connectome, tmp_path, caplog):
         rng = np.random.default_rng(2)
         n_vox = len(VOXEL_COORDS)
@@ -353,13 +408,50 @@ class TestFunctionalProduct:
             name="painted",
             space="MNI152NLin6Asym",
             resolution=2.0,
-            zscore=False,
+            normalize="none",
         )
 
         with pytest.raises(RefmapError, match="rank-deficient"):
             build_functional_product(
                 [refset], connectome_path=fake_connectome, output_dir=tmp_path / "out"
             )
+
+    def test_parcel_fast_path_matches_voxel_space_exactly(self, fake_connectome, tmp_path):
+        """A piecewise-constant design is solved in parcel space, identically.
+
+        Voxel-space OLS on a painted set and voxel-count-weighted parcel-space
+        WLS are the same estimator (an algebraic identity, verified to 1.4e-15
+        relative on the real sets), so the product must be unchanged.
+        """
+        n_vox = len(VOXEL_COORDS)
+        parcel_of = np.array([0, 0, 0, 1, 1, 1, 2, 2])
+        t1 = np.array([1.0, -0.5, 2.0])[parcel_of]
+        t2 = np.array([0.25, 3.0, -1.5])[parcel_of]
+        refset = _make_refset("painted", {"T1": t1, "T2": t2})
+
+        build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+        prod = load_functional_product(tmp_path, "painted")
+
+        matrix = np.vstack([t1, t2]).astype(np.float64)
+        mask1 = np.ones(n_vox, dtype=bool)
+        assert _parcel_partition(matrix[:, mask1].T)["x"].shape[0] == 3
+
+        expected = []
+        for bf in list_connectome_batch_files(fake_connectome):
+            with h5py.File(bf, "r") as hf:
+                batch = hf["timeseries"][:]
+            for i in range(batch.shape[0]):
+                expected.append(_stage1_timeseries(batch[i], matrix, mask1))
+        np.testing.assert_allclose(prod.timeseries, np.stack(expected), rtol=1e-5, atol=1e-6)
+
+    def test_voxel_native_design_does_not_take_the_parcel_fast_path(self, small_refset):
+        x = np.column_stack(
+            [
+                np.asarray(small_refset.get_map(t).dataobj)[tuple(np.array(VOXEL_COORDS).T)]
+                for t in small_refset.targets
+            ]
+        )
+        assert _parcel_partition(x) is None
 
     def test_subject_keys_match_shared_helper(self, fake_connectome, small_refset, tmp_path):
         build_functional_product(

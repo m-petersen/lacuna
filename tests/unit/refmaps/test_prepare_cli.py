@@ -110,7 +110,7 @@ def _args(**overrides) -> Namespace:
         "tractogram_path": None,
         "parcellation": None,
         "space": None,
-        "no_zscore": False,
+        "normalize": "common-support",
         "overwrite": False,
         "verbose_count": 0,
     }
@@ -180,7 +180,8 @@ class TestParser:
                 str(tmp_path / "conn"),
                 "--tractogram-path",
                 str(tmp_path / "trk.tck"),
-                "--no-zscore",
+                "--normalize",
+                "own-support",
                 "--overwrite",
                 "-v",
             ]
@@ -188,7 +189,7 @@ class TestParser:
         assert args.parcellation == ["atlas.nii.gz", "labels.txt", "MNI152NLin6Asym"]
         assert args.connectome_path == tmp_path / "conn"
         assert args.tractogram_path == tmp_path / "trk.tck"
-        assert args.no_zscore is True
+        assert args.normalize == "own-support"
         assert args.overwrite is True
         assert args.verbose_count == 1
 
@@ -264,7 +265,7 @@ class TestResolveParcellationBundled:
             name="t",
             space=space,
             resolution=resolution,
-            zscore=False,
+            normalize="none",
         )
         assert refset.targets == ["GENE1"]
         painted = np.asarray(refset.get_map("GENE1").dataobj)

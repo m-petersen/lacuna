@@ -1,0 +1,174 @@
+"""Normalization domain for reference-map sets.
+
+Every ingestion path (a directory of NIfTIs, an ROI table painted onto a
+parcellation) shares one question: **over which voxels is a map
+standardized?** That choice is a property of the *set*, not of an individual
+map, and it is recorded in the set's provenance so it is visible and
+reproducible.
+
+Three domains are supported:
+
+``"common-support"`` (default)
+    Z-score every map using the mean/SD computed over the **intersection of
+    all maps' nonzero supports** in the set, then apply that transform to
+    each map's own nonzero voxels (zeros stay zero). This is the domain the
+    functional lens' stage-1 regression already restricts itself to
+    (``_stage1_mask``), so normalization domain and analysis domain agree,
+    and the domain is a single set-level fact rather than one accident per
+    map.
+
+``"own-support"``
+    Z-score every map over its **own** nonzero voxels. This was lacuna's
+    only behaviour before the domain became explicit; it is kept for
+    reproducing older results. Its drawback is that each map's reference
+    level is dictated by that map's field of view: adding one map with a
+    small support silently re-references every other map in the set relative
+    to it.
+
+``"none"``
+    Leave values exactly as provided. Correct when the incoming values are
+    already normalized -- most importantly, an ROI table whose values were
+    summarized from an already-normalized voxel set (re-normalizing those
+    over the parcellation footprint is exactly the re-referencing this
+    module exists to make explicit).
+
+Why the choice matters: the focal and structural lenses are plain means of
+map values, so a per-map affine change (which is all a change of
+normalization domain is) survives into the fingerprint and can reorder it.
+The functional lens is provably invariant -- stage-1 column-demeans the
+design and :func:`~lacuna.refmaps.scoring.score_functional_temporal`
+standardizes every reference timeseries to unit variance, so a per-target
+``x -> a*x + b`` (a > 0) cancels exactly.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+
+from lacuna.refmaps.errors import RefmapError
+
+logger = logging.getLogger(__name__)
+
+#: Valid values for the ``normalize`` option, in documentation order.
+NORMALIZE_CHOICES: tuple[str, ...] = ("common-support", "own-support", "none")
+
+#: The default normalization domain for every ingestion path.
+DEFAULT_NORMALIZE = "common-support"
+
+
+def validate_normalize(normalize: str) -> str:
+    """Return *normalize* if it names a supported domain, else raise.
+
+    Raises
+    ------
+    RefmapError
+        If *normalize* is not one of :data:`NORMALIZE_CHOICES`.
+    """
+    if normalize not in NORMALIZE_CHOICES:
+        raise RefmapError(
+            f"Unknown normalize option {normalize!r}; expected one of "
+            f"{', '.join(repr(c) for c in NORMALIZE_CHOICES)}."
+        )
+    return normalize
+
+
+def _zscore_excluding_zeros(data: np.ndarray, stats_mask: np.ndarray | None = None) -> np.ndarray:
+    """Z-score an array, computing mean/SD on a subset of its voxels.
+
+    Parameters
+    ----------
+    data : np.ndarray
+        The map to standardize.
+    stats_mask : np.ndarray, optional
+        Boolean mask of the voxels the mean/SD are computed over. Defaults
+        to *data*'s own nonzero voxels.
+
+    Returns
+    -------
+    np.ndarray
+        The map's nonzero voxels standardized by those statistics; zero
+        voxels stay exactly zero (they are background, see
+        :mod:`lacuna.refmaps.scoring`).
+    """
+    result = np.zeros_like(data)
+    nonzero_mask = data != 0
+    if not nonzero_mask.any():
+        return result
+
+    stats_values = data[nonzero_mask] if stats_mask is None else data[stats_mask]
+    if stats_values.size == 0:
+        return result
+    mean = float(np.mean(stats_values.astype(np.float64)))
+    std = float(np.std(stats_values.astype(np.float64)))
+    if std == 0:
+        return result
+    result[nonzero_mask] = (data[nonzero_mask] - mean) / std
+    return result
+
+
+def common_support(arrays: dict[str, np.ndarray]) -> np.ndarray:
+    """Boolean mask of voxels nonzero in EVERY map of *arrays*."""
+    mask: np.ndarray | None = None
+    for data in arrays.values():
+        nz = data != 0
+        mask = nz if mask is None else (mask & nz)
+    assert mask is not None  # arrays is never empty: callers validate first
+    return mask
+
+
+def apply_normalization(
+    arrays: dict[str, np.ndarray],
+    normalize: str,
+    *,
+    context: str,
+) -> dict[str, np.ndarray]:
+    """Normalize a set's maps over the requested domain.
+
+    Parameters
+    ----------
+    arrays : dict[str, np.ndarray]
+        Raw map data keyed by target name. All arrays must share a shape.
+    normalize : str
+        One of :data:`NORMALIZE_CHOICES`.
+    context : str
+        Human-readable source description used in error messages (e.g. the
+        source directory or ROI table path).
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        Normalized maps, same keys and order.
+
+    Raises
+    ------
+    RefmapError
+        If *normalize* is unknown, or if ``"common-support"`` was requested
+        but the maps' nonzero supports do not intersect.
+    """
+    validate_normalize(normalize)
+
+    if normalize == "none":
+        return dict(arrays)
+
+    if normalize == "own-support":
+        return {t: _zscore_excluding_zeros(d) for t, d in arrays.items()}
+
+    mask = common_support(arrays)
+    n_common = int(np.count_nonzero(mask))
+    if n_common == 0:
+        raise RefmapError(
+            f"normalize='common-support' requires the maps in {context} to share "
+            "at least one voxel that is nonzero in every map, but their supports "
+            "do not intersect. Inspect the maps' coverage, or pass "
+            "normalize='own-support' (standardize each map over its own support) "
+            "or normalize='none' (leave values as provided)."
+        )
+    logger.info(
+        "Normalizing %d map(s) from %s over their common support (%d voxels).",
+        len(arrays),
+        context,
+        n_common,
+    )
+    return {t: _zscore_excluding_zeros(d, stats_mask=mask) for t, d in arrays.items()}

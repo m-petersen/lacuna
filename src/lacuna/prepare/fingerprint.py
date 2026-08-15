@@ -8,6 +8,14 @@ saves it under ``<output>/sets/<name>/``, then optionally builds the
 functional (``--connectome-path``) and/or structural (``--tractogram-path``)
 per-lens products consumed by ``lacuna run fp``.
 
+Normalization: ``--normalize`` sets the domain every set built by one call
+is standardized over (``common-support`` by default, see
+:mod:`lacuna.refmaps.normalization`) and it is recorded in each set's
+``provenance.json``. Pass ``--normalize none`` for an ROI table whose values
+were already summarized from normalized maps -- re-standardizing them over
+the parcellation footprint re-references every target and measurably
+reorders the focal and structural fingerprints.
+
 Overwrite semantics: without ``--overwrite``, a set or product that already
 exists on disk is left untouched and reported with a note rather than
 failing the whole build (sets are still loaded from disk so later steps --
@@ -33,6 +41,7 @@ from lacuna.refmaps.bundled import (
     ensure_nt_collection,
 )
 from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.normalization import DEFAULT_NORMALIZE
 from lacuna.refmaps.products import (
     FUNCTIONAL_PRODUCT_FILENAME,
     STRUCTURAL_PRODUCT_FILENAME,
@@ -177,7 +186,7 @@ def _build_set(
     kind: str,
     *,
     name: str,
-    zscore: bool,
+    normalize: str,
     parcellation: tuple[Path, Path, str, float] | None,
     space_override: str | None,
     verbose: bool,
@@ -197,7 +206,7 @@ def _build_set(
             space=space,
             resolution=resolution,
             domain="custom",
-            zscore=zscore,
+            normalize=normalize,
         )
 
     if kind == "dir":
@@ -206,7 +215,7 @@ def _build_set(
         # requires (and validates against) space_override itself, raising
         # a RefmapError naming --space when neither is available.
         return build_reference_set(
-            source, name=name, domain="custom", zscore=zscore, space=space_override
+            source, name=name, domain="custom", normalize=normalize, space=space_override
         )
 
     # bundled
@@ -218,7 +227,11 @@ def _build_set(
     # mismatching --space errors for free via build_reference_set's own
     # space_override validation -- no separate check needed here.
     return build_reference_set(
-        cache_dir, name=name, domain="neurotransmitter", zscore=zscore, space=space_override
+        cache_dir,
+        name=name,
+        domain="neurotransmitter",
+        normalize=normalize,
+        space=space_override,
     )
 
 
@@ -298,7 +311,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
             _validate_set_name(name, source)
         _check_name_collisions(names)
 
-        zscore = not getattr(args, "no_zscore", False)
+        normalize = getattr(args, "normalize", None) or DEFAULT_NORMALIZE
         overwrite = getattr(args, "overwrite", False)
         space_override = getattr(args, "space", None)
         output_dir = Path(args.output)
@@ -337,7 +350,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                     source,
                     kind,
                     name=name,
-                    zscore=zscore,
+                    normalize=normalize,
                     parcellation=parcellation,
                     space_override=space_override,
                     verbose=verbose,

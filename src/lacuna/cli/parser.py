@@ -21,6 +21,8 @@ import os
 from argparse import ArgumentParser, RawDescriptionHelpFormatter
 from pathlib import Path
 
+from lacuna.refmaps.normalization import DEFAULT_NORMALIZE, NORMALIZE_CHOICES
+
 
 def _drop_sub(value: str) -> str:
     """Remove 'sub-' prefix from subject ID if present."""
@@ -1177,9 +1179,21 @@ def _add_prepare_fp_args(p) -> None:
 
     g_other = p.add_argument_group("Other options")
     g_other.add_argument(
-        "--no-zscore",
-        action="store_true",
-        help="Do not z-score maps when building sets (default: z-score each map).",
+        "--normalize",
+        type=str,
+        choices=list(NORMALIZE_CHOICES),
+        default=DEFAULT_NORMALIZE,
+        metavar="DOMAIN",
+        help=(
+            "Normalization domain for every set built by this call "
+            f"(default: {DEFAULT_NORMALIZE}). 'common-support' z-scores each "
+            "map over the intersection of all maps' nonzero supports (the "
+            "domain the stage-1 regression uses); 'own-support' z-scores each "
+            "map over its own nonzero voxels; 'none' leaves values as "
+            "provided. Pass 'none' for an ROI table (*.tsv) whose values were "
+            "already summarized from normalized maps -- re-normalizing those "
+            "over the parcellation footprint re-references every target."
+        ),
     )
     g_other.add_argument(
         "--overwrite",

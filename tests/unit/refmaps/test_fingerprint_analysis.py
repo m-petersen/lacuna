@@ -178,6 +178,40 @@ class TestFocalLens:
 
         assert parcel.metadata["set"] == "small"
         assert parcel.metadata["lens"] == "focal"
+        assert parcel.metadata["n_voxels"] == len(LESION_COORDS)
+
+    def test_lesion_outside_set_support_warns_and_records_zero_voxels(
+        self, tmp_path, refmaps_dir, caplog
+    ):
+        """Zero overlap must be loud: NaN scores, a warning, and n_voxels=0.
+
+        Reproduces the tutorial's cerebellar ``sub-02`` against a
+        cortex-only painted set: every target scores NaN, which used to
+        happen silently.
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        # A lesion in the far corner of the grid: no in-mask voxel, so no
+        # voxel where any target map is nonzero.
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        data[3, 3, 3] = 1.0
+        subject = SubjectData(
+            mask_img=nib.Nifti1Image(data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-outside"},
+        )
+
+        analysis = Fingerprint(refmaps_dir=refmaps_dir, lenses=["focal"])
+        with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
+            result = analysis.run(subject)
+
+        parcel = result.results["Fingerprint"]["fingerprint_small_focal"]
+        assert all(np.isnan(v) for v in parcel.data.values())
+        assert parcel.metadata["n_voxels"] == 0
+
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("sub-outside" in m and "small" in m for m in messages)
 
     def test_unknown_set_raises(self, refmaps_dir):
         from lacuna.analysis.fingerprint import Fingerprint

@@ -4,6 +4,12 @@ The ROI-level path of the ingestion spec: a TSV with a ``region`` column
 and one numeric column per target, plus the parcellation that gives those
 regions their voxels. Each parcel is painted with its value; the result is
 ordinary voxel maps consumed identically by every lens.
+
+Normalization of the painted maps is an explicit choice (``normalize``, see
+:mod:`lacuna.refmaps.normalization`). Tables whose values were summarized
+from already-normalized voxel maps should use ``normalize="none"``:
+re-standardizing them over the parcellation footprint re-references the
+targets and reorders the focal/structural fingerprints.
 """
 
 from __future__ import annotations
@@ -14,6 +20,7 @@ import nibabel as nib
 import numpy as np
 
 from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.normalization import DEFAULT_NORMALIZE, apply_normalization, validate_normalize
 from lacuna.refmaps.types import ReferenceMapSet
 
 
@@ -59,7 +66,7 @@ def build_set_from_roi_table(
     space: str,
     resolution: float,
     domain: str = "custom",
-    zscore: bool = True,
+    normalize: str = DEFAULT_NORMALIZE,
 ) -> ReferenceMapSet:
     """Paint per-region values into parcels, one voxel map per target column.
 
@@ -67,6 +74,25 @@ def build_set_from_roi_table(
     label rather than one full-volume boolean mask per region, which keeps
     this tractable at atlas scale (e.g. AHBA-derived tables with thousands
     of regions).
+
+    Parameters
+    ----------
+    normalize : {"common-support", "own-support", "none"}
+        Normalization domain applied to the painted maps, recorded in the
+        set's provenance (see :mod:`lacuna.refmaps.normalization`). The
+        default ``"common-support"`` z-scores every painted map over the
+        parcels that are nonzero in every target -- for a fully populated
+        table, the parcellation footprint.
+
+        **If the table's values already come from normalized maps, pass
+        ``normalize="none"``.** The common case is summarizing an existing,
+        already-normalized voxel set per parcel: re-standardizing those
+        values over the parcellation footprint re-references every target to
+        that footprint's mean/SD, which measurably reorders the focal and
+        structural fingerprints (it accounted for 88-92% of the apparent
+        "painting loss" for the structural lens and 51-77% for the focal
+        lens in the ROI-vs-voxel experiment). Normalizing here is right only
+        when the table carries raw, arbitrary-unit values.
 
     Note
     ----
@@ -77,6 +103,8 @@ def build_set_from_roi_table(
     reason (see :mod:`lacuna.refmaps.scoring`).
     """
     import pandas as pd
+
+    validate_normalize(normalize)
 
     df = pd.read_csv(table_path, sep="\t")
     if "region" not in df.columns:
@@ -107,7 +135,7 @@ def build_set_from_roi_table(
         )
     max_label = int(max(int(parc_data.max()) if parc_data.size else 0, max(label_map.values())))
 
-    maps: dict[str, nib.Nifti1Image] = {}
+    raw_arrays: dict[str, np.ndarray] = {}
     for target in targets:
         values = pd.to_numeric(df[target], errors="coerce")
         if values.isna().any():
@@ -115,12 +143,13 @@ def build_set_from_roi_table(
         lut = np.zeros(max_label + 1, dtype=np.float64)
         for region, value in zip(df["region"].astype(str), values, strict=True):
             lut[label_map[region]] = value
-        painted = lut[parc_data].astype(np.float32)
-        if zscore:
-            nz = painted != 0
-            if nz.any() and painted[nz].std() > 0:
-                painted[nz] = (painted[nz] - painted[nz].mean()) / painted[nz].std()
-        maps[target] = nib.Nifti1Image(painted, parc.affine)
+        raw_arrays[target] = lut[parc_data]
+
+    processed = apply_normalization(raw_arrays, normalize, context=str(table_path))
+    maps: dict[str, nib.Nifti1Image] = {
+        target: nib.Nifti1Image(data.astype(np.float32), parc.affine)
+        for target, data in processed.items()
+    }
 
     return ReferenceMapSet(
         name=name,
@@ -129,6 +158,7 @@ def build_set_from_roi_table(
         resolution=resolution,
         domain=domain,
         metadata={
+            "normalize": normalize,
             "source": "roi_table",
             "table": str(table_path),
             "parcellation": str(parcellation_img),

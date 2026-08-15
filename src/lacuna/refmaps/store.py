@@ -8,8 +8,9 @@ convention (downloaded via `lacuna prepare fp --reference-maps nt`,
 :func:`lacuna.refmaps.bundled.ensure_nt_collection`) additionally get their
 map_id-based target name (e.g. "D1") plus system-grouping metadata -- the
 bundled ``nt`` set is this generic path applied to that one directory shape,
-not a separate code path. Maps are z-scored by default (excluding zero
-voxels).
+not a separate code path. Maps are z-scored over the set's common support by
+default; see :mod:`lacuna.refmaps.normalization` for the domain choices and
+why they matter.
 
 Persistence deviates from the ``010-nt-mapping`` port source: that branch
 persisted sets via a shared ``lacuna.assets.envelope`` (AssetEnvelope)
@@ -22,6 +23,7 @@ a deliberate scope reduction, not an oversight — see the Task 0 report.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,10 +34,17 @@ import numpy as np
 from lacuna import __version__
 from lacuna.data.ntatlas import load_collection, parse_target
 from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.normalization import DEFAULT_NORMALIZE, apply_normalization, validate_normalize
 from lacuna.refmaps.types import ReferenceMapSet
+
+logger = logging.getLogger(__name__)
 
 PROVENANCE_FILENAME = "provenance.json"
 SCHEMA_VERSION = 1
+
+#: Normalization domain assumed for a set whose provenance predates the
+#: explicit ``normalize`` key (lacuna's only behaviour at that time).
+LEGACY_NORMALIZE = "own-support"
 
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9_.+-]")
 _SPACE_ENTITY_RE = re.compile(r"(?:^|_)space-([A-Za-z0-9]+)")
@@ -110,7 +119,7 @@ def build_reference_set(
     *,
     name: str,
     domain: str = "custom",
-    zscore: bool = True,
+    normalize: str = DEFAULT_NORMALIZE,
     space: str | None = None,
 ) -> ReferenceMapSet:
     """Build a reference-map set from a directory of NIfTI maps.
@@ -126,8 +135,8 @@ def build_reference_set(
     :func:`lacuna.refmaps.bundled.ensure_nt_collection`) is built, and it
     composes with arbitrary other files in the same directory.
 
-    All maps are, by default, z-scored (excluding zero voxels) and must
-    share one grid (shape + affine); a mismatched grid raises.
+    All maps must share one grid (shape + affine); a mismatched grid raises.
+    They are normalized as a set over the domain given by *normalize*.
 
     Parameters
     ----------
@@ -138,9 +147,12 @@ def build_reference_set(
     domain : str
         Domain label recorded on the set. Defaults to ``"custom"``; pass
         ``"neurotransmitter"`` when building the bundled NT collection.
-    zscore : bool
-        Whether to z-score each map (excluding zero voxels). Defaults to
-        ``True`` per the reference-map normalization spec.
+    normalize : {"common-support", "own-support", "none"}
+        Normalization domain, recorded in the set's provenance. The default
+        ``"common-support"`` z-scores every map over the intersection of all
+        maps' nonzero supports -- the domain stage-1 actually regresses over
+        -- so the reference level is a property of the set rather than of
+        each map's field of view. See :mod:`lacuna.refmaps.normalization`.
     space : str, optional
         Coordinate space to record on the set. If every map's filename
         carries a parseable, mutually-consistent ``space-<X>`` BIDS entity,
@@ -156,9 +168,12 @@ def build_reference_set(
     ------
     RefmapError
         If no NIfTI maps are found in *source_dir*, maps do not share a
-        common grid, two files resolve to the same target name, or the
-        coordinate space cannot be determined (see *space*).
+        common grid, two files resolve to the same target name, the
+        coordinate space cannot be determined (see *space*), *normalize* is
+        not a supported domain, or ``"common-support"`` was requested and
+        the maps' supports do not intersect.
     """
+    validate_normalize(normalize)
     source_dir = Path(source_dir)
     nifti_paths = sorted(
         set(source_dir.glob("*.nii.gz")) | set(source_dir.glob("*.nii")),
@@ -176,7 +191,7 @@ def build_reference_set(
     resolved_space = _resolve_space(nifti_paths, source_dir, space)
     nt_lookup = _nt_convention_lookup()
 
-    maps: dict[str, nib.Nifti1Image] = {}
+    raw_arrays: dict[str, np.ndarray] = {}
     target_to_map_id: dict[str, str] = {}
     reference_affine: np.ndarray | None = None
     reference_shape: tuple[int, ...] | None = None
@@ -197,9 +212,6 @@ def build_reference_set(
                 "shape and affine."
             )
 
-        raw = img.get_fdata()
-        processed = _zscore_excluding_zeros(raw) if zscore else raw
-
         map_id = nt_lookup.get(path.name)
         if map_id is not None:
             target = parse_target(map_id)
@@ -207,19 +219,29 @@ def build_reference_set(
         else:
             target = _strip_nifti_suffix(path.name)
 
-        if target in maps:
+        if target in raw_arrays:
             raise RefmapError(
                 f"Duplicate target '{target}' in {source_dir} (from "
                 f"'{path.name}'); target names are derived from filenames "
                 "and must be unique."
             )
-        maps[target] = nib.Nifti1Image(processed.astype(np.float32), reference_affine)
+        # float32, not the get_fdata() default float64: normalizing over the
+        # set's common support needs every map in memory at once, and the
+        # maps are stored as float32 anyway. The domain statistics are still
+        # accumulated in float64 (see _zscore_excluding_zeros).
+        raw_arrays[target] = img.get_fdata(dtype=np.float32)
+
+    processed = apply_normalization(raw_arrays, normalize, context=str(source_dir))
+    maps: dict[str, nib.Nifti1Image] = {
+        target: nib.Nifti1Image(data.astype(np.float32), reference_affine)
+        for target, data in processed.items()
+    }
 
     voxel_sizes = np.sqrt(np.sum(reference_affine[:3, :3] ** 2, axis=0))
     resolution = float(np.mean(voxel_sizes))
 
     metadata: dict = {
-        "zscored": zscore,
+        "normalize": normalize,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source": {"type": "dir", "path": str(source_dir), "parcellation": None},
     }
@@ -245,24 +267,6 @@ def build_reference_set(
         domain=domain,
         metadata=metadata,
     )
-
-
-def _zscore_excluding_zeros(data: np.ndarray) -> np.ndarray:
-    """Z-score an array, computing stats only on nonzero voxels.
-
-    Zero voxels remain zero after z-scoring.
-    """
-    result = np.zeros_like(data)
-    nonzero_mask = data != 0
-    values = data[nonzero_mask]
-    if len(values) == 0:
-        return result
-    mean = values.mean()
-    std = values.std()
-    if std == 0:
-        return result
-    result[nonzero_mask] = (values - mean) / std
-    return result
 
 
 def _sanitize_filename(target: str) -> str:
@@ -308,7 +312,7 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
         "space": refset.space,
         "resolution": refset.resolution,
         "targets": list(refset.targets),
-        "zscore": bool(refset.metadata.get("zscored", False)),
+        "normalize": str(refset.metadata.get("normalize", LEGACY_NORMALIZE)),
         "source": refset.metadata.get("source", default_source),
         "lacuna_version": __version__,
     }
@@ -324,6 +328,11 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
     Validates the ``provenance.json`` sidecar and reconstructs an
     in-memory ReferenceMapSet with the exact target order recorded at
     save time.
+
+    A sidecar written before the normalization domain became explicit has
+    no ``normalize`` key; such a set is read as ``"own-support"`` (the only
+    behaviour that existed then) and a warning is logged, because the
+    reference level of its maps was set per-map by each map's field of view.
 
     Raises
     ------
@@ -350,6 +359,18 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
     targets = provenance["targets"]
     files = provenance.get("files", {t: f"{t}.nii.gz" for t in targets})
 
+    normalize = provenance.get("normalize")
+    if normalize is None:
+        normalize = LEGACY_NORMALIZE
+        logger.warning(
+            "Reference-map set at %s has no 'normalize' key in its provenance; "
+            "treating it as %r (each map standardized over its own nonzero "
+            "support). Rebuild the set with 'lacuna prepare fp --overwrite' to "
+            "record its normalization domain explicitly.",
+            cache_dir,
+            LEGACY_NORMALIZE,
+        )
+
     maps: dict[str, nib.Nifti1Image] = {}
     for target in targets:
         map_path = cache_dir / files[target]
@@ -364,7 +385,7 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
         resolution=provenance["resolution"],
         domain=provenance["domain"],
         metadata={
-            "zscored": provenance.get("zscore", False),
+            "normalize": normalize,
             "source": provenance.get("source"),
             "lacuna_version": provenance.get("lacuna_version"),
         },

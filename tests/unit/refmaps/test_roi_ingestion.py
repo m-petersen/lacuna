@@ -47,7 +47,7 @@ class TestBuildFromRoiTable:
             name="transcriptomics",
             space="MNI152NLin6Asym",
             resolution=2.0,
-            zscore=False,
+            normalize="none",
         )
         assert s.name == "transcriptomics"
         assert set(s.targets) == {"GENE1", "GENE2"}
@@ -55,7 +55,7 @@ class TestBuildFromRoiTable:
         assert np.all(g1[0] == 1.0) and np.all(g1[1] == 2.0) and np.all(g1[2] == 3.0)
         assert np.all(g1[3] == 0.0)  # unlabeled voxels stay 0
 
-    def test_zscore_default(self, roi_table, parcellation):
+    def test_common_support_normalization_is_the_default(self, roi_table, parcellation):
         nii, labels = parcellation
         s = build_set_from_roi_table(
             roi_table,
@@ -165,7 +165,7 @@ class TestBuildFromRoiTable:
             name="t",
             space="MNI152NLin6Asym",
             resolution=2.0,
-            zscore=False,
+            normalize="none",
         )
         painted = np.asarray(s.get_map("G").dataobj)
         for i in range(n_regions):

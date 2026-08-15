@@ -8,10 +8,10 @@ sets via the `lacuna.assets.envelope` AssetEnvelope subsystem, which exists
 only on branch 010-nt-mapping and was never merged to main, so it is absent
 here. Per coordinator decision, save_set/load_set instead write/read a
 refmaps-scoped `provenance.json` sidecar (schema_version, name, domain,
-space, resolution, targets, zscore, source, lacuna_version). The envelope-
-specific assertions below are retargeted to that schema; the behaviors under
-test (round-trip fidelity, target order, zscore flag, missing-file error)
-are preserved.
+space, resolution, targets, normalize, source, lacuna_version). The
+envelope-specific assertions below are retargeted to that schema; the
+behaviors under test (round-trip fidelity, target order, normalization
+domain, missing-file error) are preserved.
 """
 
 from __future__ import annotations
@@ -26,10 +26,11 @@ import pytest
 from lacuna import __version__
 from lacuna.data.ntatlas import all_map_ids, load_collection
 from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.normalization import _zscore_excluding_zeros
 from lacuna.refmaps.store import (
+    LEGACY_NORMALIZE,
     PROVENANCE_FILENAME,
     SCHEMA_VERSION,
-    _zscore_excluding_zeros,
     build_reference_set,
     load_set,
     save_set,
@@ -124,9 +125,11 @@ class TestBuildReferenceSet:
         np.testing.assert_allclose(nonzero.mean(), 0.0, atol=1e-4)
         np.testing.assert_allclose(nonzero.std(), 1.0, atol=1e-4)
 
-    def test_zscore_false_preserves_raw_values(self, tmp_path):
+    def test_normalize_none_preserves_raw_values(self, tmp_path):
         _populate_full_collection(tmp_path)
-        refset = build_reference_set(tmp_path, name="nt", domain="neurotransmitter", zscore=False)
+        refset = build_reference_set(
+            tmp_path, name="nt", domain="neurotransmitter", normalize="none"
+        )
         data = np.asarray(refset.get_map("D1").dataobj)
         nonzero = data[data != 0]
         # raw synthetic data is rng.random() + 0.1, so not zero-mean/unit-std
@@ -323,9 +326,11 @@ class TestGenericDirectoryIngestion:
         assert refset.metadata["target_to_map_id"] == {"D1": d1_map_id}
         assert refset.space == "MNI152NLin6Asym"
 
-    def test_no_zscore_generic_dir(self, tmp_path):
+    def test_normalize_none_generic_dir(self, tmp_path):
         _write_plain_map(tmp_path, "dopamine.nii.gz")
-        refset = build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym", zscore=False)
+        refset = build_reference_set(
+            tmp_path, name="custom", space="MNI152NLin6Asym", normalize="none"
+        )
         data = np.asarray(refset.get_map("dopamine").dataobj)
         nonzero = data[data != 0]
         assert not np.isclose(nonzero.mean(), 0.0, atol=1e-4)
@@ -374,14 +379,39 @@ class TestSaveLoadSet:
         assert loaded.resolution == refset.resolution
         assert loaded.domain == refset.domain
 
-    def test_roundtrip_zscore_flag(self, small_set_dir, tmp_path):
+    def test_roundtrip_normalize_domain(self, small_set_dir, tmp_path):
         refset = build_reference_set(
-            small_set_dir, name="nt", domain="neurotransmitter", zscore=False
+            small_set_dir, name="nt", domain="neurotransmitter", normalize="none"
         )
         cache = tmp_path / "cache"
         save_set(refset, cache)
         provenance = json.loads((cache / PROVENANCE_FILENAME).read_text())
-        assert provenance["zscore"] is False
+        assert provenance["normalize"] == "none"
+        assert load_set(cache).metadata["normalize"] == "none"
+
+    def test_provenance_records_default_domain(self, small_set_dir, tmp_path):
+        refset = build_reference_set(small_set_dir, name="nt", domain="neurotransmitter")
+        cache = tmp_path / "cache"
+        save_set(refset, cache)
+        provenance = json.loads((cache / PROVENANCE_FILENAME).read_text())
+        assert provenance["normalize"] == "common-support"
+
+    def test_load_set_without_normalize_key_assumes_own_support(
+        self, small_set_dir, tmp_path, caplog
+    ):
+        """A sidecar predating the explicit domain reads as own-support, loudly."""
+        refset = build_reference_set(small_set_dir, name="nt", domain="neurotransmitter")
+        cache = tmp_path / "cache"
+        save_set(refset, cache)
+        prov_path = cache / PROVENANCE_FILENAME
+        provenance = json.loads(prov_path.read_text())
+        del provenance["normalize"]
+        prov_path.write_text(json.dumps(provenance))
+
+        with caplog.at_level("WARNING"):
+            loaded = load_set(cache)
+        assert loaded.metadata["normalize"] == LEGACY_NORMALIZE == "own-support"
+        assert "normalize" in caplog.text
 
     def test_load_nonexistent_raises(self, tmp_path):
         with pytest.raises(RefmapError):
