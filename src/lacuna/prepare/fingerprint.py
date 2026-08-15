@@ -18,6 +18,7 @@ rebuilds everything requested.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -72,6 +73,33 @@ def _default_name(source: str, kind: str) -> str:
     if kind == "dir":
         return Path(source).name
     return source
+
+
+_SLUG_RE = re.compile(r"^[A-Za-z0-9]+$")
+
+
+def _validate_set_name(name: str, source: str) -> None:
+    """Reject a set name that would not survive round-tripping as the BIDS
+    ``refmap-<name>`` entity in ``lacuna run fp`` output filenames.
+
+    Only plain alphanumeric slugs are accepted: BIDS entity values cannot
+    contain ``_`` (the key-value separator) or other punctuation, and a name
+    like ``my_pet_maps`` would be silently truncated by filename parsing to
+    ``my`` -- worse, two differently-named sets could collide into the same
+    parsed entity and get silently merged downstream (e.g. in statistics
+    discovery).
+    """
+    if not _SLUG_RE.match(name):
+        raise RefmapError(
+            f"Reference-map set name {name!r} (resolved from source {source!r}) "
+            "is not a valid BIDS entity value: only letters and digits are "
+            "allowed (no '_', '-', '.', or other punctuation), because it "
+            "becomes the 'refmap-<name>' entity in 'lacuna run fp' output "
+            "filenames. Pass an explicit --set-name <NAME> (one per "
+            "--reference-maps source, matched by position) to override the "
+            "name derived from the source, or rename the source directory/"
+            "table so its default name is already a plain slug."
+        )
 
 
 def _check_name_collisions(names: list[str]) -> None:
@@ -253,7 +281,21 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
             raise RefmapError("--reference-maps is required (at least one source).")
 
         classified = [(src, _classify_source(src)) for src in sources]
-        names = [_default_name(src, kind) for src, kind in classified]
+
+        set_name_overrides = getattr(args, "set_name", None)
+        if set_name_overrides:
+            if len(set_name_overrides) != len(sources):
+                raise RefmapError(
+                    f"--set-name given {len(set_name_overrides)} time(s) but "
+                    f"--reference-maps has {len(sources)} source(s); pass exactly "
+                    "one --set-name per --reference-maps source, in the same order."
+                )
+            names = list(set_name_overrides)
+        else:
+            names = [_default_name(src, kind) for src, kind in classified]
+
+        for name, (source, _kind) in zip(names, classified, strict=True):
+            _validate_set_name(name, source)
         _check_name_collisions(names)
 
         zscore = not getattr(args, "no_zscore", False)

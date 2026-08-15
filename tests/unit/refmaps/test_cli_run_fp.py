@@ -330,21 +330,24 @@ class TestEndToEndExport:
 
 class TestFunctionalExtraColumns:
     def test_functional_extras_added_as_columns(self, tmp_path):
+        """Each extra dict's key order is deliberately shuffled relative to
+        `data` (and to each other), so a positional zip instead of a
+        region-keyed lookup would misalign values and fail this test."""
         from lacuna.core.data_types import ParcelData
         from lacuna.io.bids import export_parcel_data
 
         result = ParcelData(
             name="fingerprint_testset_functional",
-            data={"A": 0.5, "B": -0.2},
-            region_labels=["A", "B"],
+            data={"A": 0.5, "B": -0.2, "C": 1.3},
+            region_labels=["A", "B", "C"],
             aggregation_method="mean",
             metadata={
                 "set": "testset",
                 "lens": "functional",
                 "method": "temporal",
-                "t": {"A": 2.1, "B": -1.0},
-                "z": {"A": 2.0, "B": -0.9},
-                "p": {"A": 0.03, "B": 0.4},
+                "t": {"C": 9.9, "A": 2.1, "B": -1.0},
+                "z": {"B": -0.9, "C": 8.8, "A": 2.0},
+                "p": {"A": 0.03, "C": 0.5, "B": 0.4},
                 "n_subjects": 12,
             },
         )
@@ -352,12 +355,19 @@ class TestFunctionalExtraColumns:
             result,
             tmp_path,
             subject_id="sub-01",
-            desc="method-fp_refmap-testset_lens-functional_fingerprint",
+            desc="method-fp_refmap-testset_lens-functional_desc-temporal_fingerprint",
         )
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df.columns) == ["region", "value", "t", "z", "p"]
         assert df.loc[df["region"] == "A", "t"].item() == pytest.approx(2.1)
+        assert df.loc[df["region"] == "A", "z"].item() == pytest.approx(2.0)
+        assert df.loc[df["region"] == "A", "p"].item() == pytest.approx(0.03)
+        assert df.loc[df["region"] == "B", "t"].item() == pytest.approx(-1.0)
+        assert df.loc[df["region"] == "B", "z"].item() == pytest.approx(-0.9)
         assert df.loc[df["region"] == "B", "p"].item() == pytest.approx(0.4)
+        assert df.loc[df["region"] == "C", "t"].item() == pytest.approx(9.9)
+        assert df.loc[df["region"] == "C", "z"].item() == pytest.approx(8.8)
+        assert df.loc[df["region"] == "C", "p"].item() == pytest.approx(0.5)
 
     def test_focal_result_has_no_extra_columns(self, tmp_path):
         from lacuna.core.data_types import ParcelData
@@ -388,3 +398,80 @@ class TestFunctionalExtraColumns:
         tsv_path = export_parcel_data(result, tmp_path, subject_id="sub-01", desc="fd-desc")
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df.columns) == ["region", "value"]
+
+
+# ----------------------------------------------------------------------
+# Export-site defensive sanitization + namespace-based dispatch
+# ----------------------------------------------------------------------
+
+
+class TestExportDispatchAndSanitization:
+    """`lacuna prepare fp` now rejects non-slug set names, but the export
+    site sanitizes independently (defense in depth) and must dispatch on
+    the analysis namespace, not on duck-typed metadata keys."""
+
+    def _subject_with_result(self, namespace: str, parcel_data):
+        from lacuna.core.subject_data import SubjectData
+
+        mask_array = np.zeros(SHAPE, dtype=np.uint8)
+        mask_array[0:2, 0:2, 0:2] = 1
+        subject = SubjectData(
+            mask_img=nib.Nifti1Image(mask_array, AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-01"},
+        )
+        subject._results = {namespace: {parcel_data.name: parcel_data}}
+        return subject
+
+    def test_export_sanitizes_unsafe_set_name(self, tmp_path):
+        """A set name that reached export unsanitized (e.g. built outside
+        'lacuna prepare fp', or a bug upstream) must still not corrupt the
+        filename: to_bids_label strips the underscores rather than letting
+        BIDS entity parsing truncate/collide on them."""
+        from lacuna.core.data_types import ParcelData
+        from lacuna.io.bids import export_bids_derivatives
+
+        parcel_data = ParcelData(
+            name="fingerprint_my_pet_maps_focal",
+            data={"A": 0.5, "B": -0.2},
+            metadata={"set": "my_pet_maps", "lens": "focal", "method": "mean"},
+        )
+        subject = self._subject_with_result("Fingerprint", parcel_data)
+
+        output_dir = tmp_path / "output"
+        export_bids_derivatives(subject, output_dir, export_provenance=False)
+
+        expected = (
+            output_dir
+            / "sub-01"
+            / "anat"
+            / "sub-01_label-lesion_method-fp_refmap-mypetmaps_lens-focal_fingerprint.tsv"
+        )
+        assert expected.exists(), sorted(p.name for p in (output_dir / "sub-01" / "anat").iterdir())
+        # No unsanitized/truncated variant should appear anywhere.
+        leftover = list((output_dir / "sub-01" / "anat").glob("*my_pet_maps*"))
+        assert not leftover
+        leftover_truncated = list((output_dir / "sub-01" / "anat").glob("*refmap-my_*"))
+        assert not leftover_truncated
+
+    def test_non_fingerprint_namespace_not_misrouted_even_with_set_and_lens_keys(self, tmp_path):
+        """A ParcelData from a different analysis that happens to carry 'set'
+        and 'lens' metadata keys must NOT be routed through the fp naming
+        scheme -- dispatch is by namespace, not by duck-typed metadata."""
+        from lacuna.core.data_types import ParcelData
+        from lacuna.io.bids import export_bids_derivatives
+
+        parcel_data = ParcelData(
+            name="atlas-testatlas_source-FocalDamage_desc-damagepct",
+            data={"A": 0.5, "B": -0.2},
+            metadata={"set": "coincidence", "lens": "also_coincidence"},
+        )
+        subject = self._subject_with_result("FocalDamage", parcel_data)
+
+        output_dir = tmp_path / "output"
+        export_bids_derivatives(subject, output_dir, export_provenance=False)
+
+        anat_files = list((output_dir / "sub-01" / "anat").iterdir())
+        assert not any("fingerprint" in f.name for f in anat_files)
+        assert not any("refmap-" in f.name for f in anat_files)

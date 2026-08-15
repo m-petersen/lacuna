@@ -1102,7 +1102,25 @@ def _add_prepare_fp_args(p) -> None:
         help=(
             "A reference-map source: a bundled set name (e.g. 'nt'), a directory "
             "of NIfTI maps, or a ROI-table *.tsv (requires --parcellation). "
-            "Repeatable to build several sets in one pass."
+            "Repeatable to build several sets in one pass. The set name "
+            "(bundled name / directory basename / table stem, or --set-name if "
+            "given) becomes the 'refmap-<name>' entity in 'lacuna run fp' output "
+            "filenames and must be a plain alphanumeric slug (no '_', '-', '.'); "
+            "use --set-name to override a source whose default name isn't."
+        ),
+    )
+    g_io.add_argument(
+        "--set-name",
+        dest="set_name",
+        action="append",
+        metavar="NAME",
+        help=(
+            "Explicit name for the reference-map set built from the "
+            "corresponding --reference-maps source, matched by position "
+            "(pass exactly one --set-name per --reference-maps source, in the "
+            "same order). Overrides the default name (bundled name / directory "
+            "basename / table stem) -- required when that default is not a "
+            "plain alphanumeric slug."
         ),
     )
     g_io.add_argument(

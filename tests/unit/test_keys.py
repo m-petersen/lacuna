@@ -212,7 +212,7 @@ class TestBidsFilenameStr:
     """Tests for BidsFilename.__str__() entity ordering and omission."""
 
     def test_entity_ordering(self):
-        """Entities are ordered: method > space > atlas > desc > suffix."""
+        """Entities are ordered: method > space > atlas > refmap > lens > desc > suffix."""
         bf = BidsFilename(
             method="snm",
             space="MNI152NLin6Asym",
@@ -226,6 +226,18 @@ class TestBidsFilenameStr:
             "_atlas-schaefer2018parcels100networks7"
             "_desc-disconnectionpct_connmatrix"
         )
+
+    def test_entity_ordering_refmap_and_lens(self):
+        """refmap/lens sit between atlas and desc (fp's Fingerprint export)."""
+        bf = BidsFilename(
+            method="fp",
+            refmap="nt",
+            lens="functional",
+            desc="temporal",
+            suffix="fingerprint",
+        )
+        result = str(bf)
+        assert result == "method-fp_refmap-nt_lens-functional_desc-temporal_fingerprint"
 
     def test_omit_none_fields(self):
         """None fields are omitted from output."""

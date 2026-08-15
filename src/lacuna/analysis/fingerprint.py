@@ -120,8 +120,18 @@ class Fingerprint(BaseAnalysis):
     ) -> None:
         super().__init__(verbose=verbose, keep_intermediate=keep_intermediate)
         self.refmaps_dir = Path(refmaps_dir)
+        if not self.refmaps_dir.exists():
+            raise RefmapError(
+                f"--refmaps-dir does not exist: {self.refmaps_dir}. Build it first "
+                "with 'lacuna prepare fp --reference-maps <name|dir|table> "
+                f"--output {self.refmaps_dir}'."
+            )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
+        if self.connectome_path is not None and not self.connectome_path.exists():
+            raise RefmapError(f"--connectome-path does not exist: {self.connectome_path}")
         self.tractogram_path = Path(tractogram_path) if tractogram_path is not None else None
+        if self.tractogram_path is not None and not self.tractogram_path.exists():
+            raise RefmapError(f"--tractogram-path does not exist: {self.tractogram_path}")
         self._requested_sets = list(sets) if sets is not None else None
         self._requested_lenses = list(lenses) if lenses is not None else None
 

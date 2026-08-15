@@ -453,6 +453,31 @@ class TestLensAutoSelection:
         with pytest.raises(RefmapError, match="lacuna prepare fp"):
             Fingerprint(refmaps_dir=tmp_path / "empty")
 
+    def test_missing_refmaps_dir_fails_fast_naming_the_path(self, tmp_path):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        missing = tmp_path / "does_not_exist"
+        with pytest.raises(RefmapError, match=r"--refmaps-dir does not exist.*does_not_exist"):
+            Fingerprint(refmaps_dir=missing)
+
+    def test_missing_connectome_path_fails_at_construction(self, refmaps_dir, tmp_path):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        missing = tmp_path / "no_such_connectome.h5"
+        with pytest.raises(
+            RefmapError, match=r"--connectome-path does not exist.*no_such_connectome"
+        ):
+            Fingerprint(refmaps_dir=refmaps_dir, connectome_path=missing)
+
+    def test_missing_tractogram_path_fails_at_construction(self, refmaps_dir, tmp_path):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        missing = tmp_path / "no_such_tractogram.tck"
+        with pytest.raises(
+            RefmapError, match=r"--tractogram-path does not exist.*no_such_tractogram"
+        ):
+            Fingerprint(refmaps_dir=refmaps_dir, tractogram_path=missing)
+
 
 # ----------------------------------------------------------------------
 # Follow-ups: voxelization caching, empty-lesion identity validation

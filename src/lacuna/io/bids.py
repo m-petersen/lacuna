@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..core.exceptions import LacunaError
-from ..core.keys import BidsFilename
+from ..core.keys import METHOD_ABBREVIATIONS, BidsFilename, to_bids_label
 from ..core.subject_data import SubjectData
 
 if TYPE_CHECKING:
@@ -940,15 +940,33 @@ def export_bids_derivatives(
 
                 # ParcelData -> TSV (goes to anat/ for BIDS compliance)
                 elif isinstance(value, ParcelDataType) and export_parcel_data:
-                    fp_metadata = value.metadata or {}
-                    if "set" in fp_metadata and "lens" in fp_metadata:
+                    if _namespace == "Fingerprint":
                         # Fingerprint (fp) results: refmap-<set>_lens-<lens>
-                        # entities and a dedicated 'fingerprint' suffix
-                        # instead of atlas/parcelstats.
+                        # entities and a dedicated 'fingerprint' suffix instead
+                        # of atlas/parcelstats. Dispatched on the namespace
+                        # (the analysis class that produced the result), not
+                        # on duck-typed metadata keys, so a non-fp ParcelData
+                        # can never be misrouted here. 'refmap' is sanitized
+                        # defensively with to_bids_label even though
+                        # 'lacuna prepare fp' already rejects non-slug set
+                        # names -- entities must survive filename round-trips
+                        # regardless of how the set was built.
+                        fp_metadata = value.metadata or {}
+                        lens = fp_metadata.get("lens")
+                        # The functional lens records its method (e.g.
+                        # "temporal") in a desc entity so alternative methods
+                        # can coexist later without breaking naming or
+                        # discovery; focal/structural carry no desc.
+                        desc = (
+                            to_bids_label(str(fp_metadata["method"]))
+                            if lens == "functional" and fp_metadata.get("method")
+                            else None
+                        )
                         bf = BidsFilename(
-                            method="fp",
-                            refmap=fp_metadata["set"],
-                            lens=fp_metadata["lens"],
+                            method=METHOD_ABBREVIATIONS.get(_namespace, "fp"),
+                            refmap=to_bids_label(str(fp_metadata.get("set", ""))),
+                            lens=lens,
+                            desc=desc,
                             suffix="fingerprint",
                         )
                     else:

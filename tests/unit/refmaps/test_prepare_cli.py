@@ -49,7 +49,7 @@ def _dopamine_map_ids(targets: tuple[str, ...] = ("D1", "D23")) -> list[str]:
 @pytest.fixture
 def dir_source(tmp_path):
     """A directory shaped like the bundled NT collection (D1 + D23 targets)."""
-    src = tmp_path / "my_maps"
+    src = tmp_path / "mymaps"
     src.mkdir()
     for mid in _dopamine_map_ids():
         _write_nt_map(src, mid)
@@ -68,7 +68,7 @@ def _write_generic_map(src: Path, filename: str, shape=(6, 6, 6)) -> None:
 @pytest.fixture
 def generic_dir_source(tmp_path):
     """A directory of plain-named maps with no detectable coordinate space."""
-    src = tmp_path / "generic_maps"
+    src = tmp_path / "genericmaps"
     src.mkdir()
     _write_generic_map(src, "dopamine.nii.gz")
     _write_generic_map(src, "serotonin.nii.gz")
@@ -104,6 +104,7 @@ def table_source(tmp_path):
 def _args(**overrides) -> Namespace:
     defaults = {
         "reference_maps": None,
+        "set_name": None,
         "output": None,
         "connectome_path": None,
         "tractogram_path": None,
@@ -190,6 +191,26 @@ class TestParser:
         assert args.no_zscore is True
         assert args.overwrite is True
         assert args.verbose_count == 1
+
+    def test_set_name_repeatable_and_matched_by_position(self, tmp_path):
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "prepare",
+                "fp",
+                "--reference-maps",
+                "nt",
+                "--reference-maps",
+                "expr.tsv",
+                "--set-name",
+                "ntset",
+                "--set-name",
+                "exprset",
+                "--output",
+                str(tmp_path / "out"),
+            ]
+        )
+        assert args.set_name == ["ntset", "exprset"]
 
 
 # ---------------------------------------------------------------------------
@@ -392,6 +413,77 @@ class TestBaseSets:
         )
         assert rc == 0
         assert calls["n"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Set-name validation: the resolved set name must be a plain alphanumeric
+# slug, since it becomes the 'refmap-<name>' BIDS entity in 'lacuna run fp'
+# output filenames -- '_'/'-'/'.' get truncated or misparsed by filename
+# entity parsing downstream.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def underscorey_dir_source(tmp_path):
+    """A directory whose default (basename-derived) set name is invalid."""
+    src = tmp_path / "my_pet_maps"
+    src.mkdir()
+    for mid in _dopamine_map_ids():
+        _write_nt_map(src, mid)
+    return src
+
+
+class TestSetNameValidation:
+    def test_underscorey_dir_name_errors_without_override(
+        self, underscorey_dir_source, tmp_path, capsys
+    ):
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=[str(underscorey_dir_source)], output=out)
+        )
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "my_pet_maps" in err
+        assert "--set-name" in err
+        assert not (out / "sets" / "my_pet_maps" / PROVENANCE_FILENAME).exists()
+
+    def test_set_name_override_allows_underscorey_source(self, underscorey_dir_source, tmp_path):
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(
+                reference_maps=[str(underscorey_dir_source)],
+                set_name=["petmaps"],
+                output=out,
+            )
+        )
+        assert rc == 0
+        set_dir = out / "sets" / "petmaps"
+        assert (set_dir / PROVENANCE_FILENAME).exists()
+        assert not (out / "sets" / "my_pet_maps").exists()
+
+    def test_set_name_override_itself_invalid_still_rejected(self, dir_source, tmp_path, capsys):
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(
+                reference_maps=[str(dir_source)],
+                set_name=["not_a_slug"],
+                output=out,
+            )
+        )
+        assert rc == 1
+        assert "not_a_slug" in capsys.readouterr().err
+
+    def test_set_name_count_mismatch_errors(self, dir_source, tmp_path, capsys):
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(
+                reference_maps=[str(dir_source)],
+                set_name=["a", "b"],
+                output=out,
+            )
+        )
+        assert rc == 1
+        assert "--set-name" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
