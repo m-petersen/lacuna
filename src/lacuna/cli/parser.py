@@ -282,14 +282,14 @@ def _build_run_parser(subparsers) -> None:
             "  fnm  (functionalnetworkmapping)            - Functional lesion connectivity maps\n"
             "  snm  (structuralnetworkmapping)            - White matter disconnection\n"
             "  afnm (acceleratedfunctionalnetworkmapping)      - Accelerated functional LNM (M @ C)\n"
-            "  fp   (fingerprint)                          - Reference-map fingerprinting\n\n"
+            "  ntf  (neurotransmitterfingerprinting)       - Reference-map fingerprinting\n\n"
             "Examples:\n"
             "  lacuna run fd /bids /output --parcel-atlases schaefer2018parcels100networks7\n"
             "  lacuna run fnm /bids /output --connectome-path /path/to/gsp1000_batches --method boes\n"
             "  lacuna run snm /bids /output --connectome-path /path/to/tractogram.tck --nprocs 4\n"
             "  lacuna run afnm /bids /output --matrix-path /path/to/gsp1000_schaefer400.tsv \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17\n"
-            "  lacuna run fp /bids /output --refmaps-dir /data/refmaps"
+            "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -307,7 +307,7 @@ def _build_run_parser(subparsers) -> None:
     _build_fnm_parser(analysis_subparsers)
     _build_snm_parser(analysis_subparsers)
     _build_afnm_parser(analysis_subparsers)
-    _build_fp_parser(analysis_subparsers)
+    _build_ntf_parser(analysis_subparsers)
 
 
 def _add_shared_run_arguments(parser: ArgumentParser) -> None:
@@ -788,11 +788,11 @@ def _build_afnm_parser(subparsers) -> None:
     )
 
 
-def _build_fp_parser(subparsers) -> None:
-    """Add the Fingerprint (fp) analysis parser."""
-    fp_parser = subparsers.add_parser(
-        "fp",
-        aliases=["fingerprint"],
+def _build_ntf_parser(subparsers) -> None:
+    """Add the Fingerprint (ntf) analysis parser."""
+    ntf_parser = subparsers.add_parser(
+        "ntf",
+        aliases=["neurotransmitterfingerprinting"],
         help="Relate lesions to reference-map sets (focal/structural/functional lenses)",
         description=(
             "Lesion Fingerprinting Analysis\n\n"
@@ -802,7 +802,7 @@ def _build_fp_parser(subparsers) -> None:
             "streamline endpoints, and functional temporal regression against a\n"
             "normative connectome.\n\n"
             "Reference-map sets and their per-lens products must be prepared first\n"
-            "with 'lacuna prepare fp'.\n\n"
+            "with 'lacuna prepare ntf'.\n\n"
             "Note: the three lenses agree on fingerprint SHAPE (which targets rank\n"
             "high/low for a given lesion) but their MAGNITUDES are not comparable --\n"
             "structural shrinks as streamline count grows while functional grows with\n"
@@ -810,18 +810,18 @@ def _build_fp_parser(subparsers) -> None:
             "-0.56). Standardize each lens's fingerprint within lesion before combining\n"
             "lenses in downstream models.\n\n"
             "Examples:\n"
-            "  lacuna run fp /bids /output --refmaps-dir /data/refmaps\n"
-            "  lacuna run fp /bids /output --refmaps-dir /data/refmaps \\\n"
+            "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps\n"
+            "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps \\\n"
             "      --reference-maps nt --lenses focal\n"
-            "  lacuna run fp /bids /output --refmaps-dir /data/refmaps \\\n"
+            "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps \\\n"
             "      --lenses structural --tractogram-path /path/to/tractogram.tck"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
 
-    _add_shared_run_arguments(fp_parser)
+    _add_shared_run_arguments(ntf_parser)
 
-    g_perf = fp_parser.add_argument_group("Performance options")
+    g_perf = ntf_parser.add_argument_group("Performance options")
     g_perf.add_argument(
         "--nprocs",
         type=int,
@@ -840,22 +840,22 @@ def _build_fp_parser(subparsers) -> None:
         ),
     )
 
-    g_fp = fp_parser.add_argument_group("Fingerprint options")
-    g_fp.add_argument(
+    g_ntf = ntf_parser.add_argument_group("Fingerprint options")
+    g_ntf.add_argument(
         "--refmaps-dir",
         type=Path,
         required=True,
         metavar="PATH",
-        help="A 'lacuna prepare fp' output directory (contains sets/<name>/).",
+        help="A 'lacuna prepare ntf' output directory (contains sets/<name>/).",
     )
-    g_fp.add_argument(
+    g_ntf.add_argument(
         "--reference-maps",
         nargs="+",
         type=str,
         metavar="SET",
         help="Reference-map set names to score (default: all prepared sets).",
     )
-    g_fp.add_argument(
+    g_ntf.add_argument(
         "--lenses",
         nargs="+",
         choices=["focal", "structural", "functional"],
@@ -865,7 +865,7 @@ def _build_fp_parser(subparsers) -> None:
             "available under --refmaps-dir)."
         ),
     )
-    g_fp.add_argument(
+    g_ntf.add_argument(
         "--connectome-path",
         type=Path,
         metavar="PATH",
@@ -874,7 +874,7 @@ def _build_fp_parser(subparsers) -> None:
             "Must be the same connectome the functional product was prepared from."
         ),
     )
-    g_fp.add_argument(
+    g_ntf.add_argument(
         "--tractogram-path",
         type=Path,
         metavar="PATH",
@@ -1098,8 +1098,8 @@ def _add_prepare_afnm_args(p) -> None:
     )
 
 
-def _add_prepare_fp_args(p) -> None:
-    """Add the inputs/parcellation/options arguments for the fp target."""
+def _add_prepare_ntf_args(p) -> None:
+    """Add the inputs/parcellation/options arguments for the ntf target."""
     g_io = p.add_argument_group("Inputs / outputs")
     g_io.add_argument(
         "--reference-maps",
@@ -1112,7 +1112,7 @@ def _add_prepare_fp_args(p) -> None:
             "of NIfTI maps, or a ROI-table *.tsv (requires --parcellation). "
             "Repeatable to build several sets in one pass. The set name "
             "(bundled name / directory basename / table stem, or --set-name if "
-            "given) becomes the 'refmap-<name>' entity in 'lacuna run fp' output "
+            "given) becomes the 'refmap-<name>' entity in 'lacuna run ntf' output "
             "filenames and must be a plain alphanumeric slug (no '_', '-', '.'); "
             "use --set-name to override a source whose default name isn't."
         ),
@@ -1221,7 +1221,7 @@ def _build_prepare_parser(subparsers) -> None:
 
     ``lacuna prepare <analysis>`` precomputes the non-subject-specific data
     product a given analysis consumes. Targets are named after the analysis
-    they prepare for (mirroring ``lacuna run``); currently ``afnm`` and ``fp``.
+    they prepare for (mirroring ``lacuna run``); currently ``afnm`` and ``ntf``.
     """
     prepare_parser = subparsers.add_parser(
         "prepare",
@@ -1232,13 +1232,13 @@ def _build_prepare_parser(subparsers) -> None:
             "Targets:\n"
             "  afnm - Reduce a functional connectome to a parcel-level N×N\n"
             "         ConnectivityMatrix (the --matrix-path input to 'lacuna run afnm').\n"
-            "  fp   - Build reference-map sets and per-lens products (the inputs\n"
-            "         to 'lacuna run fp').\n\n"
+            "  ntf  - Build reference-map sets and per-lens products (the inputs\n"
+            "         to 'lacuna run ntf').\n\n"
             "Examples:\n"
             "  lacuna prepare afnm --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17 \\\n"
             "      --output /data/parcellated/\n"
-            "  lacuna prepare fp --reference-maps nt --output /data/refmaps/"
+            "  lacuna prepare ntf --reference-maps nt --output /data/refmaps/"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -1269,19 +1269,19 @@ def _build_prepare_parser(subparsers) -> None:
     )
     _add_prepare_afnm_args(prepare_afnm)
 
-    prepare_fp = prepare_subparsers.add_parser(
-        "fp",
+    prepare_ntf = prepare_subparsers.add_parser(
+        "ntf",
         help="Build reference-map sets and per-lens products for lesion fingerprinting",
         description=(
             "Build one or more named reference-map sets (bundled collections, "
             "directories of NIfTI maps, or ROI tables painted onto a "
             "parcellation), normalize them, and optionally precompute the "
-            "per-lens products 'lacuna run fp' consumes: a functional stage-1 "
+            "per-lens products 'lacuna run ntf' consumes: a functional stage-1 "
             "reference-timeseries product (--connectome-path) and a structural "
             "per-streamline endpoint-value product (--tractogram-path).\n\n"
             "Examples:\n"
-            "  lacuna prepare fp --reference-maps nt --output /data/refmaps/\n"
-            "  lacuna prepare fp --reference-maps /data/my_maps/ \\\n"
+            "  lacuna prepare ntf --reference-maps nt --output /data/refmaps/\n"
+            "  lacuna prepare ntf --reference-maps /data/my_maps/ \\\n"
             "      --reference-maps expression.tsv \\\n"
             "      --parcellation schaefer2018parcels400networks17 \\\n"
             "      --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
@@ -1289,7 +1289,7 @@ def _build_prepare_parser(subparsers) -> None:
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
-    _add_prepare_fp_args(prepare_fp)
+    _add_prepare_ntf_args(prepare_ntf)
 
 
 def _build_tutorial_parser(subparsers) -> None:
@@ -1431,14 +1431,14 @@ def _build_check_parser(subparsers) -> None:
             "Validate input masks before a run, or check output completeness after.\n\n"
             "Use 'lacuna check input' to catch common mask issues (non-binary,\n"
             "empty, missing space) before committing to a long batch run.\n"
-            "Use 'lacuna check fd|fnm|snm|afnm|fp' to identify subjects with missing outputs.\n\n"
+            "Use 'lacuna check fd|fnm|snm|afnm|ntf' to identify subjects with missing outputs.\n\n"
             "Available checks:\n"
             "  input - Validate input masks (binary, non-empty, space)\n"
             "  fd    - Check for parcelstats TSV files (FocalDamage)\n"
             "  fnm   - Check for functional rmap NIfTI files\n"
             "  snm   - Check for disconnection NIfTI files\n"
             "  afnm  - Check for accelerated functional LNM parcel outputs\n"
-            "  fp    - Check for Fingerprint reference-map outputs\n\n"
+            "  ntf   - Check for Fingerprint reference-map outputs\n\n"
             "Examples:\n"
             "  lacuna check input /bids\n"
             "  lacuna check fd /bids /output\n"
@@ -1462,7 +1462,7 @@ def _build_check_parser(subparsers) -> None:
     _build_check_fnm_parser(check_subparsers)
     _build_check_snm_parser(check_subparsers)
     _build_check_afnm_parser(check_subparsers)
-    _build_check_fp_parser(check_subparsers)
+    _build_check_ntf_parser(check_subparsers)
 
 
 def _build_check_rd_parser(subparsers) -> None:
@@ -1555,23 +1555,23 @@ def _build_check_afnm_parser(subparsers) -> None:
     _add_shared_check_arguments(afnm_parser)
 
 
-def _build_check_fp_parser(subparsers) -> None:
-    """Add the check fp subcommand parser."""
-    fp_parser = subparsers.add_parser(
-        "fp",
-        aliases=["fingerprint"],
+def _build_check_ntf_parser(subparsers) -> None:
+    """Add the check ntf subcommand parser."""
+    ntf_parser = subparsers.add_parser(
+        "ntf",
+        aliases=["neurotransmitterfingerprinting"],
         help="Check for Fingerprint reference-map outputs",
         description=(
-            "Check which subjects have Fingerprint (fp) reference-map outputs.\n\n"
-            "A subject is considered complete if a '*method-fp*fingerprint.tsv' file\n"
+            "Check which subjects have Fingerprint (ntf) reference-map outputs.\n\n"
+            "A subject is considered complete if a '*method-ntf*fingerprint.tsv' file\n"
             "exists in their output directory.\n\n"
             "Examples:\n"
-            "  lacuna check fp /bids /output\n"
-            "  lacuna check fp /bids /output --quiet"
+            "  lacuna check ntf /bids /output\n"
+            "  lacuna check ntf /bids /output --quiet"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
-    _add_shared_check_arguments(fp_parser)
+    _add_shared_check_arguments(ntf_parser)
 
 
 def _build_check_input_parser(subparsers) -> None:
@@ -1686,7 +1686,7 @@ def _build_statistics_parser(subparsers) -> None:
     stats_parser.add_argument(
         "analysis",
         nargs="?",
-        choices=["fd", "fnm", "snm", "afnm", "fp"],
+        choices=["fd", "fnm", "snm", "afnm", "ntf"],
         help="Analysis whose outputs to test. Omit to list available features.",
     )
     stats_parser.add_argument(
@@ -1695,7 +1695,7 @@ def _build_statistics_parser(subparsers) -> None:
         help=(
             "Feature to test: a desc token for voxel maps (e.g. tmap, "
             "disconnectionpct), an atlas name for parcel data, or a "
-            "reference-map set name for fp. Run without <analysis> to see "
+            "reference-map set name for ntf. Run without <analysis> to see "
             "valid tokens."
         ),
     )

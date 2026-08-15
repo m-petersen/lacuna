@@ -1,12 +1,12 @@
 """Build reference-map sets and per-lens products for lesion fingerprinting.
 
-Exposed via the ``lacuna prepare fp`` CLI target. For each ``--reference-maps``
+Exposed via the ``lacuna prepare ntf`` CLI target. For each ``--reference-maps``
 source, resolves a :class:`~lacuna.refmaps.types.ReferenceMapSet` (downloading
 the bundled NiSpace-data neurotransmitter collection on first use, building
 from a directory of NIfTI maps, or painting a ROI table onto a parcellation),
 saves it under ``<output>/sets/<name>/``, then optionally builds the
 functional (``--connectome-path``) and/or structural (``--tractogram-path``)
-per-lens products consumed by ``lacuna run fp``.
+per-lens products consumed by ``lacuna run ntf``.
 
 Normalization: ``--normalize`` sets the domain every set built by one call
 is standardized over (``common-support`` by default, see
@@ -89,7 +89,7 @@ _SLUG_RE = re.compile(r"^[A-Za-z0-9]+$")
 
 def _validate_set_name(name: str, source: str) -> None:
     """Reject a set name that would not survive round-tripping as the BIDS
-    ``refmap-<name>`` entity in ``lacuna run fp`` output filenames.
+    ``refmap-<name>`` entity in ``lacuna run ntf`` output filenames.
 
     Only plain alphanumeric slugs are accepted: BIDS entity values cannot
     contain ``_`` (the key-value separator) or other punctuation, and a name
@@ -103,7 +103,7 @@ def _validate_set_name(name: str, source: str) -> None:
             f"Reference-map set name {name!r} (resolved from source {source!r}) "
             "is not a valid BIDS entity value: only letters and digits are "
             "allowed (no '_', '-', '.', or other punctuation), because it "
-            "becomes the 'refmap-<name>' entity in 'lacuna run fp' output "
+            "becomes the 'refmap-<name>' entity in 'lacuna run ntf' output "
             "filenames. Pass an explicit --set-name <NAME> (one per "
             "--reference-maps source, matched by position) to override the "
             "name derived from the source, or rename the source directory/"
@@ -221,7 +221,7 @@ def _build_set(
     # bundled
     cache_dir = default_bundled_cache_dir(name)
     if verbose:
-        print(f"[prepare fp] ensuring bundled set '{name}' is downloaded to {cache_dir} ...")
+        print(f"[prepare ntf] ensuring bundled set '{name}' is downloaded to {cache_dir} ...")
     ensure_nt_collection(cache_dir)
     # NT filenames always carry a 'space-MNI152NLin6Asym' entity, so a
     # mismatching --space errors for free via build_reference_set's own
@@ -268,13 +268,13 @@ def _build_product_filtered(
 
     for s in skipped:
         print(
-            f"[prepare fp] {label} product for set '{s.name}' already exists; "
+            f"[prepare ntf] {label} product for set '{s.name}' already exists; "
             "skipping (use --overwrite to rebuild)."
         )
 
     if not to_build:
         if skipped:
-            print(f"[prepare fp] all {label} products already exist; nothing to build.")
+            print(f"[prepare ntf] all {label} products already exist; nothing to build.")
         return
 
     build_fn(to_build)
@@ -286,7 +286,7 @@ def _build_product_filtered(
 
 
 def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
-    """Entry point for ``lacuna prepare fp``."""
+    """Entry point for ``lacuna prepare ntf``."""
     verbose = getattr(args, "verbose_count", 0) > 0
     try:
         sources = list(getattr(args, "reference_maps", None) or [])
@@ -340,7 +340,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                 set_dir = output_dir / "sets" / name
                 if (set_dir / PROVENANCE_FILENAME).exists() and not overwrite:
                     print(
-                        f"[prepare fp] set '{name}' already exists at {set_dir}; "
+                        f"[prepare ntf] set '{name}' already exists at {set_dir}; "
                         "skipping build (use --overwrite to rebuild)."
                     )
                     sets.append(load_set(set_dir))
@@ -358,7 +358,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                 save_set(refset, set_dir)
                 if verbose:
                     print(
-                        f"[prepare fp] built set '{name}' "
+                        f"[prepare ntf] built set '{name}' "
                         f"({len(refset.targets)} targets) -> {set_dir}"
                     )
                 sets.append(refset)

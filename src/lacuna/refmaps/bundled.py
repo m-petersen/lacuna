@@ -22,7 +22,7 @@ downloading raw maps to a persistent directory
 separate call to :func:`~lacuna.refmaps.store.build_reference_set`, and
 saving the built set (``<output>/sets/<name>/``) is a separate call to
 :func:`~lacuna.refmaps.store.save_set` -- both done by the ``lacuna prepare
-fp`` handler (:mod:`lacuna.prepare.fingerprint`).
+ntf`` handler (:mod:`lacuna.prepare.fingerprint`).
 
 The cache is idempotent and offline-after-first-use: if every expected map
 file is already present, :func:`ensure_nt_collection` does no network I/O.

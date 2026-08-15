@@ -96,14 +96,14 @@ class RunConfig:
         if hasattr(args, "keep_intermediate") and args.keep_intermediate:
             analysis_options["keep_intermediate"] = args.keep_intermediate
 
-        # FNM/SNM connectome path - always provided as path. Fingerprint (fp)
+        # FNM/SNM connectome path - always provided as path. Fingerprint (ntf)
         # takes connectome_path/tractogram_path as direct constructor kwargs
-        # (raw paths, not registry names) - handled in the fp-specific block
+        # (raw paths, not registry names) - handled in the ntf-specific block
         # below, not via the registry-registration path.
         if (
             hasattr(args, "connectome_path")
             and args.connectome_path
-            and args.analysis not in ("fp", "fingerprint")
+            and args.analysis not in ("ntf", "neurotransmitterfingerprinting")
         ):
             analysis_options["_connectome_path"] = args.connectome_path
         if hasattr(args, "method") and args.method:
@@ -156,8 +156,8 @@ class RunConfig:
             if getattr(args, "lesion_weighting", None) is not None:
                 analysis_options["lesion_weighting"] = args.lesion_weighting
 
-        # Fingerprint (fp)-specific options
-        if args.analysis in ("fp", "fingerprint"):
+        # Fingerprint (ntf)-specific options
+        if args.analysis in ("ntf", "neurotransmitterfingerprinting"):
             analysis_options["refmaps_dir"] = args.refmaps_dir
             if getattr(args, "reference_maps", None):
                 analysis_options["sets"] = args.reference_maps
@@ -372,7 +372,7 @@ def _handle_collect_command(args: Namespace) -> int:
     pattern = getattr(args, "pattern", None)
 
     # Build glob pattern(s) - if user provides a pattern, wrap it to match
-    # both parcelstats and Fingerprint (fp) filenames.
+    # both parcelstats and Fingerprint (ntf) filenames.
     if pattern:
         # User provides a pattern fragment to match within output filenames
         # e.g., "*400*inputmask*" -> "*400*inputmask*_parcelstats.tsv"
@@ -1061,8 +1061,8 @@ _ANALYSIS_OUTPUT_GLOBS = {
     "structuralnetworkmapping": "method-snm*desc-disconnectionpct*.nii.gz",
     "afnm": "method-afnm*parcelstats.tsv",
     "acceleratedfunctionalnetworkmapping": "method-afnm*parcelstats.tsv",
-    "fp": "method-fp*fingerprint.tsv",
-    "fingerprint": "method-fp*fingerprint.tsv",
+    "ntf": "method-ntf*fingerprint.tsv",
+    "neurotransmitterfingerprinting": "method-ntf*fingerprint.tsv",
 }
 
 
@@ -1568,8 +1568,8 @@ def _run_analysis_workflow(config: RunConfig) -> int:
         "structuralnetworkmapping": "StructuralNetworkMapping",
         "afnm": "AcceleratedFunctionalNetworkMapping",
         "acceleratedfunctionalnetworkmapping": "AcceleratedFunctionalNetworkMapping",
-        "fp": "Fingerprint",
-        "fingerprint": "Fingerprint",
+        "ntf": "Fingerprint",
+        "neurotransmitterfingerprinting": "Fingerprint",
     }
 
     analysis_class_name = analysis_name_map.get(config.analysis.lower())

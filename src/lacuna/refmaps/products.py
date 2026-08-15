@@ -2,7 +2,7 @@
 per-streamline endpoint values.
 
 These are the two expensive-to-compute per-lens inputs that ``lacuna prepare
-fp`` precomputes once so ``lacuna run fp`` never has to touch the raw
+ntf`` precomputes once so ``lacuna run ntf`` never has to touch the raw
 connectome or tractogram at analysis time:
 
 - :class:`FunctionalProduct` -- for each connectome subject, a stage-1

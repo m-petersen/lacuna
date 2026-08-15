@@ -1,11 +1,11 @@
-"""End-to-end integration test for lesion fingerprinting (`lacuna prepare fp`
-+ `lacuna run fp`), driven entirely through the CLI (:func:`lacuna.cli.main.main`)
+"""End-to-end integration test for lesion fingerprinting (`lacuna prepare ntf`
++ `lacuna run ntf`), driven entirely through the CLI (:func:`lacuna.cli.main.main`)
 over synthetic, offline data.
 
 Pipeline exercised
 -------------------
-``lacuna prepare fp`` (builds the reference-map set plus its functional and
-structural products in one pass) -> ``lacuna run fp`` (all three lenses) ->
+``lacuna prepare ntf`` (builds the reference-map set plus its functional and
+structural products in one pass) -> ``lacuna run ntf`` (all three lenses) ->
 ``lacuna statistics`` (feature discovery) -> ``lacuna report`` (per-subject
 HTML rendering).
 
@@ -17,7 +17,7 @@ loads the tractogram with ``nibabel.streamlines`` and tests voxel membership
 with plain numpy -- it never shells out to ``tckedit`` or any other MRtrix
 binary (see that module's docstring, "Structural intersection" section).
 Nor does ``build_structural_product`` in ``lacuna.refmaps.products``. So,
-unlike Structural Network Mapping, NOTHING in the fp pipeline needs MRtrix3;
+unlike Structural Network Mapping, NOTHING in the ntf pipeline needs MRtrix3;
 the whole test below (including the structural lens) runs unconditionally,
 with no ``requires_mrtrix`` marker anywhere.
 
@@ -84,7 +84,7 @@ TARGETS = ("TA", "TB", "TC")
 # regression apply, exactly an affine function of any other pure two-level
 # step function -- so a perfectly mirrored TA/TB pair (e.g. [3]*4+[0.3]*4 vs
 # [0.3]*4+[3]*4) collapses to an exactly rank-deficient design (confirmed
-# empirically: matrix_rank drops from 3 to 2) and 'lacuna prepare fp' hard-
+# empirically: matrix_rank drops from 3 to 2) and 'lacuna prepare ntf' hard-
 # fails. The jitter breaks that degeneracy while leaving the group means
 # (the quantity the focal lens and the functional lens's planted-association
 # both key off) essentially unchanged: TA averages 3.0/0.3 and TB averages
@@ -167,7 +167,7 @@ def _make_tiny_tractogram(path, rng: np.random.Generator, n_streamlines: int = 3
 
 def _make_bids_dataset(root) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    desc = {"Name": "fp-e2e", "BIDSVersion": "1.6.0", "DatasetType": "raw"}
+    desc = {"Name": "ntf-e2e", "BIDSVersion": "1.6.0", "DatasetType": "raw"}
     (root / "dataset_description.json").write_text(json.dumps(desc))
 
     for sub, group in (("sub-01", GROUP_A_IDX), ("sub-02", GROUP_B_IDX)):
@@ -177,16 +177,16 @@ def _make_bids_dataset(root) -> None:
 
 
 # ----------------------------------------------------------------------
-# Module-scoped pipeline: build everything, run prepare+run fp exactly once.
+# Module-scoped pipeline: build everything, run prepare+run ntf exactly once.
 # ----------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
-def fp_pipeline(tmp_path_factory):
-    root = tmp_path_factory.mktemp("fp_e2e")
+def ntf_pipeline(tmp_path_factory):
+    root = tmp_path_factory.mktemp("ntf_e2e")
 
     # 1. Reference-map source: a directory of 3 NIfTI maps, no 'space-'
-    #    filename entity -> requires --space on 'lacuna prepare fp'.
+    #    filename entity -> requires --space on 'lacuna prepare ntf'.
     refmap_source = root / REFSET_NAME
     refmap_source.mkdir()
     for name in TARGETS:
@@ -209,12 +209,12 @@ def fp_pipeline(tmp_path_factory):
     bids_root = root / "bids"
     _make_bids_dataset(bids_root)
 
-    # 5. `lacuna prepare fp`: builds the set + BOTH per-lens products in one pass.
+    # 5. `lacuna prepare ntf`: builds the set + BOTH per-lens products in one pass.
     refmaps_dir = root / "refmaps"
     result = main(
         [
             "prepare",
-            "fp",
+            "ntf",
             "--reference-maps",
             str(refmap_source),
             "--space",
@@ -227,14 +227,14 @@ def fp_pipeline(tmp_path_factory):
             str(tractogram_path),
         ]
     )
-    assert result == 0, "lacuna prepare fp failed"
+    assert result == 0, "lacuna prepare ntf failed"
 
-    # 6. `lacuna run fp`: all three lenses.
+    # 6. `lacuna run ntf`: all three lenses.
     output_dir = root / "derivatives"
     result = main(
         [
             "run",
-            "fp",
+            "ntf",
             str(bids_root),
             str(output_dir),
             "--refmaps-dir",
@@ -251,7 +251,7 @@ def fp_pipeline(tmp_path_factory):
             "functional",
         ]
     )
-    assert result == 0, "lacuna run fp failed"
+    assert result == 0, "lacuna run ntf failed"
 
     return {"output_dir": output_dir, "refmaps_dir": refmaps_dir, "bids_root": bids_root}
 
@@ -262,7 +262,7 @@ def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:
         output_dir
         / sub
         / "anat"
-        / f"{sub}_label-lesion_method-fp_refmap-{REFSET_NAME}_lens-{lens}{suffix}_fingerprint.tsv"
+        / f"{sub}_label-lesion_method-ntf_refmap-{REFSET_NAME}_lens-{lens}{suffix}_fingerprint.tsv"
     )
 
 
@@ -274,10 +274,10 @@ def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:
 class TestOutputsExist:
     @pytest.mark.parametrize("sub", ["sub-01", "sub-02"])
     @pytest.mark.parametrize("lens", ["focal", "structural", "functional"])
-    def test_tsv_exists_with_all_targets_and_finite_values(self, fp_pipeline, sub, lens):
-        path = _tsv_path(fp_pipeline["output_dir"], sub, lens)
+    def test_tsv_exists_with_all_targets_and_finite_values(self, ntf_pipeline, sub, lens):
+        path = _tsv_path(ntf_pipeline["output_dir"], sub, lens)
         assert path.exists(), sorted(
-            p.name for p in (fp_pipeline["output_dir"] / sub / "anat").iterdir()
+            p.name for p in (ntf_pipeline["output_dir"] / sub / "anat").iterdir()
         )
         df = pd.read_csv(path, sep="\t")
         assert set(df["region"]) == set(TARGETS)
@@ -296,14 +296,14 @@ class TestOutputsExist:
 
 
 class TestPlantedAssociation:
-    def test_focal_lens_recovers_target_a_association(self, fp_pipeline):
-        output_dir = fp_pipeline["output_dir"]
+    def test_focal_lens_recovers_target_a_association(self, ntf_pipeline):
+        output_dir = ntf_pipeline["output_dir"]
         a = pd.read_csv(_tsv_path(output_dir, "sub-01", "focal"), sep="\t").set_index("region")
         b = pd.read_csv(_tsv_path(output_dir, "sub-02", "focal"), sep="\t").set_index("region")
         assert a.loc["TA", "value"] > b.loc["TA", "value"]
 
-    def test_functional_lens_recovers_target_a_association(self, fp_pipeline):
-        output_dir = fp_pipeline["output_dir"]
+    def test_functional_lens_recovers_target_a_association(self, ntf_pipeline):
+        output_dir = ntf_pipeline["output_dir"]
         a = pd.read_csv(_tsv_path(output_dir, "sub-01", "functional"), sep="\t").set_index("region")
         b = pd.read_csv(_tsv_path(output_dir, "sub-02", "functional"), sep="\t").set_index("region")
         assert a.loc["TA", "value"] > b.loc["TA", "value"]
@@ -315,19 +315,19 @@ class TestPlantedAssociation:
 
 
 class TestStatisticsAndReport:
-    def test_statistics_overview_lists_fingerprint_features(self, fp_pipeline, capsys):
-        result = main(["statistics", str(fp_pipeline["output_dir"])])
+    def test_statistics_overview_lists_fingerprint_features(self, ntf_pipeline, capsys):
+        result = main(["statistics", str(ntf_pipeline["output_dir"])])
         assert result == 0
         captured = capsys.readouterr()
-        assert "fp" in captured.out
+        assert "ntf" in captured.out
         assert REFSET_NAME in captured.out
         for lens in ("focal", "structural", "functional"):
             assert lens in captured.out
 
-    def test_report_renders_fingerprint_section(self, fp_pipeline):
-        result = main(["report", str(fp_pipeline["output_dir"])])
+    def test_report_renders_fingerprint_section(self, ntf_pipeline):
+        result = main(["report", str(ntf_pipeline["output_dir"])])
         assert result == 0
-        html = (fp_pipeline["output_dir"] / "reports" / "sub-01_report.html").read_text()
-        assert "<h2>fp</h2>" in html
+        html = (ntf_pipeline["output_dir"] / "reports" / "sub-01_report.html").read_text()
+        assert "<h2>ntf</h2>" in html
         for lens in ("focal", "structural", "functional"):
             assert f"{REFSET_NAME} — {lens}" in html

@@ -45,7 +45,7 @@ _PVALUE_ALPHA = 0.05
 
 # canonical analysis order on subject pages (lesion section always
 # first); analyses not listed here are appended alphabetically
-_ANALYSIS_ORDER = ("fd", "fnm", "snm", "afnm", "fp")
+_ANALYSIS_ORDER = ("fd", "fnm", "snm", "afnm", "ntf")
 
 
 def _analysis_sort_key(analysis: str) -> tuple:
@@ -617,12 +617,12 @@ def _feature_section(
 ) -> tuple[dict, str | None]:
     path, entities = feature.files[subject_name][0]
     # the analysis name lives in the parent <h2>; the section heading is
-    # just the feature token. Fingerprint (fp) features key sub-sections
+    # just the feature token. Fingerprint (ntf) features key sub-sections
     # by refmap SET (token) × LENS (desc) — several lenses share one set
-    # name, so the lens must be in the heading or every fp section under
+    # name, so the lens must be in the heading or every ntf section under
     # one set would read as an identical, unlabeled "<set>" header.
     heading = feature.token
-    if feature.analysis == "fp" and feature.desc:
+    if feature.analysis == "ntf" and feature.desc:
         heading = f"{feature.token} — {feature.desc}"
     slot = f"{subject_name}: {feature.analysis}-{feature.token}"
     thumb: str | None = None
@@ -694,7 +694,7 @@ def _feature_section(
         )
         thumb = fig["src"] if fig["ok"] else None
     else:  # parcel: full table, folded into a collapsed <details>
-        # NOTE on the fp functional lens's extra t/z/p columns: _load_parcel_data
+        # NOTE on the ntf functional lens's extra t/z/p columns: _load_parcel_data
         # only reads region/value (like every other parcel feature), so those
         # columns never reach this table. They are not lost — the "full data in
         # the TSV" link below points at the raw file, which has them — but they
@@ -704,7 +704,7 @@ def _feature_section(
         # _render_group_vectorstats_table's group-level "pvalue"-substring
         # convention (this is a literal "p" column, not that convention, and
         # highlighting it would need its own rule). Given every other feature
-        # kind's per-subject table is region/value-only, keeping fp consistent
+        # kind's per-subject table is region/value-only, keeping ntf consistent
         # with that shape was judged more valuable than one-off richness here.
         load_result = _safe_render(
             warnings,
@@ -718,11 +718,11 @@ def _feature_section(
             return {"heading": heading, "body_html": _error_card(load_result["error"])}, None
         container = load_result["value"]
 
-        # fp values are signed beta/t-like profiles (can be negative), so
+        # ntf values are signed beta/t-like profiles (can be negative), so
         # they get the diverging "stat" semantic like SNM's non-load
         # parcel features; every other analysis's parcel table is
         # magnitude/percentage-like ("load").
-        table_semantic = "stat" if feature.analysis == "fp" else "load"
+        table_semantic = "stat" if feature.analysis == "ntf" else "load"
         table_result = _safe_render(
             warnings,
             f"{slot} table",

@@ -1,10 +1,10 @@
-"""Tests for `lacuna prepare fp`: parser wiring + prepare/fingerprint.py handler.
+"""Tests for `lacuna prepare ntf`: parser wiring + prepare/fingerprint.py handler.
 
 Adapted from the CLI-shape ideas in the 010-nt-mapping branch's
 ``tests/unit/cli/test_prepare_ace.py`` (``Namespace``-driven handler calls,
 synthetic fixtures written directly to disk) -- the CLI shape itself differs
 substantially (multi-source ``--reference-maps``, ROI-table + parcellation
-support, bundled-name download) since this branch's ``lacuna prepare fp``
+support, bundled-name download) since this branch's ``lacuna prepare ntf``
 has no ``ace``-style positional ``ntatlas_dir``/two-stage cache.
 """
 
@@ -130,9 +130,9 @@ class TestParser:
         out = tmp_path / "out"
         parser = build_parser()
         args = parser.parse_args(
-            ["prepare", "fp", "--reference-maps", str(d), "--output", str(out)]
+            ["prepare", "ntf", "--reference-maps", str(d), "--output", str(out)]
         )
-        assert args.prepare_target == "fp"
+        assert args.prepare_target == "ntf"
         assert args.reference_maps == [str(d)]
         assert args.output == out
 
@@ -141,7 +141,7 @@ class TestParser:
         args = parser.parse_args(
             [
                 "prepare",
-                "fp",
+                "ntf",
                 "--reference-maps",
                 "nt",
                 "--reference-maps",
@@ -155,19 +155,19 @@ class TestParser:
     def test_reference_maps_required(self):
         parser = build_parser()
         with pytest.raises(SystemExit):
-            parser.parse_args(["prepare", "fp", "--output", "/tmp/out"])
+            parser.parse_args(["prepare", "ntf", "--output", "/tmp/out"])
 
     def test_output_required(self):
         parser = build_parser()
         with pytest.raises(SystemExit):
-            parser.parse_args(["prepare", "fp", "--reference-maps", "nt"])
+            parser.parse_args(["prepare", "ntf", "--reference-maps", "nt"])
 
     def test_parcellation_and_options_parsed(self, tmp_path):
         parser = build_parser()
         args = parser.parse_args(
             [
                 "prepare",
-                "fp",
+                "ntf",
                 "--reference-maps",
                 "expr.tsv",
                 "--parcellation",
@@ -198,7 +198,7 @@ class TestParser:
         args = parser.parse_args(
             [
                 "prepare",
-                "fp",
+                "ntf",
                 "--reference-maps",
                 "nt",
                 "--reference-maps",
@@ -418,7 +418,7 @@ class TestBaseSets:
 
 # ---------------------------------------------------------------------------
 # Set-name validation: the resolved set name must be a plain alphanumeric
-# slug, since it becomes the 'refmap-<name>' BIDS entity in 'lacuna run fp'
+# slug, since it becomes the 'refmap-<name>' BIDS entity in 'lacuna run ntf'
 # output filenames -- '_'/'-'/'.' get truncated or misparsed by filename
 # entity parsing downstream.
 # ---------------------------------------------------------------------------

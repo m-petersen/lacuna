@@ -392,7 +392,7 @@ class TestStructuralLens:
     def test_structural_without_product_names_prepare_invocation(self, refmaps_dir, tiny_tck):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        with pytest.raises(RefmapError, match="lacuna prepare fp"):
+        with pytest.raises(RefmapError, match="lacuna prepare ntf"):
             Fingerprint(refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck)
 
     def test_structural_without_tractogram_path_raises(self, refmaps_dir, small_refset, tiny_tck):
@@ -653,7 +653,7 @@ class TestFunctionalLens:
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        with pytest.raises(RefmapError, match="lacuna prepare fp"):
+        with pytest.raises(RefmapError, match="lacuna prepare ntf"):
             Fingerprint(
                 refmaps_dir=refmaps_dir,
                 lenses=["functional"],
@@ -716,7 +716,7 @@ class TestLensAutoSelection:
     def test_empty_refmaps_dir_raises(self, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        with pytest.raises(RefmapError, match="lacuna prepare fp"):
+        with pytest.raises(RefmapError, match="lacuna prepare ntf"):
             Fingerprint(refmaps_dir=tmp_path / "empty")
 
     def test_missing_refmaps_dir_fails_fast_naming_the_path(self, tmp_path):

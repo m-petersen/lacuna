@@ -6,7 +6,7 @@ A *feature* is a group-comparable output present across subjects:
   with ``mrclusterstats`` (e.g. fnm tmap, snm disconnectionpct)
 - parcel features: ``*_parcelstats.tsv`` files keyed by (method, atlas,
   desc) entities, analyzed with ``vectorstats`` (e.g. fd per atlas).
-  Fingerprint (fp) outputs are also parcel features: ``*_fingerprint.tsv``
+  Fingerprint (ntf) outputs are also parcel features: ``*_fingerprint.tsv``
   files keyed by (method, refmap, lens) entities instead of atlas/desc —
   the reference-map set name becomes the token, the lens becomes desc.
 """
@@ -50,7 +50,7 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
     ``method-`` and ``desc-`` entities become voxel features;
     ``*_parcelstats.tsv`` files with ``method-`` and ``atlas-`` entities
     become parcel features; ``*_fingerprint.tsv`` files with ``method-``,
-    ``refmap-`` and ``lens-`` entities (Fingerprint/fp outputs) also
+    ``refmap-`` and ``lens-`` entities (Fingerprint/ntf outputs) also
     become parcel features, keyed by refmap set instead of atlas. Files
     without the required entities (e.g. lesion masks) are ignored.
     """
@@ -71,7 +71,7 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
                 continue
             key = (method, atlas, entities.get("desc"), "parcel", atlas)
         elif name.endswith("_fingerprint.tsv"):
-            # Fingerprint (fp) outputs: refmap-<set>_lens-<lens> entities
+            # Fingerprint (ntf) outputs: refmap-<set>_lens-<lens> entities
             # instead of atlas/desc. The refmap set is the CLI token (like
             # an atlas name); the lens is the desc (like an fnm/afnm desc
             # entity distinguishing sub-features of one token).
@@ -111,7 +111,7 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
             f"No statistics-ready features found in {derivatives_dir}.\n"
             "Expected lacuna outputs like '*_method-fnm_desc-tmap_*.nii.gz', "
             "'*_method-fd_*parcelstats.tsv', or "
-            "'*_method-fp_refmap-*_lens-*_fingerprint.tsv' under sub-*/ directories."
+            "'*_method-ntf_refmap-*_lens-*_fingerprint.tsv' under sub-*/ directories."
         )
 
     header = ["analysis", "feature", "desc", "tool", "subjects"]

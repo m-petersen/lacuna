@@ -228,16 +228,16 @@ class TestBidsFilenameStr:
         )
 
     def test_entity_ordering_refmap_and_lens(self):
-        """refmap/lens sit between atlas and desc (fp's Fingerprint export)."""
+        """refmap/lens sit between atlas and desc (ntf's Fingerprint export)."""
         bf = BidsFilename(
-            method="fp",
+            method="ntf",
             refmap="nt",
             lens="functional",
             desc="temporal",
             suffix="fingerprint",
         )
         result = str(bf)
-        assert result == "method-fp_refmap-nt_lens-functional_desc-temporal_fingerprint"
+        assert result == "method-ntf_refmap-nt_lens-functional_desc-temporal_fingerprint"
 
     def test_omit_none_fields(self):
         """None fields are omitted from output."""

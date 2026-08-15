@@ -1,4 +1,4 @@
-"""Tests for `lacuna run fp` (CLI parser, construction wiring, BIDS export naming).
+"""Tests for `lacuna run ntf` (CLI parser, construction wiring, BIDS export naming).
 
 Fixture patterns mirror ``tests/unit/cli/test_lesion_mask_export.py`` (BIDS
 tree) and ``tests/unit/refmaps/test_fingerprint_analysis.py`` (synthetic
@@ -70,16 +70,16 @@ class TestParser:
 
         parser = build_parser()
         with pytest.raises(SystemExit):
-            parser.parse_args(["run", "fp", "/tmp/in", "/tmp/out"])
+            parser.parse_args(["run", "ntf", "/tmp/in", "/tmp/out"])
 
-    def test_parses_shared_and_fp_args(self):
+    def test_parses_shared_and_ntf_args(self):
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()
         args = parser.parse_args(
             [
                 "run",
-                "fp",
+                "ntf",
                 "/tmp/in",
                 "/tmp/out",
                 "--refmaps-dir",
@@ -102,7 +102,7 @@ class TestParser:
                 "-v",
             ]
         )
-        assert args.analysis == "fp"
+        assert args.analysis == "ntf"
         assert str(args.refmaps_dir) == "/tmp/refmaps"
         assert args.reference_maps == ["nt", "custom"]
         assert args.lenses == ["focal", "structural"]
@@ -121,7 +121,7 @@ class TestParser:
             parser.parse_args(
                 [
                     "run",
-                    "fp",
+                    "ntf",
                     "/tmp/in",
                     "/tmp/out",
                     "--refmaps-dir",
@@ -138,21 +138,21 @@ class TestParser:
         args = parser.parse_args(
             [
                 "run",
-                "fingerprint",
+                "neurotransmitterfingerprinting",
                 "/tmp/in",
                 "/tmp/out",
                 "--refmaps-dir",
                 "/tmp/refmaps",
             ]
         )
-        assert args.analysis == "fingerprint"
+        assert args.analysis == "neurotransmitterfingerprinting"
 
     def test_optional_args_default_none(self):
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()
         args = parser.parse_args(
-            ["run", "fp", "/tmp/in", "/tmp/out", "--refmaps-dir", "/tmp/refmaps"]
+            ["run", "ntf", "/tmp/in", "/tmp/out", "--refmaps-dir", "/tmp/refmaps"]
         )
         assert args.reference_maps is None
         assert args.lenses is None
@@ -170,7 +170,7 @@ class TestParser:
 
 
 class TestRunConfigWiring:
-    def test_analysis_options_carry_fp_kwargs(self, tmp_path):
+    def test_analysis_options_carry_ntf_kwargs(self, tmp_path):
         from lacuna.cli.main import RunConfig
         from lacuna.cli.parser import build_parser
 
@@ -179,7 +179,7 @@ class TestRunConfigWiring:
         args = parser.parse_args(
             [
                 "run",
-                "fp",
+                "ntf",
                 str(tmp_path),
                 str(tmp_path),
                 "--refmaps-dir",
@@ -208,7 +208,7 @@ class TestRunConfigWiring:
         args = parser.parse_args(
             [
                 "run",
-                "fp",
+                "ntf",
                 str(tmp_path),
                 str(tmp_path),
                 "--refmaps-dir",
@@ -234,14 +234,14 @@ class TestRunConfigWiring:
 
 class TestEndToEndExport:
     @pytest.mark.fast
-    def test_run_fp_exports_expected_filename_and_columns(self, bids_root, refmaps_dir, tmp_path):
+    def test_run_ntf_exports_expected_filename_and_columns(self, bids_root, refmaps_dir, tmp_path):
         from lacuna.cli.main import main
 
         output_dir = tmp_path / "output"
         result = main(
             [
                 "run",
-                "fp",
+                "ntf",
                 str(bids_root),
                 str(output_dir),
                 "--refmaps-dir",
@@ -258,7 +258,7 @@ class TestEndToEndExport:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-fp_refmap-testset_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_refmap-testset_lens-focal_fingerprint.tsv"
         )
         assert expected.exists(), sorted(p.name for p in output_dir.rglob("*"))
 
@@ -281,7 +281,7 @@ class TestEndToEndExport:
         result = main(
             [
                 "run",
-                "fp",
+                "ntf",
                 str(bids_root),
                 str(output_dir),
                 "--refmaps-dir",
@@ -308,7 +308,7 @@ class TestEndToEndExport:
         result = main(
             [
                 "run",
-                "fp",
+                "ntf",
                 str(bids_root),
                 str(output_dir),
                 "--refmaps-dir",
@@ -355,7 +355,7 @@ class TestFunctionalExtraColumns:
             result,
             tmp_path,
             subject_id="sub-01",
-            desc="method-fp_refmap-testset_lens-functional_desc-temporal_fingerprint",
+            desc="method-ntf_refmap-testset_lens-functional_desc-temporal_fingerprint",
         )
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df.columns) == ["region", "value", "t", "z", "p"]
@@ -380,7 +380,7 @@ class TestFunctionalExtraColumns:
             aggregation_method="mean",
             metadata={"set": "testset", "lens": "focal", "method": "mean"},
         )
-        tsv_path = export_parcel_data(result, tmp_path, subject_id="sub-01", desc="fp-focal")
+        tsv_path = export_parcel_data(result, tmp_path, subject_id="sub-01", desc="ntf-focal")
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df.columns) == ["region", "value"]
 
@@ -406,7 +406,7 @@ class TestFunctionalExtraColumns:
 
 
 class TestExportDispatchAndSanitization:
-    """`lacuna prepare fp` now rejects non-slug set names, but the export
+    """`lacuna prepare ntf` now rejects non-slug set names, but the export
     site sanitizes independently (defense in depth) and must dispatch on
     the analysis namespace, not on duck-typed metadata keys."""
 
@@ -426,7 +426,7 @@ class TestExportDispatchAndSanitization:
 
     def test_export_sanitizes_unsafe_set_name(self, tmp_path):
         """A set name that reached export unsanitized (e.g. built outside
-        'lacuna prepare fp', or a bug upstream) must still not corrupt the
+        'lacuna prepare ntf', or a bug upstream) must still not corrupt the
         filename: to_bids_label strips the underscores rather than letting
         BIDS entity parsing truncate/collide on them."""
         from lacuna.core.data_types import ParcelData
@@ -446,7 +446,7 @@ class TestExportDispatchAndSanitization:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-fp_refmap-mypetmaps_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_refmap-mypetmaps_lens-focal_fingerprint.tsv"
         )
         assert expected.exists(), sorted(p.name for p in (output_dir / "sub-01" / "anat").iterdir())
         # No unsanitized/truncated variant should appear anywhere.
@@ -457,7 +457,7 @@ class TestExportDispatchAndSanitization:
 
     def test_non_fingerprint_namespace_not_misrouted_even_with_set_and_lens_keys(self, tmp_path):
         """A ParcelData from a different analysis that happens to carry 'set'
-        and 'lens' metadata keys must NOT be routed through the fp naming
+        and 'lens' metadata keys must NOT be routed through the ntf naming
         scheme -- dispatch is by namespace, not by duck-typed metadata."""
         from lacuna.core.data_types import ParcelData
         from lacuna.io.bids import export_bids_derivatives

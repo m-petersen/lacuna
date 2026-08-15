@@ -942,30 +942,30 @@ def export_bids_derivatives(
                 # ParcelData -> TSV (goes to anat/ for BIDS compliance)
                 elif isinstance(value, ParcelDataType) and export_parcel_data:
                     if _namespace == "Fingerprint":
-                        # Fingerprint (fp) results: refmap-<set>_lens-<lens>
+                        # Fingerprint (ntf) results: refmap-<set>_lens-<lens>
                         # entities and a dedicated 'fingerprint' suffix instead
                         # of atlas/parcelstats. Dispatched on the namespace
                         # (the analysis class that produced the result), not
-                        # on duck-typed metadata keys, so a non-fp ParcelData
+                        # on duck-typed metadata keys, so a non-ntf ParcelData
                         # can never be misrouted here. 'refmap' is sanitized
                         # defensively with to_bids_label even though
-                        # 'lacuna prepare fp' already rejects non-slug set
+                        # 'lacuna prepare ntf' already rejects non-slug set
                         # names -- entities must survive filename round-trips
                         # regardless of how the set was built.
-                        fp_metadata = value.metadata or {}
-                        lens = fp_metadata.get("lens")
+                        ntf_metadata = value.metadata or {}
+                        lens = ntf_metadata.get("lens")
                         # The functional lens records its method (e.g.
                         # "temporal") in a desc entity so alternative methods
                         # can coexist later without breaking naming or
                         # discovery; focal/structural carry no desc.
                         desc = (
-                            to_bids_label(str(fp_metadata["method"]))
-                            if lens == "functional" and fp_metadata.get("method")
+                            to_bids_label(str(ntf_metadata["method"]))
+                            if lens == "functional" and ntf_metadata.get("method")
                             else None
                         )
                         bf = BidsFilename(
-                            method=METHOD_ABBREVIATIONS.get(_namespace, "fp"),
-                            refmap=to_bids_label(str(fp_metadata.get("set", ""))),
+                            method=METHOD_ABBREVIATIONS.get(_namespace, "ntf"),
+                            refmap=to_bids_label(str(ntf_metadata.get("set", ""))),
                             lens=lens,
                             desc=desc,
                             suffix="fingerprint",
@@ -1351,7 +1351,7 @@ def aggregate_parcelstats(
     pattern : str or sequence of str, default=("*_parcelstats.tsv", "*_fingerprint.tsv")
         Glob pattern(s) to match. A single pattern matches only that glob;
         the default matches both regular parcelstats outputs (fd, fnm,
-        snm, afnm) and Fingerprint (fp) ``*_fingerprint.tsv`` outputs.
+        snm, afnm) and Fingerprint (ntf) ``*_fingerprint.tsv`` outputs.
     overwrite : bool, default=False
         Overwrite existing group-level files.
     label_filter : str, optional
@@ -1444,8 +1444,11 @@ def aggregate_parcelstats(
                 ["afnm", "acceleratedfunctionalnetworkmapping"],
                 ["afnmstatistics", "lesionweights"],
             ),
-            "fingerprint": (["fp", "fingerprint"], []),
-            "fp": (["fp", "fingerprint"], []),
+            "neurotransmitterfingerprinting": (
+                ["ntf", "neurotransmitterfingerprinting"],
+                [],
+            ),
+            "ntf": (["ntf", "neurotransmitterfingerprinting"], []),
         }
         filter_lower = analysis_filter.lower()
         method_kw, desc_kw = _analysis_patterns.get(filter_lower, ([filter_lower], []))

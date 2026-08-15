@@ -1,7 +1,7 @@
 """Lesion fingerprinting analysis: relate a lesion to named reference-map sets.
 
 For each prepared :class:`~lacuna.refmaps.types.ReferenceMapSet` (under a
-``lacuna prepare fp`` output directory) the analysis reads out the lesion
+``lacuna prepare ntf`` output directory) the analysis reads out the lesion
 through up to three lenses:
 
 - **focal** -- mean reference value across in-lesion voxels
@@ -95,7 +95,7 @@ class Fingerprint(BaseAnalysis):
     Parameters
     ----------
     refmaps_dir : str or Path
-        A ``lacuna prepare fp`` output directory (contains ``sets/<name>/``
+        A ``lacuna prepare ntf`` output directory (contains ``sets/<name>/``
         with normalized reference-map sets and optional per-lens products).
     sets : list[str] or None
         Set names to score. None (default) scores all prepared sets.
@@ -159,7 +159,7 @@ class Fingerprint(BaseAnalysis):
         if not self.refmaps_dir.exists():
             raise RefmapError(
                 f"--refmaps-dir does not exist: {self.refmaps_dir}. Build it first "
-                "with 'lacuna prepare fp --reference-maps <name|dir|table> "
+                "with 'lacuna prepare ntf --reference-maps <name|dir|table> "
                 f"--output {self.refmaps_dir}'."
             )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
@@ -193,7 +193,7 @@ class Fingerprint(BaseAnalysis):
     # ------------------------------------------------------------------
 
     def _prepare_hint(self, set_name: str, extra_flag: str = "") -> str:
-        hint = f"lacuna prepare fp --reference-maps {set_name} --output {self.refmaps_dir}"
+        hint = f"lacuna prepare ntf --reference-maps {set_name} --output {self.refmaps_dir}"
         return f"{hint} {extra_flag}".rstrip()
 
     def _load_sets(self) -> dict[str, ReferenceMapSet]:
@@ -202,7 +202,7 @@ class Fingerprint(BaseAnalysis):
             raise RefmapError(
                 f"No reference-map sets found under {self.refmaps_dir / 'sets'}. "
                 "Prepare them first with: "
-                "lacuna prepare fp --reference-maps <name|dir|table> "
+                "lacuna prepare ntf --reference-maps <name|dir|table> "
                 f"--output {self.refmaps_dir}"
             )
 

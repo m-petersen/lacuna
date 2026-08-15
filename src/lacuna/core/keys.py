@@ -288,7 +288,11 @@ METHOD_ABBREVIATIONS: dict[str, str] = {
     "FocalDamage": "fd",
     "ParcelAggregation": "pa",
     "AcceleratedFunctionalNetworkMapping": "afnm",
-    "Fingerprint": "fp",
+    # Fingerprint is the generic reference-map-fingerprinting engine (it
+    # ingests any set of reference maps, not only neurotransmitters); "ntf"
+    # is only the user-facing CLI/BIDS name for the bundled neurotransmitter
+    # use case.
+    "Fingerprint": "ntf",
 }
 
 # Desc overrides: internal desc -> canonical BIDS desc
@@ -312,7 +316,7 @@ class BidsFilename:
 
     Entity ordering: method > space > atlas > refmap > lens > desc > suffix.
     None fields are omitted from the string representation. ``refmap``/
-    ``lens`` are used by the Fingerprint (``fp``) analysis to disambiguate
+    ``lens`` are used by the Fingerprint (``ntf``) analysis to disambiguate
     reference-map set and lens instead of the ``atlas``/``desc`` entities.
     """
 
