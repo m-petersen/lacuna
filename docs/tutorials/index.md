@@ -38,4 +38,10 @@ Start with the getting started tutorial, then explore the analysis-specific guid
 
     Measure lesion overlap with brain parcellation atlases.
 
+-   [**Neurotransmitter fingerprinting**](06-neurotransmitter-fingerprinting.ipynb)
+
+    ---
+
+    Relate a lesion to neurotransmitter maps through focal, structural and functional lenses.
+
 </div>
