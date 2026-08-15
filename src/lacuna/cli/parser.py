@@ -996,12 +996,99 @@ def _add_prepare_afnm_args(p) -> None:
     )
 
 
+def _add_prepare_fp_args(p) -> None:
+    """Add the inputs/parcellation/options arguments for the fp target."""
+    g_io = p.add_argument_group("Inputs / outputs")
+    g_io.add_argument(
+        "--reference-maps",
+        dest="reference_maps",
+        action="append",
+        required=True,
+        metavar="SOURCE",
+        help=(
+            "A reference-map source: a bundled set name (e.g. 'nt'), a directory "
+            "of NIfTI maps, or a ROI-table *.tsv (requires --parcellation). "
+            "Repeatable to build several sets in one pass."
+        ),
+    )
+    g_io.add_argument(
+        "--output",
+        "-o",
+        type=Path,
+        required=True,
+        metavar="DIR",
+        help="Output directory. Sets are written under DIR/sets/<name>/.",
+    )
+    g_io.add_argument(
+        "--connectome-path",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Path to a whole-brain functional connectome (voxelwise HDF5 file or "
+            "directory, from 'lacuna fetch gsp1000'). When given, builds the "
+            "stage-1 reference timeseries product for every set."
+        ),
+    )
+    g_io.add_argument(
+        "--tractogram-path",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Path to a .tck tractogram (from 'lacuna fetch dtor985'). When given, "
+            "builds the per-streamline endpoint-value product for every set."
+        ),
+    )
+
+    g_parc = p.add_argument_group("Parcellation selection")
+    g_parc.add_argument(
+        "--parcellation",
+        nargs="+",
+        metavar="NAME | NIFTI LABELS SPACE",
+        help=(
+            "Parcellation for ROI-table (*.tsv) sources: either a single bundled "
+            "atlas name (e.g. schaefer2018parcels400networks17), or three values "
+            "NIFTI LABELS SPACE for a custom parcellation. Required if any "
+            "--reference-maps source is a *.tsv table."
+        ),
+    )
+    g_parc.add_argument(
+        "--space",
+        type=str,
+        choices=["MNI152NLin6Asym", "MNI152NLin2009cAsym"],
+        metavar="SPACE",
+        help=(
+            "Coordinate space of directory reference-map sources, if it cannot "
+            "be validated automatically."
+        ),
+    )
+
+    g_other = p.add_argument_group("Other options")
+    g_other.add_argument(
+        "--no-zscore",
+        action="store_true",
+        help="Do not z-score maps when building sets (default: z-score each map).",
+    )
+    g_other.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Overwrite existing sets/products instead of skipping them.",
+    )
+    g_other.add_argument(
+        "-v",
+        "--verbose",
+        dest="verbose_count",
+        action="count",
+        default=0,
+        help="Increase verbosity (-v=INFO, -vv=DEBUG).",
+    )
+
+
 def _build_prepare_parser(subparsers) -> None:
     """Add the top-level `prepare` subcommand parser.
 
     ``lacuna prepare <analysis>`` precomputes the non-subject-specific data
     product a given analysis consumes. Targets are named after the analysis
-    they prepare for (mirroring ``lacuna run``); currently only ``afnm``.
+    they prepare for (mirroring ``lacuna run``); currently ``afnm`` and ``fp``.
     """
     prepare_parser = subparsers.add_parser(
         "prepare",
@@ -1011,11 +1098,14 @@ def _build_prepare_parser(subparsers) -> None:
             "Targets are named after the analysis they prepare for.\n\n"
             "Targets:\n"
             "  afnm - Reduce a functional connectome to a parcel-level N×N\n"
-            "         ConnectivityMatrix (the --matrix-path input to 'lacuna run afnm').\n\n"
+            "         ConnectivityMatrix (the --matrix-path input to 'lacuna run afnm').\n"
+            "  fp   - Build reference-map sets and per-lens products (the inputs\n"
+            "         to 'lacuna run fp').\n\n"
             "Examples:\n"
             "  lacuna prepare afnm --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17 \\\n"
-            "      --output /data/parcellated/"
+            "      --output /data/parcellated/\n"
+            "  lacuna prepare fp --reference-maps nt --output /data/refmaps/"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -1045,6 +1135,28 @@ def _build_prepare_parser(subparsers) -> None:
         formatter_class=RawDescriptionHelpFormatter,
     )
     _add_prepare_afnm_args(prepare_afnm)
+
+    prepare_fp = prepare_subparsers.add_parser(
+        "fp",
+        help="Build reference-map sets and per-lens products for lesion fingerprinting",
+        description=(
+            "Build one or more named reference-map sets (bundled collections, "
+            "directories of NIfTI maps, or ROI tables painted onto a "
+            "parcellation), normalize them, and optionally precompute the "
+            "per-lens products 'lacuna run fp' consumes: a functional stage-1 "
+            "reference-timeseries product (--connectome-path) and a structural "
+            "per-streamline endpoint-value product (--tractogram-path).\n\n"
+            "Examples:\n"
+            "  lacuna prepare fp --reference-maps nt --output /data/refmaps/\n"
+            "  lacuna prepare fp --reference-maps /data/my_maps/ \\\n"
+            "      --reference-maps expression.tsv \\\n"
+            "      --parcellation schaefer2018parcels400networks17 \\\n"
+            "      --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
+            "      --output /data/refmaps/"
+        ),
+        formatter_class=RawDescriptionHelpFormatter,
+    )
+    _add_prepare_fp_args(prepare_fp)
 
 
 def _build_tutorial_parser(subparsers) -> None:

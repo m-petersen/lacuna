@@ -1,0 +1,336 @@
+"""Build reference-map sets and per-lens products for lesion fingerprinting.
+
+Exposed via the ``lacuna prepare fp`` CLI target. For each ``--reference-maps``
+source, resolves a :class:`~lacuna.refmaps.types.ReferenceMapSet` (downloading
+the bundled NiSpace-data neurotransmitter collection on first use, building
+from a directory of NIfTI maps, or painting a ROI table onto a parcellation),
+saves it under ``<output>/sets/<name>/``, then optionally builds the
+functional (``--connectome-path``) and/or structural (``--tractogram-path``)
+per-lens products consumed by ``lacuna run fp``.
+
+Overwrite semantics: without ``--overwrite``, a set or product that already
+exists on disk is left untouched and reported with a note rather than
+failing the whole build (sets are still loaded from disk so later steps --
+e.g. products -- see the complete requested set list). ``--overwrite``
+rebuilds everything requested.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import tempfile
+from pathlib import Path
+
+import nibabel as nib
+import numpy as np
+
+from lacuna.assets.parcellations.loader import load_parcellation
+from lacuna.refmaps.bundled import (
+    BUNDLED_SET_NAMES,
+    default_bundled_cache_dir,
+    ensure_nt_collection,
+)
+from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.products import (
+    FUNCTIONAL_PRODUCT_FILENAME,
+    STRUCTURAL_PRODUCT_FILENAME,
+    build_functional_product,
+    build_structural_product,
+)
+from lacuna.refmaps.roi import build_set_from_roi_table
+from lacuna.refmaps.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
+from lacuna.refmaps.types import ReferenceMapSet
+
+_CAUGHT_ERRORS = (FileExistsError, RefmapError, FileNotFoundError, ValueError, KeyError)
+
+
+# ----------------------------------------------------------------------
+# Source classification / naming
+# ----------------------------------------------------------------------
+
+
+def _classify_source(source: str) -> str:
+    """Classify a ``--reference-maps`` value as ``"table"``, ``"dir"``, or ``"bundled"``."""
+    if source.endswith(".tsv"):
+        return "table"
+    if Path(source).is_dir():
+        return "dir"
+    if source in BUNDLED_SET_NAMES:
+        return "bundled"
+    raise RefmapError(
+        f"Cannot resolve reference-map source '{source}': not an existing "
+        "directory, not a *.tsv table, and not a bundled set name "
+        f"({', '.join(sorted(BUNDLED_SET_NAMES))})."
+    )
+
+
+def _default_name(source: str, kind: str) -> str:
+    """Set-name default for a source: bundled -> itself; dir -> basename; table -> stem."""
+    if kind == "table":
+        return Path(source).stem
+    if kind == "dir":
+        return Path(source).name
+    return source
+
+
+def _check_name_collisions(names: list[str]) -> None:
+    seen: set[str] = set()
+    dupes: set[str] = set()
+    for name in names:
+        if name in seen:
+            dupes.add(name)
+        seen.add(name)
+    if dupes:
+        raise RefmapError(
+            f"Duplicate reference-map set names: {sorted(dupes)}. Sources default "
+            "to a name derived from the source (bundled name, directory basename, "
+            "or table stem); rename or rearrange sources to disambiguate."
+        )
+
+
+# ----------------------------------------------------------------------
+# Parcellation resolution (for ROI-table sources)
+# ----------------------------------------------------------------------
+
+
+def _resolve_parcellation(spec: list[str], *, work_dir: Path) -> tuple[Path, Path, str, float]:
+    """Resolve ``--parcellation`` to (image_path, labels_path, space, resolution).
+
+    Accepts either a single bundled atlas name (resolved via the same
+    registry ``load_parcellation`` uses -- its image/labels are written to
+    *work_dir* so :func:`~lacuna.refmaps.roi.build_set_from_roi_table` can
+    consume plain file paths, and so the ``"<id> <name>"`` label format it
+    requires is guaranteed regardless of the registry's on-disk label
+    format), or three explicit values ``NIFTI LABELS SPACE`` for a custom
+    parcellation (resolution derived from the NIfTI's affine, mirroring
+    :func:`lacuna.refmaps.store.build_reference_set`'s voxel-size calc).
+    """
+    if len(spec) == 1:
+        name = spec[0]
+        try:
+            parc = load_parcellation(name)
+        except KeyError as e:
+            raise RefmapError(str(e)) from e
+        img_path = work_dir / "parcellation.nii.gz"
+        nib.save(parc.image, str(img_path))
+        labels_path = work_dir / "parcellation_labels.txt"
+        labels_path.write_text(
+            "\n".join(f"{idx} {label}" for idx, label in sorted(parc.labels.items())) + "\n"
+        )
+        return img_path, labels_path, parc.metadata.space, float(parc.metadata.resolution)
+
+    if len(spec) == 3:
+        nifti, labels, space = spec
+        nifti_path = Path(nifti)
+        if not nifti_path.exists():
+            raise RefmapError(f"--parcellation NIFTI not found: {nifti_path}")
+        labels_path = Path(labels)
+        if not labels_path.exists():
+            raise RefmapError(f"--parcellation LABELS not found: {labels_path}")
+        img = nib.load(str(nifti_path))
+        voxel_sizes = np.sqrt(np.sum(np.asarray(img.affine)[:3, :3] ** 2, axis=0))
+        resolution = float(np.mean(voxel_sizes))
+        return nifti_path, labels_path, space, resolution
+
+    raise RefmapError(
+        "--parcellation expects either a single bundled atlas name, or three "
+        f"values NIFTI LABELS SPACE (got {len(spec)} values: {spec!r})."
+    )
+
+
+# ----------------------------------------------------------------------
+# Set building
+# ----------------------------------------------------------------------
+
+
+def _build_set(
+    source: str,
+    kind: str,
+    *,
+    name: str,
+    zscore: bool,
+    parcellation: tuple[Path, Path, str, float] | None,
+    space_override: str | None,
+    verbose: bool,
+) -> ReferenceMapSet:
+    if kind == "table":
+        if parcellation is None:
+            raise RefmapError(
+                "--parcellation is required when a --reference-maps source is a "
+                f"ROI table (*.tsv): '{source}'."
+            )
+        parc_img, parc_labels, space, resolution = parcellation
+        return build_set_from_roi_table(
+            source,
+            parcellation_img=parc_img,
+            parcellation_labels=parc_labels,
+            name=name,
+            space=space,
+            resolution=resolution,
+            domain="custom",
+            zscore=zscore,
+        )
+
+    if kind == "dir":
+        refset = build_reference_set(source, name=name, domain="custom", zscore=zscore)
+        if space_override and space_override != refset.space:
+            raise RefmapError(
+                f"Reference-map source '{source}' resolved to space "
+                f"'{refset.space}', which does not match --space {space_override!r}."
+            )
+        return refset
+
+    # bundled
+    cache_dir = default_bundled_cache_dir(name)
+    if verbose:
+        print(f"[prepare fp] ensuring bundled set '{name}' is downloaded to {cache_dir} ...")
+    ensure_nt_collection(cache_dir)
+    return build_reference_set(cache_dir, name=name, domain="neurotransmitter", zscore=zscore)
+
+
+# ----------------------------------------------------------------------
+# Product building (overwrite-aware filtering)
+# ----------------------------------------------------------------------
+
+
+def _build_product_filtered(
+    sets: list[ReferenceMapSet],
+    output_dir: Path,
+    overwrite: bool,
+    *,
+    product_filename: str,
+    build_fn,
+    label: str,
+) -> None:
+    """Build a product for *sets*, skipping (with a note) any already built.
+
+    Per the all-or-nothing note in the design: rather than failing the whole
+    build because ONE set's product already exists, the set list actually
+    passed to *build_fn* is filtered down to only the sets missing that
+    product (unless *overwrite*, which rebuilds everything).
+    """
+    if overwrite:
+        to_build = sets
+        skipped: list[ReferenceMapSet] = []
+    else:
+        to_build = []
+        skipped = []
+        for s in sets:
+            path = output_dir / "sets" / s.name / product_filename
+            (skipped if path.exists() else to_build).append(s)
+
+    for s in skipped:
+        print(
+            f"[prepare fp] {label} product for set '{s.name}' already exists; "
+            "skipping (use --overwrite to rebuild)."
+        )
+
+    if not to_build:
+        if skipped:
+            print(f"[prepare fp] all {label} products already exist; nothing to build.")
+        return
+
+    build_fn(to_build)
+
+
+# ----------------------------------------------------------------------
+# CLI entry point
+# ----------------------------------------------------------------------
+
+
+def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
+    """Entry point for ``lacuna prepare fp``."""
+    verbose = getattr(args, "verbose_count", 0) > 0
+    try:
+        sources = list(getattr(args, "reference_maps", None) or [])
+        if not sources:
+            raise RefmapError("--reference-maps is required (at least one source).")
+
+        classified = [(src, _classify_source(src)) for src in sources]
+        names = [_default_name(src, kind) for src, kind in classified]
+        _check_name_collisions(names)
+
+        zscore = not getattr(args, "no_zscore", False)
+        overwrite = getattr(args, "overwrite", False)
+        space_override = getattr(args, "space", None)
+        output_dir = Path(args.output)
+
+        parcellation_spec = getattr(args, "parcellation", None)
+        table_present = any(kind == "table" for _, kind in classified)
+        if table_present and not parcellation_spec:
+            raise RefmapError(
+                "--parcellation is required when a --reference-maps source is a "
+                "ROI table (*.tsv)."
+            )
+
+        sets: list[ReferenceMapSet] = []
+        with tempfile.TemporaryDirectory(prefix="lacuna_fp_parcellation_") as tmp:
+            parcellation = None
+            if parcellation_spec:
+                parcellation = _resolve_parcellation(parcellation_spec, work_dir=Path(tmp))
+
+            for (source, kind), name in zip(classified, names, strict=True):
+                set_dir = output_dir / "sets" / name
+                if (set_dir / PROVENANCE_FILENAME).exists() and not overwrite:
+                    print(
+                        f"[prepare fp] set '{name}' already exists at {set_dir}; "
+                        "skipping build (use --overwrite to rebuild)."
+                    )
+                    sets.append(load_set(set_dir))
+                    continue
+
+                refset = _build_set(
+                    source,
+                    kind,
+                    name=name,
+                    zscore=zscore,
+                    parcellation=parcellation,
+                    space_override=space_override,
+                    verbose=verbose,
+                )
+                save_set(refset, set_dir)
+                if verbose:
+                    print(
+                        f"[prepare fp] built set '{name}' "
+                        f"({len(refset.targets)} targets) -> {set_dir}"
+                    )
+                sets.append(refset)
+
+        connectome_path = getattr(args, "connectome_path", None)
+        if connectome_path:
+            _build_product_filtered(
+                sets,
+                output_dir,
+                overwrite,
+                product_filename=FUNCTIONAL_PRODUCT_FILENAME,
+                build_fn=lambda subset: build_functional_product(
+                    subset,
+                    connectome_path=connectome_path,
+                    output_dir=output_dir,
+                    overwrite=overwrite,
+                    verbose=verbose,
+                ),
+                label="functional",
+            )
+
+        tractogram_path = getattr(args, "tractogram_path", None)
+        if tractogram_path:
+            _build_product_filtered(
+                sets,
+                output_dir,
+                overwrite,
+                product_filename=STRUCTURAL_PRODUCT_FILENAME,
+                build_fn=lambda subset: build_structural_product(
+                    subset,
+                    tractogram_path=tractogram_path,
+                    output_dir=output_dir,
+                    overwrite=overwrite,
+                ),
+                label="structural",
+            )
+    except _CAUGHT_ERRORS as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+
+    return 0

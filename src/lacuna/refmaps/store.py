@@ -1,9 +1,10 @@
 """Reference-map set lifecycle: build, save, and load.
 
 Builds a neurotransmitter ReferenceMapSet from the curated representative
-PET maps fetched via `lacuna fetch ntatlas`. One map per target (no
-averaging across publications); maps are z-scored by default and grouped
-by neurotransmitter system in metadata.
+PET maps downloaded via `lacuna prepare fp --reference-maps nt`
+(:func:`lacuna.refmaps.bundled.ensure_nt_collection`). One map per target
+(no averaging across publications); maps are z-scored by default and
+grouped by neurotransmitter system in metadata.
 
 Persistence deviates from the ``010-nt-mapping`` port source: that branch
 persisted sets via a shared ``lacuna.assets.envelope`` (AssetEnvelope)
@@ -55,7 +56,8 @@ def build_reference_set(
     ----------
     source_dir : Path
         Directory containing the NIfTI files downloaded by
-        ``lacuna fetch ntatlas``.
+        ``lacuna prepare fp --reference-maps nt``
+        (:func:`lacuna.refmaps.bundled.ensure_nt_collection`).
     name : str
         Set identity, e.g. ``"nt"``.
     domain : str
@@ -101,7 +103,8 @@ def build_reference_set(
     if not maps:
         raise RefmapError(
             f"No PET maps found in {source_dir}.\n"
-            f"Run 'lacuna fetch ntatlas --output-dir {source_dir}' first."
+            "Run 'lacuna prepare fp --reference-maps nt --output <dir>' to download "
+            "and build the bundled collection first."
         )
 
     voxel_sizes = np.sqrt(np.sum(reference_affine[:3, :3] ** 2, axis=0))
