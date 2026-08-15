@@ -1,10 +1,15 @@
 """Reference-map set lifecycle: build, save, and load.
 
-Builds a neurotransmitter ReferenceMapSet from the curated representative
-PET maps downloaded via `lacuna prepare fp --reference-maps nt`
-(:func:`lacuna.refmaps.bundled.ensure_nt_collection`). One map per target
-(no averaging across publications); maps are z-scored by default and
-grouped by neurotransmitter system in metadata.
+``build_reference_set`` builds a :class:`~lacuna.refmaps.types.ReferenceMapSet`
+from a directory of NIfTI maps -- the design spec's "directory of NIfTIs"
+source: every ``*.nii``/``*.nii.gz`` file becomes one target, named from its
+filename. Files matching the bundled NiSpace-data NT PET collection's naming
+convention (downloaded via `lacuna prepare fp --reference-maps nt`,
+:func:`lacuna.refmaps.bundled.ensure_nt_collection`) additionally get their
+map_id-based target name (e.g. "D1") plus system-grouping metadata -- the
+bundled ``nt`` set is this generic path applied to that one directory shape,
+not a separate code path. Maps are z-scored by default (excluding zero
+voxels).
 
 Persistence deviates from the ``010-nt-mapping`` port source: that branch
 persisted sets via a shared ``lacuna.assets.envelope`` (AssetEnvelope)
@@ -17,7 +22,6 @@ a deliberate scope reduction, not an oversight — see the Task 0 report.
 from __future__ import annotations
 
 import json
-import logging
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,12 +34,75 @@ from lacuna.data.ntatlas import load_collection, parse_target
 from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.types import ReferenceMapSet
 
-logger = logging.getLogger(__name__)
-
 PROVENANCE_FILENAME = "provenance.json"
 SCHEMA_VERSION = 1
 
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9_.+-]")
+_SPACE_ENTITY_RE = re.compile(r"space-([A-Za-z0-9]+)")
+_NT_MAP_FILENAME_TEMPLATE = "{map_id}_space-MNI152NLin6Asym_desc-proc.nii.gz"
+
+
+def _nt_convention_lookup() -> dict[str, str]:
+    """filename -> map_id for every map in the bundled NT collection."""
+    coll = load_collection()
+    return {
+        _NT_MAP_FILENAME_TEMPLATE.format(map_id=map_id): map_id
+        for ids in coll["systems"].values()
+        for map_id in ids
+    }
+
+
+def _strip_nifti_suffix(filename: str) -> str:
+    """Filename stem with a trailing '.nii.gz' or '.nii' removed."""
+    if filename.endswith(".nii.gz"):
+        return filename[: -len(".nii.gz")]
+    if filename.endswith(".nii"):
+        return filename[: -len(".nii")]
+    return filename
+
+
+def _resolve_space(nifti_paths: list[Path], source_dir: Path, space_override: str | None) -> str:
+    """Detect (or validate) the coordinate space for a directory of maps.
+
+    If every filename carries a parseable BIDS ``space-<X>`` entity and
+    they all agree, that space is used (and must match *space_override* if
+    one was also given). Otherwise *space_override* is required.
+
+    Raises
+    ------
+    RefmapError
+        On inconsistent ``space-<X>`` entities, a mismatch against
+        *space_override*, or an undetectable space with no override.
+    """
+    detected: dict[str, str] = {}
+    for path in nifti_paths:
+        match = _SPACE_ENTITY_RE.search(path.name)
+        if match:
+            detected[path.name] = match.group(1)
+
+    if len(detected) == len(nifti_paths):
+        values = set(detected.values())
+        if len(values) > 1:
+            raise RefmapError(
+                f"Inconsistent 'space-<X>' entities across reference maps in "
+                f"{source_dir}: {detected}."
+            )
+        space_from_names = next(iter(values))
+        if space_override and space_override != space_from_names:
+            raise RefmapError(
+                f"--space {space_override!r} does not match the space entity "
+                f"'{space_from_names}' detected from filenames in {source_dir}."
+            )
+        return space_from_names
+
+    if space_override:
+        return space_override
+
+    undetected = sorted(p.name for p in nifti_paths if p.name not in detected)
+    raise RefmapError(
+        f"Cannot determine coordinate space for reference map(s) in {source_dir}: "
+        f"no 'space-<X>' entity in {', '.join(undetected)}. Pass --space explicitly."
+    )
 
 
 def build_reference_set(
@@ -44,20 +111,28 @@ def build_reference_set(
     name: str,
     domain: str = "custom",
     zscore: bool = True,
+    space: str | None = None,
 ) -> ReferenceMapSet:
-    """Build a reference-map set from the bundled representative PET maps.
+    """Build a reference-map set from a directory of NIfTI maps.
 
-    Loads the bundled NiSpace-data collection (one recommended map per
-    target) and, by default, z-scores each map (excluding zero voxels).
-    System grouping (Dopamine: [D1, D23, ...]) and target -> map_id
-    traceability are preserved in the set's metadata.
+    Generic ingestion (design spec source #2, "directory of NIfTIs"): every
+    ``*.nii``/``*.nii.gz`` file directly under *source_dir* becomes one
+    target map, named from its filename (extension stripped). Files that
+    additionally match the bundled NiSpace-data NT PET collection's naming
+    convention (``<map_id>_space-MNI152NLin6Asym_desc-proc.nii.gz``) get the
+    collection's map_id-based target name (e.g. "D1") plus system-grouping
+    and target -> map_id traceability metadata; this is how the bundled
+    ``nt`` set (downloaded via ``lacuna prepare fp --reference-maps nt``,
+    :func:`lacuna.refmaps.bundled.ensure_nt_collection`) is built, and it
+    composes with arbitrary other files in the same directory.
+
+    All maps are, by default, z-scored (excluding zero voxels) and must
+    share one grid (shape + affine); a mismatched grid raises.
 
     Parameters
     ----------
     source_dir : Path
-        Directory containing the NIfTI files downloaded by
-        ``lacuna prepare fp --reference-maps nt``
-        (:func:`lacuna.refmaps.bundled.ensure_nt_collection`).
+        Directory of NIfTI maps.
     name : str
         Set identity, e.g. ``"nt"``.
     domain : str
@@ -66,72 +141,109 @@ def build_reference_set(
     zscore : bool
         Whether to z-score each map (excluding zero voxels). Defaults to
         ``True`` per the reference-map normalization spec.
+    space : str, optional
+        Coordinate space to record on the set. If every map's filename
+        carries a parseable, mutually-consistent ``space-<X>`` BIDS entity,
+        that value is used automatically and validated against *space* if
+        both are present; otherwise *space* is required.
 
     Returns
     -------
     ReferenceMapSet
-        Set keyed by target (e.g. "D1", "5HT1a").
+        Set keyed by target (e.g. "D1", "5HT1a", or a plain filename stem).
 
     Raises
     ------
     RefmapError
-        If no PET maps are found in *source_dir*.
+        If no NIfTI maps are found in *source_dir*, maps do not share a
+        common grid, two files resolve to the same target name, or the
+        coordinate space cannot be determined (see *space*).
     """
     source_dir = Path(source_dir)
-    coll = load_collection()
+    nifti_paths = sorted(
+        set(source_dir.glob("*.nii.gz")) | set(source_dir.glob("*.nii")),
+        key=lambda p: p.name,
+    )
+    if not nifti_paths:
+        raise RefmapError(
+            f"No PET maps found in {source_dir} (directory contains no "
+            "*.nii/*.nii.gz files).\n"
+            "Run 'lacuna prepare fp --reference-maps nt --output <dir>' to download "
+            "and build the bundled NT collection, or point --reference-maps at a "
+            "directory of NIfTI maps."
+        )
+
+    resolved_space = _resolve_space(nifti_paths, source_dir, space)
+    nt_lookup = _nt_convention_lookup()
 
     maps: dict[str, nib.Nifti1Image] = {}
     target_to_map_id: dict[str, str] = {}
     reference_affine: np.ndarray | None = None
+    reference_shape: tuple[int, ...] | None = None
 
-    for map_id in (mid for ids in coll["systems"].values() for mid in ids):
-        path = source_dir / f"{map_id}_space-MNI152NLin6Asym_desc-proc.nii.gz"
-        if not path.exists():
-            logger.warning("Missing PET map, skipping: %s", path.name)
-            continue
-
+    for path in nifti_paths:
         img = nib.load(str(path))
         if reference_affine is None:
             reference_affine = img.affine
+            reference_shape = img.shape
+        elif img.shape != reference_shape or not np.allclose(
+            img.affine, reference_affine, atol=1e-3
+        ):
+            raise RefmapError(
+                f"Reference maps in {source_dir} do not share a common grid: "
+                f"'{path.name}' has shape {img.shape} but expected "
+                f"{reference_shape} (the first map's grid, from "
+                f"'{nifti_paths[0].name}'). All maps in a set must share "
+                "shape and affine."
+            )
 
         raw = img.get_fdata()
         processed = _zscore_excluding_zeros(raw) if zscore else raw
-        target = parse_target(map_id)
-        maps[target] = nib.Nifti1Image(processed.astype(np.float32), reference_affine)
-        target_to_map_id[target] = map_id
 
-    if not maps:
-        raise RefmapError(
-            f"No PET maps found in {source_dir}.\n"
-            "Run 'lacuna prepare fp --reference-maps nt --output <dir>' to download "
-            "and build the bundled collection first."
-        )
+        map_id = nt_lookup.get(path.name)
+        if map_id is not None:
+            target = parse_target(map_id)
+            target_to_map_id[target] = map_id
+        else:
+            target = _strip_nifti_suffix(path.name)
+
+        if target in maps:
+            raise RefmapError(
+                f"Duplicate target '{target}' in {source_dir} (from "
+                f"'{path.name}'); target names are derived from filenames "
+                "and must be unique."
+            )
+        maps[target] = nib.Nifti1Image(processed.astype(np.float32), reference_affine)
 
     voxel_sizes = np.sqrt(np.sum(reference_affine[:3, :3] ** 2, axis=0))
     resolution = float(np.mean(voxel_sizes))
 
-    loaded = set(maps)
-    systems_by_target = {
-        system: [t for t in (parse_target(mid) for mid in mids) if t in loaded]
-        for system, mids in coll["systems"].items()
+    metadata: dict = {
+        "zscored": zscore,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "source": {"type": "dir", "path": str(source_dir), "parcellation": None},
     }
-    systems_by_target = {s: ts for s, ts in systems_by_target.items() if ts}
+    if target_to_map_id:
+        coll = load_collection()
+        loaded = set(target_to_map_id)
+        systems_by_target = {
+            system: [t for t in (parse_target(mid) for mid in mids) if t in loaded]
+            for system, mids in coll["systems"].items()
+        }
+        systems_by_target = {s: ts for s, ts in systems_by_target.items() if ts}
+
+        metadata["nispace_commit"] = coll["nispace_commit"]
+        metadata["collection"] = coll["collection_name"]
+        metadata["systems"] = systems_by_target
+        metadata["target_to_map_id"] = target_to_map_id
 
     return ReferenceMapSet(
         name=name,
         maps=maps,
-        space="MNI152NLin6Asym",
+        space=resolved_space,
         resolution=resolution,
         domain=domain,
-        metadata={
-            "nispace_commit": coll["nispace_commit"],
-            "collection": coll["collection_name"],
-            "systems": systems_by_target,
-            "target_to_map_id": target_to_map_id,
-            "zscored": zscore,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "source": {"type": "dir", "path": str(source_dir), "parcellation": None},
-        },
+        metadata=metadata,
     )
 
 

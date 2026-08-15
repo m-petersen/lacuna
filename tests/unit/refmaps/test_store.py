@@ -186,6 +186,136 @@ class TestBuildReferenceSet:
 
 
 # ---------------------------------------------------------------------------
+# build_reference_set: generic "directory of NIfTIs" ingestion
+# (design spec source #2 -- filename -> target name, not just the bundled
+# NT collection's map_id convention).
+# ---------------------------------------------------------------------------
+
+
+def _write_plain_map(
+    src: Path,
+    filename: str,
+    shape: tuple[int, int, int] = (6, 6, 6),
+    affine: np.ndarray | None = None,
+) -> Path:
+    """Write a synthetic NIfTI with an arbitrary filename (no NT convention)."""
+    if affine is None:
+        affine = np.eye(4) * 2
+        affine[3, 3] = 1
+    rng = np.random.default_rng(hash(filename) % 2**32)
+    data = rng.random(shape).astype(np.float32) + 0.1
+    out = src / filename
+    nib.save(nib.Nifti1Image(data, affine), str(out))
+    return out
+
+
+class TestGenericDirectoryIngestion:
+    def test_plain_filenames_become_targets_with_explicit_space(self, tmp_path):
+        _write_plain_map(tmp_path, "dopamine.nii.gz")
+        _write_plain_map(tmp_path, "serotonin.nii.gz")
+
+        refset = build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
+
+        assert set(refset.targets) == {"dopamine", "serotonin"}
+        assert refset.space == "MNI152NLin6Asym"
+
+    def test_plain_filenames_without_space_raises_mentioning_flag(self, tmp_path):
+        _write_plain_map(tmp_path, "dopamine.nii.gz")
+        _write_plain_map(tmp_path, "serotonin.nii.gz")
+
+        with pytest.raises(RefmapError, match="--space"):
+            build_reference_set(tmp_path, name="custom")
+
+    def test_space_entity_in_filenames_detected_automatically(self, tmp_path):
+        _write_plain_map(tmp_path, "dopamine_space-MNI152NLin2009cAsym.nii.gz")
+        _write_plain_map(tmp_path, "serotonin_space-MNI152NLin2009cAsym.nii.gz")
+
+        refset = build_reference_set(tmp_path, name="custom")
+
+        assert refset.space == "MNI152NLin2009cAsym"
+        assert set(refset.targets) == {
+            "dopamine_space-MNI152NLin2009cAsym",
+            "serotonin_space-MNI152NLin2009cAsym",
+        }
+
+    def test_inconsistent_space_entities_raise(self, tmp_path):
+        _write_plain_map(tmp_path, "dopamine_space-MNI152NLin6Asym.nii.gz")
+        _write_plain_map(tmp_path, "serotonin_space-MNI152NLin2009cAsym.nii.gz")
+
+        with pytest.raises(RefmapError, match="Inconsistent"):
+            build_reference_set(tmp_path, name="custom")
+
+    def test_space_override_must_match_detected_space(self, tmp_path):
+        _write_plain_map(tmp_path, "dopamine_space-MNI152NLin6Asym.nii.gz")
+
+        with pytest.raises(RefmapError, match="does not match"):
+            build_reference_set(tmp_path, name="custom", space="MNI152NLin2009cAsym")
+
+    def test_partial_space_entities_still_require_override(self, tmp_path):
+        """Only SOME filenames carrying a space entity is not enough."""
+        _write_plain_map(tmp_path, "dopamine_space-MNI152NLin6Asym.nii.gz")
+        _write_plain_map(tmp_path, "serotonin.nii.gz")
+
+        with pytest.raises(RefmapError, match="--space"):
+            build_reference_set(tmp_path, name="custom")
+
+        # But an explicit override resolves it.
+        refset = build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
+        assert refset.space == "MNI152NLin6Asym"
+
+    def test_mixed_grid_raises(self, tmp_path):
+        _write_plain_map(tmp_path, "dopamine.nii.gz", shape=(6, 6, 6))
+        _write_plain_map(tmp_path, "serotonin.nii.gz", shape=(8, 8, 8))
+
+        with pytest.raises(RefmapError, match="common grid"):
+            build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
+
+    def test_mixed_affine_raises(self, tmp_path):
+        affine_a = np.eye(4) * 2
+        affine_a[3, 3] = 1
+        affine_b = np.eye(4) * 3
+        affine_b[3, 3] = 1
+        _write_plain_map(tmp_path, "dopamine.nii.gz", affine=affine_a)
+        _write_plain_map(tmp_path, "serotonin.nii.gz", affine=affine_b)
+
+        with pytest.raises(RefmapError, match="common grid"):
+            build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
+
+    def test_duplicate_target_from_nii_and_nii_gz_raises(self, tmp_path):
+        _write_plain_map(tmp_path, "dopamine.nii.gz")
+        _write_plain_map(tmp_path, "dopamine.nii")
+
+        with pytest.raises(RefmapError, match="Duplicate target"):
+            build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
+
+    def test_mixed_nt_convention_and_generic_files_in_one_dir(self, tmp_path):
+        """NT-convention files keep map_id-based naming; others use filenames.
+
+        'custom_marker.nii.gz' carries no 'space-<X>' entity, so -- per the
+        all-filenames-must-agree auto-detection rule -- this mixed directory
+        still needs an explicit --space (the NT-convention file's own
+        embedded 'space-MNI152NLin6Asym' is not treated specially here).
+        """
+        coll = load_collection()
+        d1_map_id = next(mid for mid in coll["systems"]["Dopamine"] if mid.startswith("target-D1_"))
+        _write_map(tmp_path, d1_map_id)
+        _write_plain_map(tmp_path, "custom_marker.nii.gz", shape=(10, 12, 10))
+
+        refset = build_reference_set(tmp_path, name="mixed", space="MNI152NLin6Asym")
+
+        assert set(refset.targets) == {"D1", "custom_marker"}
+        assert refset.metadata["target_to_map_id"] == {"D1": d1_map_id}
+        assert refset.space == "MNI152NLin6Asym"
+
+    def test_no_zscore_generic_dir(self, tmp_path):
+        _write_plain_map(tmp_path, "dopamine.nii.gz")
+        refset = build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym", zscore=False)
+        data = np.asarray(refset.get_map("dopamine").dataobj)
+        nonzero = data[data != 0]
+        assert not np.isclose(nonzero.mean(), 0.0, atol=1e-4)
+
+
+# ---------------------------------------------------------------------------
 # save_set / load_set roundtrip
 # ---------------------------------------------------------------------------
 

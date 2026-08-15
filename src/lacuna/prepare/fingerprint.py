@@ -173,13 +173,13 @@ def _build_set(
         )
 
     if kind == "dir":
-        refset = build_reference_set(source, name=name, domain="custom", zscore=zscore)
-        if space_override and space_override != refset.space:
-            raise RefmapError(
-                f"Reference-map source '{source}' resolved to space "
-                f"'{refset.space}', which does not match --space {space_override!r}."
-            )
-        return refset
+        # Space is detected from a 'space-<X>' filename entity when every
+        # map carries a consistent one; otherwise build_reference_set
+        # requires (and validates against) space_override itself, raising
+        # a RefmapError naming --space when neither is available.
+        return build_reference_set(
+            source, name=name, domain="custom", zscore=zscore, space=space_override
+        )
 
     # bundled
     cache_dir = default_bundled_cache_dir(name)

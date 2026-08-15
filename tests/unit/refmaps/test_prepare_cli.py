@@ -53,6 +53,25 @@ def dir_source(tmp_path):
     return src
 
 
+def _write_generic_map(src: Path, filename: str, shape=(6, 6, 6)) -> None:
+    """A plain-named map with no NT convention and no 'space-<X>' entity."""
+    affine = np.eye(4) * 2
+    affine[3, 3] = 1
+    rng = np.random.default_rng(hash(filename) % 2**32)
+    data = rng.random(shape).astype(np.float32) + 0.1
+    nib.save(nib.Nifti1Image(data, affine), str(src / filename))
+
+
+@pytest.fixture
+def generic_dir_source(tmp_path):
+    """A directory of plain-named maps with no detectable coordinate space."""
+    src = tmp_path / "generic_maps"
+    src.mkdir()
+    _write_generic_map(src, "dopamine.nii.gz")
+    _write_generic_map(src, "serotonin.nii.gz")
+    return src
+
+
 @pytest.fixture
 def custom_parcellation(tmp_path):
     data = np.zeros((4, 4, 4), dtype="int16")
@@ -194,6 +213,32 @@ class TestBaseSets:
         assert (set_dir / PROVENANCE_FILENAME).exists()
         assert not (set_dir / FUNCTIONAL_PRODUCT_FILENAME).exists()
         assert not (set_dir / STRUCTURAL_PRODUCT_FILENAME).exists()
+
+    def test_generic_dir_source_requires_space(self, generic_dir_source, tmp_path, capsys):
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=[str(generic_dir_source)], output=out)
+        )
+        assert rc == 1
+        assert "--space" in capsys.readouterr().err
+        assert not (out / "sets" / generic_dir_source.name / PROVENANCE_FILENAME).exists()
+
+    def test_generic_dir_source_with_space_builds_plain_target_names(
+        self, generic_dir_source, tmp_path
+    ):
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(
+                reference_maps=[str(generic_dir_source)],
+                output=out,
+                space="MNI152NLin6Asym",
+            )
+        )
+        assert rc == 0
+        set_dir = out / "sets" / generic_dir_source.name
+        loaded = load_set(set_dir)
+        assert set(loaded.targets) == {"dopamine", "serotonin"}
+        assert loaded.space == "MNI152NLin6Asym"
 
     def test_table_source_without_parcellation_errors(self, table_source, tmp_path, capsys):
         out = tmp_path / "out"

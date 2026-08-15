@@ -1057,8 +1057,9 @@ def _add_prepare_fp_args(p) -> None:
         choices=["MNI152NLin6Asym", "MNI152NLin2009cAsym"],
         metavar="SPACE",
         help=(
-            "Coordinate space of directory reference-map sources, if it cannot "
-            "be validated automatically."
+            "Coordinate space of directory reference-map sources. Required "
+            "when it cannot be detected from a shared 'space-<X>' filename "
+            "entity across every map in the directory."
         ),
     )
 
