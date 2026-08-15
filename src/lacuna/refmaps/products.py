@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -263,6 +264,91 @@ def _refset_matrix_on_grid(
     return np.vstack(rows)
 
 
+def _check_stage1_collinearity(
+    set_name: str, refset_matrix: np.ndarray, stage1_mask: np.ndarray
+) -> None:
+    """Warn on high collinearity; hard-fail on a rank-deficient stage-1 design.
+
+    Ported from the 010-nt-mapping branch's inline collinearity check in
+    ``compute_ace_atlas`` (``git show 010-nt-mapping:src/lacuna/atlas/ace.py``),
+    which warned when the regressor condition number exceeded 1000.
+
+    This matters more here than in the NT branch: ROI-painted sets have a
+    voxel-matrix rank bounded by the number of distinct parcels (every
+    target column is piecewise-constant over the same partition of voxels),
+    so a table with more target columns than parcels is *guaranteed*
+    rank-deficient -- ``lstsq`` would silently return a minimum-norm
+    solution with no meaningful per-target interpretation. That case is a
+    hard failure, not a warning.
+
+    Parameters
+    ----------
+    set_name : str
+        Named in the warning/error for actionability.
+    refset_matrix : np.ndarray
+        Shape ``(n_targets, n_voxels)``.
+    stage1_mask : np.ndarray
+        Boolean, shape ``(n_voxels,)``.
+
+    Raises
+    ------
+    RefmapError
+        If the stage-1 design matrix is exactly rank-deficient
+        (``matrix_rank < n_targets``).
+    """
+    x_check = refset_matrix[:, stage1_mask].T  # (n_vox_s1, n_targets)
+    n_targets = x_check.shape[1]
+
+    rank = int(np.linalg.matrix_rank(x_check))
+    if rank < n_targets:
+        raise RefmapError(
+            f"Set '{set_name}': stage-1 regressor matrix is rank-deficient "
+            f"(rank {rank} < {n_targets} targets) within the connectome mask. "
+            "This happens when target maps are exact linear combinations of "
+            "each other -- e.g. an ROI table with more targets than parcels. "
+            "Betas from a rank-deficient design are not meaningful; reduce "
+            "the target set or review map construction."
+        )
+
+    cond = float(np.linalg.cond(x_check.T @ x_check))
+    if cond > 1000:
+        logger.warning(
+            "Set '%s': high condition number (%.1f) in the stage-1 regressor "
+            "matrix. Consider reviewing target/map selection.",
+            set_name,
+            cond,
+        )
+
+
+def subject_key(batch_file: str | Path, index: int) -> str:
+    """The stable per-connectome-subject identity for one (batch file, position).
+
+    Single source of truth for the ``subject_keys`` contract documented in
+    the module docstring, shared by :func:`build_functional_product` and
+    (at run time) the functional fingerprint lens -- both must derive the
+    same key for the same connectome position, so this is the one place
+    that format string lives.
+    """
+    return f"{Path(batch_file).name}::{index}"
+
+
+def iter_connectome_subject_keys(connectome_path: str | Path) -> Iterator[str]:
+    """Yield ``subject_keys`` for *connectome_path* in prepare-pass order.
+
+    Reads only each batch file's ``timeseries`` shape (not the data itself),
+    so this is cheap to call independently of a full product build. The
+    run-time functional lens uses this to recompute the exact subject-key
+    sequence a :class:`FunctionalProduct` was built with, to validate its
+    own connectome iteration lines up before indexing into the product by
+    subject key.
+    """
+    for bf in list_connectome_batch_files(connectome_path):
+        with h5py.File(bf, "r") as hf:
+            n_subjects = hf["timeseries"].shape[0]
+        for i in range(n_subjects):
+            yield subject_key(bf, i)
+
+
 def _read_batch_timeseries(path: Path) -> np.ndarray:
     """Read the ``timeseries`` dataset of one connectome batch file.
 
@@ -330,9 +416,10 @@ def build_functional_product(
     Raises
     ------
     RefmapError
-        If *sets* is empty, has duplicate names, or a set's stage-1 mask
+        If *sets* is empty, has duplicate names, a set's stage-1 mask
         (intersection of nonzero voxels across its target maps, within the
-        connectome mask) is empty.
+        connectome mask) is empty, or a set's stage-1 regressor matrix is
+        exactly rank-deficient (see :func:`_check_stage1_collinearity`).
     FileExistsError
         If an output file exists and *overwrite* is False.
     """
@@ -364,6 +451,7 @@ def build_functional_product(
                 f"Set '{refset.name}': stage-1 mask is empty (no voxel is nonzero across "
                 "all target maps within the connectome mask)."
             )
+        _check_stage1_collinearity(refset.name, matrix, mask1)
         prepared.append({"refset": refset, "matrix": matrix, "mask1": mask1, "rows": []})
 
     subject_keys: list[str] = []
@@ -375,7 +463,7 @@ def build_functional_product(
         batch_ts = _read_batch_timeseries(bf)  # (n_subjects, n_timepoints, n_voxels)
         n_subjects = batch_ts.shape[0]
         for i in range(n_subjects):
-            subject_keys.append(f"{bf.name}::{i}")
+            subject_keys.append(subject_key(bf, i))
             bold = batch_ts[i]  # (n_timepoints, n_voxels)
             for item in prepared:
                 ts = _stage1_timeseries(bold, item["matrix"], item["mask1"])

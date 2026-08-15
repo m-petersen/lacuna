@@ -115,6 +115,30 @@ class TestBuildFromRoiTable:
                 resolution=2.0,
             )
 
+    def test_negative_parcel_labels_raise(self, tmp_path):
+        data = np.zeros((4, 4, 4), dtype="int16")
+        data[0] = 1
+        data[1] = -2  # negative label would wrap the painting LUT
+        img = nib.Nifti1Image(data, np.diag([2.0, 2.0, 2.0, 1.0]))
+        nii = tmp_path / "parc.nii.gz"
+        nib.save(img, nii)
+        labels = tmp_path / "labels.txt"
+        labels.write_text("1 regionA\n-2 regionB\n")
+
+        table = tmp_path / "expr.tsv"
+        pd.DataFrame({"region": ["regionA", "regionB"], "G": [1.0, 2.0]}).to_csv(
+            table, sep="\t", index=False
+        )
+        with pytest.raises(RefmapError, match="negative"):
+            build_set_from_roi_table(
+                table,
+                parcellation_img=nii,
+                parcellation_labels=labels,
+                name="t",
+                space="MNI152NLin6Asym",
+                resolution=2.0,
+            )
+
     def test_large_label_table_paints_correctly(self, tmp_path):
         # Exercises the LUT painting path with many regions (AHBA-scale
         # performance path), not just the 3-region toy parcellation.
@@ -160,4 +184,10 @@ class TestReadLabels:
         labels = tmp_path / "labels.txt"
         labels.write_text("1 regionA\nX regionB\n")
         with pytest.raises(RefmapError, match="regionB"):
+            _read_labels(labels)
+
+    def test_duplicate_region_name_raises(self, tmp_path):
+        labels = tmp_path / "labels.txt"
+        labels.write_text("1 regionA\n2 regionB\n3 regionA\n")
+        with pytest.raises(RefmapError, match="regionA"):
             _read_labels(labels)

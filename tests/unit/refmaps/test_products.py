@@ -11,9 +11,12 @@ connectome batches" test in the repo.
 
 from __future__ import annotations
 
+import logging
+
 import h5py
 import nibabel as nib
 import numpy as np
+import pandas as pd
 import pytest
 from nibabel.streamlines import Tractogram
 
@@ -22,10 +25,13 @@ from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.products import (
     build_functional_product,
     build_structural_product,
+    iter_connectome_subject_keys,
     list_sets,
     load_functional_product,
     load_structural_product,
+    subject_key,
 )
+from lacuna.refmaps.roi import build_set_from_roi_table
 from lacuna.refmaps.types import ReferenceMapSet
 
 MASK_SHAPE = (4, 4, 4)
@@ -239,6 +245,72 @@ class TestFunctionalProduct:
         refset = _make_refset("allzero", {"Z": np.zeros(len(VOXEL_COORDS))})
         with pytest.raises(RefmapError):
             build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+
+    def test_warns_on_high_collinearity(self, fake_connectome, tmp_path, caplog):
+        # T2 is T1 plus a tiny perturbation: extremely collinear (huge
+        # condition number) but not exactly rank-deficient.
+        rng = np.random.default_rng(11)
+        n_vox = len(VOXEL_COORDS)
+        t1 = rng.standard_normal(n_vox)
+        t2 = t1 + 1e-8 * rng.standard_normal(n_vox)
+        refset = _make_refset("collinear", {"T1": t1, "T2": t2})
+
+        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
+            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("condition number" in m for m in messages)
+        assert any("collinear" in m for m in messages)
+
+    def test_rank_deficient_painted_set_raises(self, fake_connectome, tmp_path):
+        # A parcellation matching the connectome grid, split into 2 parcels
+        # over the 8 in-mask voxels (4 voxels each), painted with an ROI
+        # table that has MORE target columns (3) than parcels (2): every
+        # target column is then a linear combination of the same 2
+        # parcel-indicator vectors, so the stage-1 design is guaranteed
+        # rank-deficient (rank <= 2 < 3 targets).
+        parc_data = np.zeros(MASK_SHAPE, dtype="int16")
+        for i, (x, y, z) in enumerate(VOXEL_COORDS):
+            parc_data[x, y, z] = 1 if i < 4 else 2
+        parc_img = nib.Nifti1Image(parc_data, MASK_AFFINE)
+        parc_path = tmp_path / "parc.nii.gz"
+        nib.save(parc_img, parc_path)
+        labels_path = tmp_path / "labels.txt"
+        labels_path.write_text("1 parcelA\n2 parcelB\n")
+
+        table_path = tmp_path / "expr.tsv"
+        pd.DataFrame(
+            {
+                "region": ["parcelA", "parcelB"],
+                "T1": [1.0, 2.0],
+                "T2": [3.0, 4.0],
+                "T3": [5.0, 6.0],
+            }
+        ).to_csv(table_path, sep="\t", index=False)
+
+        refset = build_set_from_roi_table(
+            table_path,
+            parcellation_img=parc_path,
+            parcellation_labels=labels_path,
+            name="painted",
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+            zscore=False,
+        )
+
+        with pytest.raises(RefmapError, match="rank-deficient"):
+            build_functional_product(
+                [refset], connectome_path=fake_connectome, output_dir=tmp_path / "out"
+            )
+
+    def test_subject_keys_match_shared_helper(self, fake_connectome, small_refset, tmp_path):
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        prod = load_functional_product(tmp_path, small_refset.name)
+        assert list(iter_connectome_subject_keys(fake_connectome)) == prod.subject_keys
+
+    def test_subject_key_helper_format(self, tmp_path):
+        assert subject_key(tmp_path / "batch3.h5", 7) == "batch3.h5::7"
 
 
 class TestStructuralProduct:

@@ -20,6 +20,7 @@ from lacuna.refmaps.types import ReferenceMapSet
 def _read_labels(labels_path: str | Path) -> dict[str, int]:
     """Parse '<index> <name>' lines -> {name: index}."""
     mapping: dict[str, int] = {}
+    seen_at: dict[str, int] = {}
     for lineno, raw_line in enumerate(Path(labels_path).read_text().splitlines(), start=1):
         line = raw_line.strip()
         if not line:
@@ -38,7 +39,14 @@ def _read_labels(labels_path: str | Path) -> dict[str, int]:
                 f"Malformed label line {lineno} in {labels_path}: {raw_line!r} "
                 f"(index {idx!r} is not an integer)"
             ) from None
-        mapping[name.strip()] = index
+        name = name.strip()
+        if name in seen_at:
+            raise RefmapError(
+                f"Duplicate region name {name!r} in {labels_path}: lines "
+                f"{seen_at[name]} and {lineno}"
+            )
+        seen_at[name] = lineno
+        mapping[name] = index
     return mapping
 
 
@@ -91,6 +99,12 @@ def build_set_from_roi_table(
 
     parc = nib.load(parcellation_img)
     parc_data = np.asarray(parc.dataobj).astype(int)
+    if parc_data.size and int(parc_data.min()) < 0:
+        raise RefmapError(
+            f"Parcellation {parcellation_img} has negative label(s) "
+            f"(min={int(parc_data.min())}); negative labels would wrap the "
+            "painting lookup table."
+        )
     max_label = int(max(int(parc_data.max()) if parc_data.size else 0, max(label_map.values())))
 
     maps: dict[str, nib.Nifti1Image] = {}
