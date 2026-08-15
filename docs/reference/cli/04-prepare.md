@@ -2,10 +2,12 @@
 
 The `lacuna prepare` command precomputes the non-subject-specific data product a
 given analysis consumes. Targets are named after the analysis they prepare for
-(mirroring `lacuna run`). Currently the only target is `afnm`, which reduces a
-whole-brain functional connectome to a parcel-level N×N connectivity matrix — the
-`--matrix-path` input for
-[`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping).
+(mirroring `lacuna run`). There are two targets:
+
+| Target | Produces | Consumed by |
+|--------|----------|-------------|
+| `afnm` | A parcel-level N×N connectivity matrix | `--matrix-path` in [`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping) |
+| `ntf` | Normalized reference-map sets and their per-lens products | `--refmaps-dir` in [`lacuna run ntf`](05-run.md#lacuna-run-ntf-lesion-fingerprinting) |
 
 ## Synopsis
 
@@ -13,6 +15,8 @@ whole-brain functional connectome to a parcel-level N×N connectivity matrix —
 lacuna prepare afnm --connectome-path <PATH> \
                     (--parcel-atlases <ATLAS> [...] | --custom-parcellation ...) \
                     --output <DIR> [options]
+
+lacuna prepare ntf --reference-maps <SOURCE> [...] --output <DIR> [options]
 ```
 
 ## `lacuna prepare afnm`
@@ -62,6 +66,77 @@ The TSV uses parcel labels as both row index and column headers; the JSON sideca
 records the source connectome, atlas, and shape. `lacuna run afnm` consumes the
 `fcgroupz` matrix via `--matrix-path`.
 
+## `lacuna prepare ntf`
+
+Builds one or more named reference-map sets — bundled collections (e.g. the
+neurotransmitter PET collection), directories of NIfTI maps, or ROI tables painted onto
+a parcellation — normalizes them, and optionally precomputes the per-lens products
+[`lacuna run ntf`](05-run.md#lacuna-run-ntf-lesion-fingerprinting) consumes: a
+functional stage-1 reference-timeseries product (`--connectome-path`) and a structural
+per-streamline endpoint-value product (`--tractogram-path`).
+
+### Required arguments
+
+| Argument | Description |
+|----------|-------------|
+| `--reference-maps SOURCE` | A reference-map source: a bundled set name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). Repeatable to build several sets in one pass. The set name (bundled name / directory basename / table stem, or `--set-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
+| `--output DIR`, `-o DIR` | Output directory. Sets are written under `DIR/sets/<name>/`. |
+
+### Optional inputs
+
+| Option | Description |
+|--------|-------------|
+| `--set-name NAME` | Explicit name for the reference-map set built from the corresponding `--reference-maps` source, matched by position (one `--set-name` per `--reference-maps`, same order). Overrides the default name — required when that default isn't a plain alphanumeric slug. |
+| `--connectome-path PATH` | Whole-brain functional connectome (voxelwise HDF5 file or directory, from `lacuna fetch gsp1000`). When given, builds the stage-1 reference timeseries product for every set. |
+| `--tractogram-path PATH` | `.tck` tractogram (from `lacuna fetch dtor985`). When given, builds the per-streamline endpoint-value product for every set. |
+
+### Parcellation selection
+
+Required if any `--reference-maps` source is a `*.tsv` table.
+
+| Option | Description |
+|--------|-------------|
+| `--parcellation NAME` \| `NIFTI LABELS SPACE [...]` | A single bundled atlas name (e.g. `schaefer2018parcels400networks17`), or three values `NIFTI LABELS SPACE` for a custom parcellation. |
+| `--space SPACE` | Coordinate space of directory reference-map sources. Required when it cannot be detected from a shared `space-<X>` filename entity across every map in the directory. |
+
+### Other options
+
+| Option | Description |
+|--------|-------------|
+| `--normalize DOMAIN` | Normalization domain for every set built by this call (default: `common-support`). `common-support` z-scores each map over the intersection of all maps' nonzero supports (the domain the stage-1 regression uses); `own-support` z-scores each map over its own nonzero voxels; `none` leaves values as provided. Pass `none` for a ROI table whose values were already summarized from normalized maps — re-normalizing those over the parcellation footprint re-references every target. See [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#4-normalization-domain-and-why-common-support-is-the-default) for why `common-support` is the default. |
+| `--overwrite` | Overwrite existing sets/products instead of skipping them. |
+| `-v`, `--verbose` | Increase verbosity (`-v`=INFO, `-vv`=DEBUG). |
+
+### Examples
+
+```bash
+# Build the bundled neurotransmitter set, normalized set only
+lacuna prepare ntf --reference-maps nt --output /data/refmaps/
+
+# Build the bundled set plus a custom ROI-table set, with both per-lens products
+lacuna prepare ntf \
+    --reference-maps nt \
+    --reference-maps expression.tsv \
+    --parcellation schaefer2018parcels400networks17 \
+    --connectome-path ~/.cache/lacuna/gsp1000/ \
+    --tractogram-path ~/.cache/lacuna/dtor985/dtor985.tck \
+    --output /data/refmaps/
+```
+
+### Output
+
+```
+/data/refmaps/sets/<name>/
+├── provenance.json           # schema version, domain, space, targets, normalize, source
+├── <target>.nii.gz           # one normalized NIfTI per target
+├── functional_timeseries.h5  # stage-1 reference timeseries product (if --connectome-path given)
+└── structural_endpoints.h5   # per-streamline endpoint-value product (if --tractogram-path given)
+```
+
+`lacuna run ntf` consumes the whole `sets/` directory via `--refmaps-dir`.
+
 ## See also
 
 - [`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping) — consumes the matrix via `--matrix-path`
+- [`lacuna run ntf`](05-run.md#lacuna-run-ntf-lesion-fingerprinting) — consumes the reference-map sets via `--refmaps-dir`
+- [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md) — the experiments behind the `ntf` defaults

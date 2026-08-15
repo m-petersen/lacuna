@@ -16,6 +16,7 @@
     * [What is lesion network mapping?](explanation/01-lesion-network-mapping.md)
     * [Coordinate spaces](explanation/02-coordinate-spaces.md)
     * [System requirements & FAQ](explanation/03-requirements-and-faq.md)
+    * [Validating the fingerprint analysis](explanation/04-fingerprint-validation.md)
 * [Reference](reference/index.md)
     * [CLI](reference/cli/index.md)
         * [Tutorial](reference/cli/01-tutorial.md)

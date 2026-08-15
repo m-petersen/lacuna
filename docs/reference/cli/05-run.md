@@ -16,6 +16,7 @@ lacuna run <analysis> <bids_dir> <output_dir> [options]
 | `fnm` | `functionalnetworkmapping` | Voxel-level functional connectivity mapping |
 | `afnm` | `acceleratedfunctionalnetworkmapping` | Accelerated parcel-level functional network mapping (M @ C) |
 | `snm` | `structuralnetworkmapping` | White matter disconnection mapping |
+| `ntf` | `neurotransmitterfingerprinting` | Relate lesions to reference-map sets (focal/structural/functional lenses) |
 
 ## Shared Options
 
@@ -207,6 +208,64 @@ lacuna run snm /bids /output \
     --parcel-atlases schaefer2018parcels100networks7 \
     --compute-roi-disconnection \
     --nprocs 4
+```
+
+---
+
+## `lacuna run ntf` — Lesion Fingerprinting
+
+Relates a lesion to named reference-map sets (bundled neurotransmitter PET collection,
+custom NIfTI directories, or ROI tables painted onto a parcellation) through up to
+three lenses: focal overlap, structural streamline endpoints, and functional temporal
+regression against a normative connectome. Reference-map sets and their per-lens
+products must be prepared first with
+[`lacuna prepare ntf`](04-prepare.md#lacuna-prepare-ntf).
+
+!!! warning "Cross-lens magnitude is not comparable"
+    The three lenses agree on fingerprint *shape* (which targets rank high/low for a
+    given lesion) but their *magnitudes* are not comparable — the structural lens
+    shrinks as streamline count grows while the functional lens grows with seed SNR, so
+    the two are anti-correlated across lesions (rho -0.36 to -0.56). Standardize each
+    lens's fingerprint within lesion before combining lenses in downstream models. See
+    [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#5-how-the-three-lenses-relate-and-the-magnitude-incomparability-warning)
+    for the numbers behind this.
+
+### Fingerprint options
+
+| Option | Description |
+|--------|-------------|
+| `--refmaps-dir PATH` | **(required)** A `lacuna prepare ntf` output directory (contains `sets/<name>/`). |
+| `--reference-maps SET [...]` | Reference-map set names to score (default: all prepared sets). |
+| `--lenses LENS [...]` | Lenses to compute (`focal`, `structural`, `functional`). Default: auto-select per set from the products available under `--refmaps-dir`. |
+| `--connectome-path PATH` | HDF5 connectome (file or batch directory) for the functional lens. Must be the same connectome the functional product was prepared from. |
+| `--tractogram-path PATH` | Tractogram (`.tck`) for the structural lens. Must be the same tractogram the structural product was built from. |
+
+### Performance options
+
+| Option | Description |
+|--------|-------------|
+| `--nprocs N` | Number of parallel processes (-1 for all CPUs) |
+| `--batch-size N` | Number of subjects to process before writing outputs (-1 for all). Lower values produce incremental output and reduce peak memory. |
+
+### Examples
+
+```bash
+# Score every prepared set with its auto-selected lenses
+lacuna run ntf /bids /output --refmaps-dir /data/refmaps
+
+# Score only the 'nt' set, focal lens only
+lacuna run ntf /bids /output --refmaps-dir /data/refmaps \
+    --reference-maps nt --lenses focal
+
+# Structural lens, explicit tractogram
+lacuna run ntf /bids /output --refmaps-dir /data/refmaps \
+    --lenses structural --tractogram-path /path/to/tractogram.tck
+
+# All three lenses, both connectome and tractogram supplied
+lacuna run ntf /bids /output --refmaps-dir /data/refmaps \
+    --connectome-path ~/.cache/lacuna/gsp1000/ \
+    --tractogram-path ~/.cache/lacuna/dtor985/dtor985.tck \
+    --lenses focal structural functional
 ```
 
 ## Input Requirements

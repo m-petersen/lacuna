@@ -22,4 +22,12 @@ Background concepts and design decisions behind Lacuna.
 
     Supported platforms, disk space for connectomes, and common questions.
 
+-   [**Validating the fingerprint analysis**](04-fingerprint-validation.md)
+
+    ---
+
+    The validation experiments behind the fingerprint analysis's design choices —
+    joint regression, collinearity, ROI vs. voxel data, normalization, and how the
+    three lenses relate.
+
 </div>
