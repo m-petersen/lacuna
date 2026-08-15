@@ -1,0 +1,306 @@
+"""Tests for prepare-time products: stage-1 reference timeseries and
+per-streamline endpoint values.
+
+Fake connectome batches mimic the real HDF5 layout used by
+``lacuna.assets.connectomes.functional_io`` / ``lacuna.io.convert.gsp1000_to_hdf5``
+(``timeseries``, ``mask_indices``, ``mask_affine``, attr ``mask_shape``) --
+adapted from ``tests/unit/test_prepare_parcellate_functional.py``'s
+``_write_connectome`` fixture helper, the closest existing "prepare pass over
+connectome batches" test in the repo.
+"""
+
+from __future__ import annotations
+
+import h5py
+import nibabel as nib
+import numpy as np
+import pytest
+from nibabel.streamlines import Tractogram
+
+from lacuna.assets.connectomes.functional_io import list_connectome_batch_files
+from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.products import (
+    build_functional_product,
+    build_structural_product,
+    list_sets,
+    load_functional_product,
+    load_structural_product,
+)
+from lacuna.refmaps.types import ReferenceMapSet
+
+MASK_SHAPE = (4, 4, 4)
+MASK_AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
+# 8 in-mask voxels: a 2x2x2 corner block.
+VOXEL_COORDS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
+
+N_FAKE_SUBJECTS = 5
+T_FAKE = 15
+N_FAKE_STREAMLINES = 20
+
+
+def _write_connectome(path, timeseries, mask_indices, mask_affine, mask_shape):
+    with h5py.File(path, "w") as hf:
+        hf.create_dataset("timeseries", data=timeseries)
+        hf.create_dataset("mask_indices", data=mask_indices)
+        hf.create_dataset("mask_affine", data=mask_affine)
+        hf.attrs["mask_shape"] = np.asarray(mask_shape, dtype=np.int32)
+
+
+def _make_refset(name: str, targets: dict[str, np.ndarray]) -> ReferenceMapSet:
+    """Build a ReferenceMapSet on MASK_SHAPE/MASK_AFFINE with values at VOXEL_COORDS."""
+    maps = {}
+    for target, values in targets.items():
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        for (x, y, z), v in zip(VOXEL_COORDS, values, strict=True):
+            data[x, y, z] = v
+        maps[target] = nib.Nifti1Image(data, MASK_AFFINE)
+    return ReferenceMapSet(
+        name=name, maps=maps, space="MNI152NLin6Asym", resolution=2.0, domain="custom"
+    )
+
+
+@pytest.fixture
+def small_refset():
+    rng = np.random.default_rng(1)
+    n_vox = len(VOXEL_COORDS)
+    return _make_refset(
+        "small",
+        {
+            "T1": rng.standard_normal(n_vox),
+            "T2": rng.standard_normal(n_vox),
+        },
+    )
+
+
+@pytest.fixture
+def second_refset():
+    rng = np.random.default_rng(2)
+    n_vox = len(VOXEL_COORDS)
+    return _make_refset("second", {"T3": rng.standard_normal(n_vox)})
+
+
+@pytest.fixture
+def fake_connectome(tmp_path):
+    """Two batch files splitting N_FAKE_SUBJECTS subjects, mimicking real layout."""
+    rng = np.random.default_rng(0)
+    n_vox = len(VOXEL_COORDS)
+    mask_indices = np.array(VOXEL_COORDS).T  # (3, n_vox)
+
+    ts = rng.standard_normal((N_FAKE_SUBJECTS, T_FAKE, n_vox)).astype(np.float32)
+
+    conn_dir = tmp_path / "connectome"
+    conn_dir.mkdir()
+    # Split 5 subjects across two batch files: 3 + 2.
+    _write_connectome(conn_dir / "batch0.h5", ts[:3], mask_indices, MASK_AFFINE, MASK_SHAPE)
+    _write_connectome(conn_dir / "batch1.h5", ts[3:], mask_indices, MASK_AFFINE, MASK_SHAPE)
+    return conn_dir
+
+
+@pytest.fixture
+def tiny_tck(tmp_path):
+    """~20 straight-line streamlines living inside the refset grid's world extent."""
+    rng = np.random.default_rng(3)
+    streams = []
+    for _ in range(N_FAKE_STREAMLINES):
+        start = rng.uniform(0.5, 5.5, size=3)
+        end = rng.uniform(0.5, 5.5, size=3)
+        pts = np.linspace(start, end, num=5).astype(np.float32)
+        streams.append(pts)
+    path = tmp_path / "tiny.tck"
+    nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(path))
+    return path
+
+
+class TestFunctionalProduct:
+    def test_stage1_timeseries_shape_and_keys(self, fake_connectome, small_refset, tmp_path):
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        prod = load_functional_product(tmp_path, small_refset.name)
+        assert prod.timeseries.shape == (N_FAKE_SUBJECTS, T_FAKE, len(small_refset.targets))
+        assert list(prod.targets) == list(small_refset.targets)
+        assert len(prod.subject_keys) == N_FAKE_SUBJECTS
+        assert len(set(prod.subject_keys)) == N_FAKE_SUBJECTS  # all unique
+        # Positional identity spans both batch files.
+        assert prod.subject_keys[0] == "batch0.h5::0"
+        assert prod.subject_keys[3] == "batch1.h5::0"
+
+    def test_multiple_sets_one_pass(
+        self, fake_connectome, small_refset, second_refset, tmp_path, monkeypatch
+    ):
+        import lacuna.refmaps.products as products_mod
+
+        original = products_mod._read_batch_timeseries
+        calls = []
+
+        def counting_read(path):
+            calls.append(path)
+            return original(path)
+
+        monkeypatch.setattr(products_mod, "_read_batch_timeseries", counting_read)
+
+        build_functional_product(
+            [small_refset, second_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+
+        n_batches = len(list_connectome_batch_files(fake_connectome))
+        # One read per batch file, regardless of the number of sets.
+        assert len(calls) == n_batches
+
+    def test_set_independence(self, fake_connectome, small_refset, second_refset, tmp_path):
+        # Spec model-boundary rule: preparing set A alone vs. together with
+        # set B must yield IDENTICAL timeseries for A (sets are separate
+        # models).
+        out_a = tmp_path / "alone"
+        out_ab = tmp_path / "together"
+        build_functional_product([small_refset], connectome_path=fake_connectome, output_dir=out_a)
+        build_functional_product(
+            [small_refset, second_refset], connectome_path=fake_connectome, output_dir=out_ab
+        )
+        a1 = load_functional_product(out_a, small_refset.name).timeseries
+        a2 = load_functional_product(out_ab, small_refset.name).timeseries
+        np.testing.assert_allclose(a1, a2)
+
+    def test_planted_pattern_recovered(self, tmp_path):
+        rng = np.random.default_rng(7)
+        n_vox = len(VOXEL_COORDS)
+        mask_indices = np.array(VOXEL_COORDS).T
+
+        T = 100
+        known_ts = rng.standard_normal(T)
+        map_pattern = rng.standard_normal(n_vox)
+
+        refset = _make_refset("planted", {"T1": map_pattern})
+
+        noise = 0.05 * rng.standard_normal((T, n_vox))
+        bold = known_ts[:, None] * map_pattern[None, :] + noise  # (T, n_vox)
+
+        full_bold = np.zeros((1, T, n_vox), dtype=np.float32)
+        full_bold[0] = bold
+
+        conn_dir = tmp_path / "conn"
+        conn_dir.mkdir()
+        _write_connectome(conn_dir / "batch0.h5", full_bold, mask_indices, MASK_AFFINE, MASK_SHAPE)
+
+        out = tmp_path / "out"
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=out)
+        prod = load_functional_product(out, "planted")
+        stage1_ts = prod.timeseries[0, :, 0]
+
+        r = np.corrcoef(stage1_ts, known_ts)[0, 1]
+        assert abs(r) > 0.9
+
+    def test_resamples_mismatched_grid(self, fake_connectome, tmp_path):
+        # Refset on a different (finer) grid than the connectome mask; must
+        # be resampled onto the connectome grid rather than erroring.
+        fine_affine = np.diag([1.0, 1.0, 1.0, 1.0])
+        fine_shape = (8, 8, 8)
+        data = np.ones(fine_shape, dtype=np.float32)
+        refset = ReferenceMapSet(
+            name="fine",
+            maps={"F1": nib.Nifti1Image(data, fine_affine)},
+            space="MNI152NLin6Asym",
+            resolution=1.0,
+            domain="custom",
+        )
+        out = tmp_path / "out"
+        build_functional_product([refset], connectome_path=fake_connectome, output_dir=out)
+        prod = load_functional_product(out, "fine")
+        assert prod.timeseries.shape == (N_FAKE_SUBJECTS, T_FAKE, 1)
+        assert np.isfinite(prod.timeseries).all()
+
+    def test_empty_sets_raises(self, fake_connectome, tmp_path):
+        with pytest.raises(RefmapError):
+            build_functional_product([], connectome_path=fake_connectome, output_dir=tmp_path)
+
+    def test_duplicate_set_names_raises(self, fake_connectome, small_refset, tmp_path):
+        dup = _make_refset("small", {"T1": np.ones(len(VOXEL_COORDS))})
+        with pytest.raises(RefmapError):
+            build_functional_product(
+                [small_refset, dup], connectome_path=fake_connectome, output_dir=tmp_path
+            )
+
+    def test_overwrite_protection(self, fake_connectome, small_refset, tmp_path):
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        with pytest.raises(FileExistsError):
+            build_functional_product(
+                [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+            )
+        # overwrite=True succeeds
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path, overwrite=True
+        )
+
+    def test_empty_stage1_mask_raises(self, fake_connectome, tmp_path):
+        # A target with an all-zero map means the intersection-of-nonzero
+        # stage-1 mask is empty.
+        refset = _make_refset("allzero", {"Z": np.zeros(len(VOXEL_COORDS))})
+        with pytest.raises(RefmapError):
+            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+
+
+class TestStructuralProduct:
+    def test_endpoint_values_shape(self, small_refset, tiny_tck, tmp_path):
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path, small_refset.name)
+        assert prod.endpoint_values.shape == (N_FAKE_STREAMLINES, len(small_refset.targets))
+        assert prod.endpoints_start.shape == (N_FAKE_STREAMLINES, 3)
+        assert prod.endpoints_end.shape == (N_FAKE_STREAMLINES, 3)
+        assert list(prod.targets) == list(small_refset.targets)
+
+    def test_endpoint_values_are_mean_of_sampled_endpoints(self, small_refset, tiny_tck, tmp_path):
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path, small_refset.name)
+
+        t_idx = prod.targets.index("T1")
+        data = np.asarray(small_refset.get_map("T1").dataobj)
+        starts = prod.endpoints_start
+        ends = prod.endpoints_end
+        expected = (
+            data[starts[:, 0], starts[:, 1], starts[:, 2]]
+            + data[ends[:, 0], ends[:, 1], ends[:, 2]]
+        ) / 2.0
+        np.testing.assert_allclose(prod.endpoint_values[:, t_idx], expected, atol=1e-6)
+
+    def test_multiple_sets(self, small_refset, second_refset, tiny_tck, tmp_path):
+        build_structural_product(
+            [small_refset, second_refset], tractogram_path=tiny_tck, output_dir=tmp_path
+        )
+        assert sorted(list_sets(tmp_path)) == ["second", "small"]
+        prod_small = load_structural_product(tmp_path, "small")
+        prod_second = load_structural_product(tmp_path, "second")
+        assert prod_small.endpoint_values.shape[1] == 2
+        assert prod_second.endpoint_values.shape[1] == 1
+
+    def test_empty_tractogram(self, small_refset, tmp_path):
+        empty_path = tmp_path / "empty.tck"
+        nib.streamlines.save(Tractogram([], affine_to_rasmm=np.eye(4)), str(empty_path))
+        build_structural_product(
+            [small_refset], tractogram_path=empty_path, output_dir=tmp_path / "out"
+        )
+        prod = load_structural_product(tmp_path / "out", small_refset.name)
+        assert prod.endpoint_values.shape == (0, len(small_refset.targets))
+
+    def test_overwrite_protection(self, small_refset, tiny_tck, tmp_path):
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        with pytest.raises(FileExistsError):
+            build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        build_structural_product(
+            [small_refset], tractogram_path=tiny_tck, output_dir=tmp_path, overwrite=True
+        )
+
+
+class TestListSets:
+    def test_no_sets_dir_returns_empty(self, tmp_path):
+        assert list_sets(tmp_path) == []
+
+    def test_lists_functional_and_structural_sets(
+        self, fake_connectome, small_refset, second_refset, tiny_tck, tmp_path
+    ):
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        build_structural_product([second_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        assert sorted(list_sets(tmp_path)) == ["second", "small"]
