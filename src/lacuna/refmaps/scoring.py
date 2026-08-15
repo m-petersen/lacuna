@@ -147,3 +147,36 @@ def score_structural_endpoints(
             raise ValueError(f"aggregation must be 'sum' or 'mean'; got '{aggregation}'")
 
     return scores, count
+
+
+def score_functional_temporal(
+    reference_timeseries: dict[str, np.ndarray],
+    lesion_timeseries: np.ndarray,
+) -> dict[str, float]:
+    """Jointly regress the lesion timeseries on all target timeseries of a set.
+
+    Targets within one set are fit together (partial betas): targets of one
+    domain partition variance competitively, per the set-as-model-boundary
+    rule. Reference (target) timeseries are standardized (zero mean, unit
+    variance) before the fit, so betas are comparable across targets within
+    a set; the lesion timeseries is only implicitly centered (via the
+    intercept column), not variance-scaled, so a beta directly recovers the
+    target's contribution in the lesion timeseries' own units. The stage-1
+    timeseries this consumes follow the REACT approach (Dipasquale et al.,
+    2019, NeuroImage).
+
+    Returns {target: beta}; all zeros if the lesion timeseries has no variance.
+    """
+    targets = list(reference_timeseries)
+    y = np.asarray(lesion_timeseries, dtype=float)
+    if y.std() == 0:
+        return dict.fromkeys(targets, 0.0)
+
+    cols = []
+    for t in targets:
+        x = np.asarray(reference_timeseries[t], dtype=float)
+        sd = x.std()
+        cols.append((x - x.mean()) / sd if sd > 0 else np.zeros_like(x))
+    design = np.column_stack(cols + [np.ones_like(y)])  # intercept last
+    betas, *_ = np.linalg.lstsq(design, y, rcond=None)
+    return {t: float(b) for t, b in zip(targets, betas[:-1], strict=True)}

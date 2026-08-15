@@ -4,7 +4,11 @@ import nibabel as nib
 import numpy as np
 import pytest
 
-from lacuna.refmaps.scoring import score_focal, score_structural_endpoints
+from lacuna.refmaps.scoring import (
+    score_focal,
+    score_functional_temporal,
+    score_structural_endpoints,
+)
 from lacuna.refmaps.types import ReferenceMapSet
 
 
@@ -125,3 +129,30 @@ class TestScoreStructuralEndpoints:
         )
         assert count == 0
         assert scores["D1"] == 0.0
+
+
+class TestScoreFunctionalTemporal:
+    def test_joint_betas_recover_planted_signal(self):
+        rng = np.random.default_rng(0)
+        T = 200
+        ts_a = rng.standard_normal(T)
+        ts_b = rng.standard_normal(T)
+        lesion = 2.0 * ts_a + 0.5 * ts_b + 0.1 * rng.standard_normal(T)
+        betas = score_functional_temporal({"A": ts_a, "B": ts_b}, lesion_timeseries=lesion)
+        assert betas["A"] == pytest.approx(2.0, abs=0.1)
+        assert betas["B"] == pytest.approx(0.5, abs=0.1)
+
+    def test_joint_not_marginal(self):
+        # correlated regressors: joint betas must partition variance
+        rng = np.random.default_rng(1)
+        T = 500
+        shared = rng.standard_normal(T)
+        ts_a = shared + 0.1 * rng.standard_normal(T)
+        ts_b = shared + 0.1 * rng.standard_normal(T)
+        lesion = ts_a  # driven by A only
+        betas = score_functional_temporal({"A": ts_a, "B": ts_b}, lesion_timeseries=lesion)
+        assert betas["A"] > 5 * abs(betas["B"])  # marginal corr would be ~equal
+
+    def test_zero_variance_lesion_returns_zeros(self):
+        betas = score_functional_temporal({"A": np.ones(10)}, lesion_timeseries=np.zeros(10))
+        assert betas == {"A": 0.0}
