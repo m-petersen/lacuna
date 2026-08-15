@@ -22,6 +22,13 @@ While Lacuna is in alpha, minor releases may include breaking changes.
   tables, interactive volume and streamline viewing via embedded
   niivue; `--bundle` produces single-file shareable reports. No extra
   install required — reports work out of the box.
+- **`lacuna run fp` (fingerprinting)**: relate lesions to named reference-map
+  sets (bundled neurotransmitter PET collection, custom NIfTI directories, or
+  ROI tables painted onto a parcellation) through three lenses — focal
+  overlap, structural streamline endpoints, and functional temporal
+  regression against the normative connectome — with `lacuna prepare fp`
+  precomputing the per-lens products and full statistics/report/collect/check
+  integration.
 
 ## [0.1.0] - 2026-06-12
 
