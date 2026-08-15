@@ -10,7 +10,7 @@ class TestStyle:
     def test_defaults(self):
         style = Style()
         assert style.theme == "light"
-        assert len(style.surface_views) == 4
+        assert style.slice_display_mode == "z"
         assert style.dpi >= 100
 
     def test_dark_theme(self):

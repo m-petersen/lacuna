@@ -18,10 +18,10 @@ While Lacuna is in alpha, minor releases may include breaking changes.
   results annotated with region names.
 - **`lacuna report`**: HTML reports from lacuna outputs — per-subject
   pages, a cohort index, and group pages for statistics runs; static
-  figures via yabplot (3-D surfaces/parcels) and nilearn (slice
-  mosaics), interactive volume viewing via embedded niivue;
-  `--bundle` produces single-file shareable reports. Requires the new
-  `lacuna[viz]` extra.
+  figures via nilearn (slice mosaics, matrix heatmaps) and HTML region
+  tables, interactive volume and streamline viewing via embedded
+  niivue; `--bundle` produces single-file shareable reports. No extra
+  install required — reports work out of the box.
 
 ## [0.1.0] - 2026-06-12
 

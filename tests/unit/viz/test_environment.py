@@ -8,6 +8,7 @@ import lacuna.viz
 
 
 def test_viz_imports_without_heavy_deps():
+    """No VTK/OpenGL stack anywhere: reports run on the core deps alone."""
     assert lacuna.viz.VizError is not None
 
     subprocess.run(
@@ -15,7 +16,7 @@ def test_viz_imports_without_heavy_deps():
             sys.executable,
             "-c",
             "import lacuna.viz, sys; "
-            "assert 'pyvista' not in sys.modules and 'yabplot' not in sys.modules",
+            "assert 'pyvista' not in sys.modules and 'vtkmodules' not in sys.modules",
         ],
         check=True,
     )

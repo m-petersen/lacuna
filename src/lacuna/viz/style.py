@@ -1,8 +1,7 @@
 """The homogeneity layer: one Style object every renderer receives.
 
-Semantic colormaps (what the data MEANS picks the colors), a fixed view
-grammar, and shared conventions — so yabplot, nilearn, and niivue output
-read as one instrument.
+Semantic colormaps (what the data MEANS picks the colors) and shared
+conventions — so nilearn and niivue output read as one instrument.
 """
 
 from __future__ import annotations
@@ -31,12 +30,6 @@ class Style:
     """Shared rendering conventions for every lacuna figure."""
 
     theme: str = "light"  # "light" | "dark"
-    surface_views: tuple[str, ...] = (
-        "left_lateral",
-        "left_medial",
-        "right_lateral",
-        "right_medial",
-    )
     slice_display_mode: str = "z"  # nilearn display_mode for mosaics
     slice_cuts: int = 7  # number of slices in a mosaic
     dpi: int = 150

@@ -17,12 +17,6 @@ def handle_report_command(args: argparse.Namespace) -> int:
     except VizError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    except ImportError as e:
-        print(
-            f"Error: the report command needs the viz extra " f"(pip install 'lacuna[viz]'): {e}",
-            file=sys.stderr,
-        )
-        return 1
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         if getattr(args, "verbose_count", 0) >= 2:

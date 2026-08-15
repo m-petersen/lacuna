@@ -24,40 +24,6 @@ def _check_mrtrix_available():
         return False
 
 
-_VIZ_PROBE_CODE = """
-import yabplot  # noqa: F401  (cheap fail-fast before touching VTK)
-
-import pyvista
-
-pyvista.OFF_SCREEN = True
-plotter = pyvista.Plotter(off_screen=True)
-plotter.add_mesh(pyvista.Sphere())
-plotter.screenshot(None, return_img=True)
-plotter.close()
-"""
-
-
-def _check_viz_available():
-    """True if yabplot is importable and PyVista can render offscreen.
-
-    Runs the probe in a subprocess with a timeout so a VTK segfault or
-    hang in the offscreen GL stack can never kill or stall the pytest
-    session itself.
-    """
-    import subprocess
-    import sys
-
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-c", _VIZ_PROBE_CODE],
-            capture_output=True,
-            timeout=30,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-    return proc.returncode == 0
-
-
 def _check_network_available():
     """Check whether OSF is reachable for on-demand asset downloads.
 
@@ -77,11 +43,6 @@ def _check_network_available():
 # Cache the availability checks to avoid repeated calls
 _MRTRIX_AVAILABLE = None
 _NETWORK_AVAILABLE = None
-# None = not yet probed. The viz probe spawns a subprocess and renders
-# offscreen GL, so it's only run (at most once per session) when a
-# collected test actually needs it, rather than unconditionally at
-# startup like the cheaper mrtrix/network checks.
-_VIZ_AVAILABLE = None
 
 
 def pytest_configure(config):
@@ -93,12 +54,6 @@ def pytest_configure(config):
 
 def pytest_collection_modifyitems(config, items):
     """Skip tests that require unavailable dependencies."""
-    global _VIZ_AVAILABLE
-
-    needs_viz_check = any("requires_viz" in [m.name for m in item.iter_markers()] for item in items)
-    if needs_viz_check and _VIZ_AVAILABLE is None:
-        _VIZ_AVAILABLE = _check_viz_available()
-
     for item in items:
         # Skip tests marked with requires_mrtrix if MRtrix3 is not available
         if "requires_mrtrix" in [m.name for m in item.iter_markers()]:
@@ -109,11 +64,6 @@ def pytest_collection_modifyitems(config, items):
         if "requires_network" in [m.name for m in item.iter_markers()]:
             if not _NETWORK_AVAILABLE:
                 item.add_marker(pytest.mark.skip(reason="network not available"))
-
-        # Skip tests marked with requires_viz if yabplot/offscreen GL are unavailable
-        if "requires_viz" in [m.name for m in item.iter_markers()]:
-            if not _VIZ_AVAILABLE:
-                item.add_marker(pytest.mark.skip(reason="viz extra or offscreen GL not available"))
 
 
 # Export helper functions for use in test files (for backward compatibility)

@@ -1,8 +1,4 @@
-"""Tests for VoxelMap renderers.
-
-The nilearn slice renderer runs everywhere (matplotlib Agg). The yabplot
-3-D renderer needs the viz extra + GL and is gated by requires_viz.
-"""
+"""Tests for VoxelMap renderers (nilearn slices + niivue configs)."""
 
 import nibabel as nib
 import numpy as np
@@ -234,13 +230,3 @@ class TestNiivueConfig:
         assert cfg["volumes"][0]["opacity"] == 0.8
         cfg = render(voxel_map, "niivue", Style(), data_ref="x.nii.gz", semantic="lesion")
         assert cfg["volumes"][0]["opacity"] == 0.6
-
-
-@pytest.mark.requires_viz
-class TestSurface3D:
-    def test_writes_png(self, voxel_map, tmp_path):
-        out = render(
-            voxel_map, "surface3d", Style(), output_path=tmp_path / "v.png", semantic="stat"
-        )
-        assert out.is_file()
-        assert out.stat().st_size > 1000

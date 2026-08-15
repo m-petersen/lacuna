@@ -397,8 +397,8 @@ class TestBuildReports:
             assert _voxel_semantic(desc) == "pvalue", desc
 
     def test_parcel_section_is_table_only(self, derivatives):
-        # The report no longer attempts the yabplot parcel surface (and so
-        # never emits its degradation card); the table alone is the section.
+        # The parcel section is the table alone — no surface figure, no
+        # degradation card.
         from lacuna.viz.report.build import build_reports
 
         result = build_reports(derivatives)
@@ -1226,9 +1226,9 @@ class TestConnectivityMatrixSections:
         table_at = block.index("parcel-table")
         assert volume_at < matrix_at < table_at
 
-    def test_unmapped_atlas_gets_heatmap_without_error_card(self, tmp_path):
-        # ROI folds replaced parcel surfaces; same policy here — no
-        # degradation card for atlases yabplot doesn't know, just the heatmap
+    def test_matrix_section_is_heatmap_only(self, tmp_path):
+        # matrices render as a single heatmap figure — no 3-D companion
+        # and no degradation card for any atlas
         from lacuna.viz.report.build import build_reports
 
         root = _snm_matrix_tree(tmp_path, atlas="testatlas")
@@ -1237,56 +1237,8 @@ class TestConnectivityMatrixSections:
         block = html[html.index("disconnectionpct (testatlas)") :]
         section_block = block[: block.index("</section>")]
         assert 'class="degraded"' not in section_block
-        assert "<img" in section_block
-        assert not any("connectome3d" in w for w in result.warnings)
-
-    def test_mapped_atlas_attempts_connectome3d(self, tmp_path, monkeypatch):
-        from lacuna.core.data_types import ConnectivityMatrix
-        from lacuna.viz import registry
-        from lacuna.viz.report.build import build_reports
-
-        regions = [f"region{i}" for i in range(16)]
-        root = _snm_matrix_tree(tmp_path, atlas="tian2020parcels16", regions=regions)
-
-        calls = []
-
-        def stub(container, style, *, output_path, atlas_name):
-            calls.append(atlas_name)
-            from pathlib import Path
-
-            output_path = Path(output_path)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_bytes(b"\x89PNG\r\n\x1a\n")
-            return output_path
-
-        monkeypatch.setitem(registry._REGISTRY, (ConnectivityMatrix, "connectome3d"), stub)
-        build_reports(root)
-        html = (root / "reports" / "sub-01_report.html").read_text()
-        assert calls == ["tian2020parcels16"]
-        block = html[html.index("disconnectionpct (tian2020parcels16)") :]
-        section_block = block[: block.index("</section>")]
-        assert section_block.count("<img") == 2  # heatmap + 3-D connectome
-
-    def test_connectome3d_unavailable_is_silently_skipped(self, tmp_path, monkeypatch):
-        from lacuna.core.data_types import ConnectivityMatrix
-        from lacuna.viz import registry
-        from lacuna.viz.errors import RendererUnavailable
-        from lacuna.viz.report.build import build_reports
-
-        regions = [f"region{i}" for i in range(16)]
-        root = _snm_matrix_tree(tmp_path, atlas="tian2020parcels16", regions=regions)
-
-        def unavailable(container, style, **kwargs):
-            raise RendererUnavailable("yabplot is not installed")
-
-        monkeypatch.setitem(registry._REGISTRY, (ConnectivityMatrix, "connectome3d"), unavailable)
-        result = build_reports(root)
-        html = (root / "reports" / "sub-01_report.html").read_text()
-        block = html[html.index("disconnectionpct (tian2020parcels16)") :]
-        section_block = block[: block.index("</section>")]
-        assert 'class="degraded"' not in section_block
-        assert section_block.count("<img") == 1  # heatmap only
-        assert not any("yabplot" in w for w in result.warnings)
+        assert section_block.count("<img") == 1
+        assert not result.warnings
 
     def test_broken_matrix_tsv_degrades_to_error_card(self, tmp_path):
         from lacuna.viz.report.build import build_reports

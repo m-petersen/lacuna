@@ -1,8 +1,4 @@
-"""Integration: build reports over realistic outputs with real rendering.
-
-The nilearn/static path runs everywhere; yabplot 3-D rendering is gated
-by requires_viz.
-"""
+"""Integration: build reports over realistic outputs with real rendering."""
 
 import re
 
@@ -131,12 +127,3 @@ def test_bundle_report_has_no_local_references(full_tree):
     assert "data:application/octet-stream;base64," in html
     local_refs = re.findall(r'(?:src|href)="(?!data:|#)([^"]+)"', html)
     assert local_refs == [], f"bundle has local refs: {local_refs}"
-
-
-@pytest.mark.requires_viz
-def test_yabplot_static_render_in_report(full_tree):
-    # with GL available, at least one 3-D surface figure must be produced
-    assert main(["report", str(full_tree), "--overwrite"]) == 0
-    assets = full_tree / "reports" / "assets"
-    pngs = list(assets.rglob("*.png"))
-    assert pngs, "no static figures produced"

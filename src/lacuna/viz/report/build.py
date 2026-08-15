@@ -489,12 +489,9 @@ def _connectivity_matrix_section(
 ) -> dict:
     """Section for one per-subject connectivity-matrix TSV.
 
-    Always renders the heatmap (SNM matrices are non-negative, so the
-    sequential "load" semantic). Additionally attempts the yabplot 3-D
-    connectome — but ONLY as a bonus: ``RendererUnavailable`` (unmapped
-    atlas, missing yabplot, headless GL) skips the 3-D figure silently,
-    with no degradation card and no warning. Same policy as the ROI
-    folds that replaced parcel surfaces.
+    Renders the heatmap (SNM matrices are non-negative, so the
+    sequential "load" semantic), folded into a collapsed ``<details>``
+    like the ROI tables.
     """
     desc = info.desc or "connectivity"
     heading = f"{desc} ({info.atlas})"
@@ -527,22 +524,6 @@ def _connectivity_matrix_section(
         inner += (
             f'<p class="table-note">full matrix in <a href="{html.escape(href)}">the TSV</a></p>'
         )
-
-    try:
-        connectome_path = render(
-            container,
-            "connectome3d",
-            style,
-            output_path=image_root / subject_name / f"{base}_connectome3d.png",
-            atlas_name=info.atlas,
-        )
-    except RendererUnavailable:
-        pass  # unmapped atlas / no yabplot / no GL: heatmap alone is the deliverable
-    except Exception as e:  # a renderer bug must not kill the report
-        warnings.append(f"{slot} connectome3d: unexpected renderer error: {e}")
-    else:
-        src = _to_src(connectome_path, reports_dir, bundle)
-        inner += f'<img src="{html.escape(src)}" alt="{html.escape(heading)} 3-D connectome">'
 
     # collapsed by default, exactly like the ROI table folds: matrices
     # are reference material, not the page's headline figures
@@ -707,10 +688,7 @@ def _feature_section(
             **cal_overrides,
         )
         thumb = fig["src"] if fig["ok"] else None
-    else:  # parcel: full table, folded into a collapsed <details> (the
-        # "surface" renderer stays registered for API/GUI use, but
-        # reports don't call it — no yabplot attempt, no degradation
-        # card for unmapped atlases)
+    else:  # parcel: full table, folded into a collapsed <details>
         load_result = _safe_render(
             warnings,
             f"{slot} load",

@@ -1,11 +1,11 @@
 """Visualization layer: renderer registry, style, and report building.
 
-Heavy dependencies (yabplot/PyVista) are imported lazily inside
-renderers; importing ``lacuna.viz`` itself must stay cheap and work
-without the ``lacuna[viz]`` extra installed. ``lacuna.viz.renderers`` is
-imported for its side effect (registering every renderer), but the
-renderer modules themselves only import yabplot/PyVista inside function
-bodies, so this stays cheap.
+Every renderer runs on the core dependency set — nilearn/matplotlib for
+static figures, the vendored niivue bundle for interactive panels — so
+there is no optional extra to install. ``lacuna.viz.renderers`` is
+imported for its side effect (registering every renderer); the renderer
+modules import matplotlib/nilearn inside function bodies, so importing
+``lacuna.viz`` stays cheap.
 """
 
 import lacuna.viz.renderers  # noqa: F401  (registers all renderers)

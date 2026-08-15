@@ -1547,7 +1547,6 @@ def _build_report_parser(subparsers) -> None:
             "Static figures embedded; interactive views via niivue.\n\n"
             "The lesion mask shown on each subject page comes from the derivatives\n"
             "copy (the default since 'lacuna run') or, if missing, from --bids-dir.\n\n"
-            "Requires the viz extra: pip install 'lacuna[viz]'\n\n"
             "Examples:\n"
             "  lacuna report /output\n"
             "  lacuna report /output --bundle          # single-file shareable reports\n"

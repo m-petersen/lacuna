@@ -4,7 +4,6 @@ import pytest
 
 import lacuna.viz.renderers  # noqa: F401
 from lacuna.core.data_types import ParcelData
-from lacuna.viz.errors import RendererUnavailable
 from lacuna.viz.registry import render
 from lacuna.viz.style import Style
 
@@ -53,37 +52,3 @@ class TestTable:
         pd_obj = ParcelData(name="stats", data={"a": float("nan"), "b": 2.0})
         html = render(pd_obj, "table", Style(), semantic="stat")
         assert "nan%" not in html
-
-
-class TestSurfaceUnsupportedAtlas:
-    def test_unsupported_atlas_raises_unavailable(self, parcel_data, tmp_path):
-        with pytest.raises(RendererUnavailable, match="testatlas"):
-            render(
-                parcel_data,
-                "surface",
-                Style(),
-                output_path=tmp_path / "s.png",
-                atlas_name="testatlas",
-                semantic="load",
-            )
-
-
-@pytest.mark.requires_viz
-@pytest.mark.requires_network
-class TestSurfaceReal:
-    def test_schaefer100_surface_renders(self, tmp_path):
-        # real yabplot render through the bridge (identity labels)
-        import yabplot
-
-        regions = yabplot.get_atlas_regions("schaefer100", "cortical")
-        data = {name: float(i) for i, name in enumerate(regions[:10])}
-        pd_obj = ParcelData(name="demo", data=data, parcel_names=["schaefer"])
-        out = render(
-            pd_obj,
-            "surface",
-            Style(),
-            output_path=tmp_path / "surf.png",
-            atlas_name="schaefer2018parcels100networks7",
-            semantic="load",
-        )
-        assert out.is_file() and out.stat().st_size > 10000

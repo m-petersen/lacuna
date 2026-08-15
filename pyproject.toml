@@ -29,6 +29,9 @@ dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
     "nilearn>=0.10",
+    # static report figures: nilearn's plotting stack is an optional extra
+    # upstream, and the renderers drive pyplot directly
+    "matplotlib>=3.8",
     "pandas>=2.0",
     "pooch>=1.8",
     "h5py>=3.10",
@@ -37,6 +40,7 @@ dependencies = [
     "nitransforms>=23.0",
     "pyyaml>=6.0",
     "requests>=2.31",
+    "jinja2>=3.1",
 ]
 
 [project.optional-dependencies]
@@ -56,12 +60,8 @@ doc = [
     "mkdocs-literate-nav>=0.6",
     "mkdocs-jupyter>=0.24",
 ]
-viz = [
-    "yabplot>=0.1",
-    "jinja2>=3.1",
-]
 all = [
-    "lacuna[dev,doc,viz]",
+    "lacuna[dev,doc]",
 ]
 
 [project.scripts]
@@ -126,7 +126,6 @@ markers = [
     "contract: marks tests as contract/API tests (interface validation)",
     "requires_mrtrix: requires MRtrix3 to be installed",
     "requires_network: requires internet access (e.g. to download OSF-hosted assets)",
-    "requires_viz: requires the lacuna[viz] extra (yabplot) and offscreen GL rendering",
 ]
 filterwarnings = [
     "error",
