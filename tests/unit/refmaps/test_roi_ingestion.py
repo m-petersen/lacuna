@@ -1,0 +1,100 @@
+"""Tests for ROI-table -> voxel-map ingestion (painting)."""
+
+import nibabel as nib
+import numpy as np
+import pandas as pd
+import pytest
+
+from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.roi import build_set_from_roi_table
+
+
+@pytest.fixture
+def parcellation(tmp_path):
+    # 3-parcel toy parcellation: labels 1,2,3 in a 4x4x4 grid
+    data = np.zeros((4, 4, 4), dtype="int16")
+    data[0] = 1
+    data[1] = 2
+    data[2] = 3
+    img = nib.Nifti1Image(data, np.diag([2.0, 2.0, 2.0, 1.0]))
+    nii = tmp_path / "parc.nii.gz"
+    nib.save(img, nii)
+    labels = tmp_path / "labels.txt"
+    labels.write_text("1 regionA\n2 regionB\n3 regionC\n")
+    return nii, labels
+
+
+@pytest.fixture
+def roi_table(tmp_path):
+    path = tmp_path / "expr.tsv"
+    pd.DataFrame(
+        {
+            "region": ["regionA", "regionB", "regionC"],
+            "GENE1": [1.0, 2.0, 3.0],
+            "GENE2": [0.5, 0.4, 0.3],
+        }
+    ).to_csv(path, sep="\t", index=False)
+    return path
+
+
+class TestBuildFromRoiTable:
+    def test_paints_parcels(self, roi_table, parcellation, tmp_path):
+        nii, labels = parcellation
+        s = build_set_from_roi_table(
+            roi_table,
+            parcellation_img=nii,
+            parcellation_labels=labels,
+            name="transcriptomics",
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+            zscore=False,
+        )
+        assert s.name == "transcriptomics"
+        assert set(s.targets) == {"GENE1", "GENE2"}
+        g1 = np.asarray(s.get_map("GENE1").dataobj)
+        assert np.all(g1[0] == 1.0) and np.all(g1[1] == 2.0) and np.all(g1[2] == 3.0)
+        assert np.all(g1[3] == 0.0)  # unlabeled voxels stay 0
+
+    def test_zscore_default(self, roi_table, parcellation):
+        nii, labels = parcellation
+        s = build_set_from_roi_table(
+            roi_table,
+            parcellation_img=nii,
+            parcellation_labels=labels,
+            name="t",
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+        )
+        vals = np.asarray(s.get_map("GENE1").dataobj)
+        inbrain = vals[vals != 0]
+        assert abs(inbrain.mean()) < 1e-6  # z-scored over nonzero voxels
+
+    def test_region_mismatch_raises(self, parcellation, tmp_path):
+        nii, labels = parcellation
+        bad = tmp_path / "bad.tsv"
+        pd.DataFrame({"region": ["regionA", "NOTREAL"], "G": [1.0, 2.0]}).to_csv(
+            bad, sep="\t", index=False
+        )
+        with pytest.raises(RefmapError, match="NOTREAL"):
+            build_set_from_roi_table(
+                bad,
+                parcellation_img=nii,
+                parcellation_labels=labels,
+                name="t",
+                space="MNI152NLin6Asym",
+                resolution=2.0,
+            )
+
+    def test_no_numeric_columns_raises(self, parcellation, tmp_path):
+        nii, labels = parcellation
+        bad = tmp_path / "bad.tsv"
+        pd.DataFrame({"region": ["regionA"]}).to_csv(bad, sep="\t", index=False)
+        with pytest.raises(RefmapError, match="target"):
+            build_set_from_roi_table(
+                bad,
+                parcellation_img=nii,
+                parcellation_labels=labels,
+                name="t",
+                space="MNI152NLin6Asym",
+                resolution=2.0,
+            )

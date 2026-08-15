@@ -309,3 +309,56 @@ def test_load_set_missing_map_file_raises(tmp_path):
     (tmp_path / "A.nii.gz").unlink()
     with pytest.raises(RefmapError, match="A"):
         load_set(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# save_set filename-sanitization safety (Task 0 review follow-ups)
+# ---------------------------------------------------------------------------
+
+
+def test_sanitization_collision_raises(tmp_path):
+    """Two targets sanitizing to the same filename must raise, naming both."""
+    affine = np.eye(4)
+    maps = {
+        "A/B": nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), affine),
+        "A_B": nib.Nifti1Image(np.ones((2, 2, 2), dtype=np.float32), affine),
+    }
+    from lacuna.refmaps.types import ReferenceMapSet
+
+    refset = ReferenceMapSet(
+        name="collide",
+        maps=maps,
+        space="MNI152NLin6Asym",
+        resolution=2.0,
+        domain="custom",
+    )
+    with pytest.raises(RefmapError, match="A/B") as excinfo:
+        save_set(refset, tmp_path)
+    assert "A_B" in str(excinfo.value)
+
+
+def test_files_map_roundtrip_restores_original_name(tmp_path):
+    """A target name containing '/' round-trips to its ORIGINAL name."""
+    affine = np.eye(4)
+    maps = {
+        "weird/name": nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), affine),
+    }
+    from lacuna.refmaps.types import ReferenceMapSet
+
+    refset = ReferenceMapSet(
+        name="weird",
+        maps=maps,
+        space="MNI152NLin6Asym",
+        resolution=2.0,
+        domain="custom",
+    )
+    save_set(refset, tmp_path)
+    provenance = json.loads((tmp_path / PROVENANCE_FILENAME).read_text())
+    assert "files" in provenance
+    assert provenance["files"]["weird/name"] == "weird_name.nii.gz"
+
+    loaded = load_set(tmp_path)
+    assert loaded.targets == ["weird/name"]
+    orig = np.asarray(refset.get_map("weird/name").dataobj)
+    reloaded = np.asarray(loaded.get_map("weird/name").dataobj)
+    np.testing.assert_allclose(orig, reloaded)

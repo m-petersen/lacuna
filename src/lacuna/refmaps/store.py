@@ -165,15 +165,24 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
     *cache_dir*.
     """
     cache_dir = Path(cache_dir)
-    cache_dir.mkdir(parents=True, exist_ok=True)
 
     files: dict[str, str] = {}
     needs_files_map = False
+    filename_to_target: dict[str, str] = {}
     for target in refset.targets:
         filename = f"{_sanitize_filename(target)}.nii.gz"
+        if filename in filename_to_target:
+            raise RefmapError(
+                f"Sanitized filename collision: targets {filename_to_target[filename]!r} "
+                f"and {target!r} both sanitize to {filename!r}."
+            )
+        filename_to_target[filename] = target
         if filename != f"{target}.nii.gz":
             needs_files_map = True
         files[target] = filename
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    for target, filename in files.items():
         nib.save(refset.get_map(target), str(cache_dir / filename))
 
     default_source = {"type": "dir", "path": None, "parcellation": None}
