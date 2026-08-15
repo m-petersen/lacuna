@@ -5,7 +5,10 @@ A *feature* is a group-comparable output present across subjects:
 - voxel features: NIfTI maps keyed by (method, desc) entities, analyzed
   with ``mrclusterstats`` (e.g. fnm tmap, snm disconnectionpct)
 - parcel features: ``*_parcelstats.tsv`` files keyed by (method, atlas,
-  desc) entities, analyzed with ``vectorstats`` (e.g. fd per atlas)
+  desc) entities, analyzed with ``vectorstats`` (e.g. fd per atlas).
+  Fingerprint (fp) outputs are also parcel features: ``*_fingerprint.tsv``
+  files keyed by (method, refmap, lens) entities instead of atlas/desc —
+  the reference-map set name becomes the token, the lens becomes desc.
 """
 
 from __future__ import annotations
@@ -46,8 +49,10 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
     Files are grouped by BIDS entities: ``.nii.gz`` files with both
     ``method-`` and ``desc-`` entities become voxel features;
     ``*_parcelstats.tsv`` files with ``method-`` and ``atlas-`` entities
-    become parcel features. Files without the required entities (e.g.
-    lesion masks) are ignored.
+    become parcel features; ``*_fingerprint.tsv`` files with ``method-``,
+    ``refmap-`` and ``lens-`` entities (Fingerprint/fp outputs) also
+    become parcel features, keyed by refmap set instead of atlas. Files
+    without the required entities (e.g. lesion masks) are ignored.
     """
     derivatives_dir = Path(derivatives_dir)
     if not derivatives_dir.is_dir():
@@ -65,6 +70,21 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
             if not (method and atlas and sub):
                 continue
             key = (method, atlas, entities.get("desc"), "parcel", atlas)
+        elif name.endswith("_fingerprint.tsv"):
+            # Fingerprint (fp) outputs: refmap-<set>_lens-<lens> entities
+            # instead of atlas/desc. The refmap set is the CLI token (like
+            # an atlas name); the lens is the desc (like an fnm/afnm desc
+            # entity distinguishing sub-features of one token).
+            entities = _parse_bids_filename(name)
+            method, refmap, lens, sub = (
+                entities.get("method"),
+                entities.get("refmap"),
+                entities.get("lens"),
+                entities.get("sub"),
+            )
+            if not (method and refmap and lens and sub):
+                continue
+            key = (method, refmap, lens, "parcel", refmap)
         elif name.endswith(".nii.gz"):
             entities = _parse_bids_filename(name)
             method, desc, sub = entities.get("method"), entities.get("desc"), entities.get("sub")
@@ -89,8 +109,9 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
     if not features:
         return (
             f"No statistics-ready features found in {derivatives_dir}.\n"
-            "Expected lacuna outputs like '*_method-fnm_desc-tmap_*.nii.gz' or "
-            "'*_method-fd_*parcelstats.tsv' under sub-*/ directories."
+            "Expected lacuna outputs like '*_method-fnm_desc-tmap_*.nii.gz', "
+            "'*_method-fd_*parcelstats.tsv', or "
+            "'*_method-fp_refmap-*_lens-*_fingerprint.tsv' under sub-*/ directories."
         )
 
     header = ["analysis", "feature", "desc", "tool", "subjects"]

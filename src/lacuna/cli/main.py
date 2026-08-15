@@ -371,30 +371,34 @@ def _handle_collect_command(args: Namespace) -> int:
     overwrite = getattr(args, "overwrite", False)
     pattern = getattr(args, "pattern", None)
 
-    # Build glob pattern - if user provides pattern, wrap it to match parcelstats files
+    # Build glob pattern(s) - if user provides a pattern, wrap it to match
+    # both parcelstats and Fingerprint (fp) filenames.
     if pattern:
-        # User provides a pattern fragment to match within parcelstats filenames
+        # User provides a pattern fragment to match within output filenames
         # e.g., "*400*inputmask*" -> "*400*inputmask*_parcelstats.tsv"
-        if "_parcelstats.tsv" in pattern:
-            glob_pattern = pattern
+        if "_parcelstats.tsv" in pattern or "_fingerprint.tsv" in pattern:
+            glob_patterns = [pattern]
         else:
-            # Ensure pattern ends with _parcelstats.tsv
-            glob_pattern = f"*{pattern.strip('*')}*_parcelstats.tsv"
+            frag = pattern.strip("*")
+            glob_patterns = [f"*{frag}*_parcelstats.tsv", f"*{frag}*_fingerprint.tsv"]
     else:
-        glob_pattern = "*_parcelstats.tsv"
+        glob_patterns = ["*_parcelstats.tsv", "*_fingerprint.tsv"]
 
     logger.info("Running collect (group-level aggregation)")
     logger.info(f"Scanning derivatives directory: {derivatives_dir}")
     if output_dir != derivatives_dir:
         logger.info(f"Output directory: {output_dir}")
-    logger.info(f"Pattern: {glob_pattern}")
+    logger.info(f"Pattern(s): {', '.join(glob_patterns)}")
 
     # Pre-scan to inform user what was found
     from lacuna.io.bids import _extract_output_type
 
-    matched_files = [
-        f for f in Path(derivatives_dir).rglob(glob_pattern) if not f.name.startswith("group_")
-    ]
+    matched_files = {
+        f
+        for glob_pattern in glob_patterns
+        for f in Path(derivatives_dir).rglob(glob_pattern)
+        if not f.name.startswith("group_")
+    }
     n_subjects = len(
         {
             f.parent.parent.parent.name
@@ -412,7 +416,7 @@ def _handle_collect_command(args: Namespace) -> int:
         created_files = aggregate_parcelstats(
             derivatives_dir=derivatives_dir,
             output_dir=output_dir,
-            pattern=glob_pattern,
+            pattern=glob_patterns,
             overwrite=overwrite,
         )
 
@@ -1057,6 +1061,8 @@ _ANALYSIS_OUTPUT_GLOBS = {
     "structuralnetworkmapping": "method-snm*desc-disconnectionpct*.nii.gz",
     "afnm": "method-afnm*parcelstats.tsv",
     "acceleratedfunctionalnetworkmapping": "method-afnm*parcelstats.tsv",
+    "fp": "method-fp*fingerprint.tsv",
+    "fingerprint": "method-fp*fingerprint.tsv",
 }
 
 

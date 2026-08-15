@@ -13,6 +13,7 @@ import fnmatch
 import json
 import re
 import warnings
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -1325,7 +1326,7 @@ def validate_bids_derivatives(
 def aggregate_parcelstats(
     derivatives_dir: str | Path,
     output_dir: str | Path | None = None,
-    pattern: str = "*_parcelstats.tsv",
+    pattern: str | Sequence[str] = ("*_parcelstats.tsv", "*_fingerprint.tsv"),
     overwrite: bool = False,
     label_filter: str | None = None,
     analysis_filter: str | None = None,
@@ -1347,8 +1348,10 @@ def aggregate_parcelstats(
     output_dir : str or Path, optional
         Output directory for group-level TSV files. If None, uses
         derivatives_dir root.
-    pattern : str, default="*_parcelstats.tsv"
-        Glob pattern to match parcelstats files.
+    pattern : str or sequence of str, default=("*_parcelstats.tsv", "*_fingerprint.tsv")
+        Glob pattern(s) to match. A single pattern matches only that glob;
+        the default matches both regular parcelstats outputs (fd, fnm,
+        snm, afnm) and Fingerprint (fp) ``*_fingerprint.tsv`` outputs.
     overwrite : bool, default=False
         Overwrite existing group-level files.
     label_filter : str, optional
@@ -1396,12 +1399,18 @@ def aggregate_parcelstats(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Find all parcelstats files (exclude group-level files from previous runs)
-    parcelstats_files = [
-        f for f in derivatives_dir.rglob(pattern) if not f.name.startswith("group_")
-    ]
+    patterns = [pattern] if isinstance(pattern, str) else list(pattern)
+    seen: set[Path] = set()
+    parcelstats_files = []
+    for pat in patterns:
+        for f in derivatives_dir.rglob(pat):
+            if f.name.startswith("group_") or f in seen:
+                continue
+            seen.add(f)
+            parcelstats_files.append(f)
 
     if not parcelstats_files:
-        raise BidsError(f"No parcelstats files found matching '{pattern}' in {derivatives_dir}")
+        raise BidsError(f"No parcelstats files found matching {patterns!r} in {derivatives_dir}")
 
     # Apply filters if specified
     if label_filter:
@@ -1435,6 +1444,8 @@ def aggregate_parcelstats(
                 ["afnm", "acceleratedfunctionalnetworkmapping"],
                 ["afnmstatistics", "lesionweights"],
             ),
+            "fingerprint": (["fp", "fingerprint"], []),
+            "fp": (["fp", "fingerprint"], []),
         }
         filter_lower = analysis_filter.lower()
         method_kw, desc_kw = _analysis_patterns.get(filter_lower, ([filter_lower], []))

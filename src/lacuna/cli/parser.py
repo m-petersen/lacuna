@@ -1411,13 +1411,14 @@ def _build_check_parser(subparsers) -> None:
             "Validate input masks before a run, or check output completeness after.\n\n"
             "Use 'lacuna check input' to catch common mask issues (non-binary,\n"
             "empty, missing space) before committing to a long batch run.\n"
-            "Use 'lacuna check fd|fnm|snm|afnm' to identify subjects with missing outputs.\n\n"
+            "Use 'lacuna check fd|fnm|snm|afnm|fp' to identify subjects with missing outputs.\n\n"
             "Available checks:\n"
             "  input - Validate input masks (binary, non-empty, space)\n"
             "  fd    - Check for parcelstats TSV files (FocalDamage)\n"
             "  fnm   - Check for functional rmap NIfTI files\n"
             "  snm   - Check for disconnection NIfTI files\n"
-            "  afnm  - Check for accelerated functional LNM parcel outputs\n\n"
+            "  afnm  - Check for accelerated functional LNM parcel outputs\n"
+            "  fp    - Check for Fingerprint reference-map outputs\n\n"
             "Examples:\n"
             "  lacuna check input /bids\n"
             "  lacuna check fd /bids /output\n"
@@ -1441,6 +1442,7 @@ def _build_check_parser(subparsers) -> None:
     _build_check_fnm_parser(check_subparsers)
     _build_check_snm_parser(check_subparsers)
     _build_check_afnm_parser(check_subparsers)
+    _build_check_fp_parser(check_subparsers)
 
 
 def _build_check_rd_parser(subparsers) -> None:
@@ -1531,6 +1533,25 @@ def _build_check_afnm_parser(subparsers) -> None:
         formatter_class=RawDescriptionHelpFormatter,
     )
     _add_shared_check_arguments(afnm_parser)
+
+
+def _build_check_fp_parser(subparsers) -> None:
+    """Add the check fp subcommand parser."""
+    fp_parser = subparsers.add_parser(
+        "fp",
+        aliases=["fingerprint"],
+        help="Check for Fingerprint reference-map outputs",
+        description=(
+            "Check which subjects have Fingerprint (fp) reference-map outputs.\n\n"
+            "A subject is considered complete if a '*method-fp*fingerprint.tsv' file\n"
+            "exists in their output directory.\n\n"
+            "Examples:\n"
+            "  lacuna check fp /bids /output\n"
+            "  lacuna check fp /bids /output --quiet"
+        ),
+        formatter_class=RawDescriptionHelpFormatter,
+    )
+    _add_shared_check_arguments(fp_parser)
 
 
 def _build_check_input_parser(subparsers) -> None:
@@ -1645,7 +1666,7 @@ def _build_statistics_parser(subparsers) -> None:
     stats_parser.add_argument(
         "analysis",
         nargs="?",
-        choices=["fd", "fnm", "snm", "afnm"],
+        choices=["fd", "fnm", "snm", "afnm", "fp"],
         help="Analysis whose outputs to test. Omit to list available features.",
     )
     stats_parser.add_argument(
@@ -1653,8 +1674,9 @@ def _build_statistics_parser(subparsers) -> None:
         nargs="?",
         help=(
             "Feature to test: a desc token for voxel maps (e.g. tmap, "
-            "disconnectionpct) or an atlas name for parcel data. Run without "
-            "<analysis> to see valid tokens."
+            "disconnectionpct), an atlas name for parcel data, or a "
+            "reference-map set name for fp. Run without <analysis> to see "
+            "valid tokens."
         ),
     )
     stats_parser.add_argument(
