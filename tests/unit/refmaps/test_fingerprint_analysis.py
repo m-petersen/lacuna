@@ -285,6 +285,93 @@ class TestStructuralLens:
         parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
         assert parcel.metadata["n_streamlines"] == 0
         assert all(v == 0.0 for v in parcel.data.values())
+        # se is still reported (all zero, matching the score convention) so
+        # the key is always present regardless of streamline count.
+        assert set(parcel.metadata["se"]) == set(small_refset.targets)
+        assert all(v == 0.0 for v in parcel.metadata["se"].values())
+
+    def test_se_computed_correctly_with_known_variance(self, refmaps_dir, tmp_path):
+        """se == std/sqrt(n) across intersecting streamlines, for a known distribution.
+
+        Four lesion voxels are given known, distinct target values; two
+        streamlines are built landing exactly (start == end) in each voxel,
+        so the per-streamline endpoint value is exactly that voxel's map
+        value -- mean and std are known analytically, not just approximately.
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        known_lesion_values = [1.0, 3.0, 5.0, 7.0]
+        refset = _make_refset("known", {"KNOWN": known_lesion_values + [0.0, 0.0, 0.0, 0.0]})
+        save_set(refset, refmaps_dir / "sets" / "known")
+
+        streams = []
+        for x, y, z in LESION_COORDS:
+            world = np.array([x, y, z], dtype=np.float64) * 2.0  # MASK_AFFINE = diag(2,2,2,1)
+            for _ in range(2):
+                streams.append(np.array([world, world], dtype=np.float32))
+        tck = tmp_path / "known.tck"
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
+        build_structural_product([refset], tractogram_path=tck, output_dir=refmaps_dir)
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, sets=["known"], lenses=["structural"], tractogram_path=tck
+        )
+        result = analysis.run(_lesion_subject())
+        parcel = result.results["Fingerprint"]["fingerprint_known_structural"]
+
+        values = np.array([1.0, 1.0, 3.0, 3.0, 5.0, 5.0, 7.0, 7.0])
+        expected_mean = float(values.mean())
+        expected_se = float(values.std() / np.sqrt(len(values)))
+
+        assert parcel.metadata["n_streamlines"] == 8
+        assert parcel.data["KNOWN"] == pytest.approx(expected_mean, rel=1e-9)
+        assert "se" in parcel.metadata
+        assert parcel.metadata["se"]["KNOWN"] == pytest.approx(expected_se, rel=1e-9)
+
+    def test_low_streamline_count_warns(self, refmaps_dir, small_refset, tiny_tck, caplog):
+        """Below _MIN_RELIABLE_STREAMLINES, a warning names the subject and set."""
+        from lacuna.analysis.fingerprint import _MIN_RELIABLE_STREAMLINES, Fingerprint
+
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+        )
+
+        with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
+            result = analysis.run(_lesion_subject())
+
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        assert parcel.metadata["n_streamlines"] < _MIN_RELIABLE_STREAMLINES
+
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("sub-01" in m and "small" in m and "poorly sampled" in m for m in messages)
+
+    def test_sufficient_streamline_count_does_not_warn(
+        self, refmaps_dir, small_refset, tmp_path, caplog
+    ):
+        """At or above _MIN_RELIABLE_STREAMLINES, no reliability warning fires."""
+        from lacuna.analysis.fingerprint import _MIN_RELIABLE_STREAMLINES, Fingerprint
+
+        rng = np.random.default_rng(7)
+        streams = []
+        for _ in range(_MIN_RELIABLE_STREAMLINES + 20):
+            # Guaranteed lesion hit, same construction as the tiny_tck fixture.
+            start = rng.uniform([0.0, 0.0, 0.0], [0.9, 2.9, 2.9])
+            end = rng.uniform(0.5, 5.5, size=3)
+            streams.append(np.linspace(start, end, num=5).astype(np.float32))
+        tck = tmp_path / "many.tck"
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
+        build_structural_product([small_refset], tractogram_path=tck, output_dir=refmaps_dir)
+
+        analysis = Fingerprint(refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tck)
+        with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
+            result = analysis.run(_lesion_subject())
+
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        assert parcel.metadata["n_streamlines"] >= _MIN_RELIABLE_STREAMLINES
+
+        messages = [r.getMessage() for r in caplog.records]
+        assert not any("poorly sampled" in m for m in messages)
 
     def test_streamline_count_mismatch_raises(self, refmaps_dir, small_refset, tiny_tck, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint

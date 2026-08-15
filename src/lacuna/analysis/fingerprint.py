@@ -77,6 +77,17 @@ logger = logging.getLogger(__name__)
 
 VALID_LENSES = ("focal", "structural", "functional")
 
+# Below this many intersecting streamlines, the structural lens's per-target
+# mean is an underpowered estimate rather than a reliable signal. A cross-lens
+# experiment comparing focal/structural/functional fingerprints across a
+# 23-lesion cohort found a lesion with 43 intersecting streamlines whose
+# structural fingerprint agreed with its functional fingerprint at rho = 0.02
+# (pure noise) -- indistinguishable in the output from a well-sampled lesion
+# with 35,495 streamlines in the same cohort. 100 is a conservative
+# round-number floor well above that observed failure case, not a formally
+# validated cutoff.
+_MIN_RELIABLE_STREAMLINES = 100
+
 
 class Fingerprint(BaseAnalysis):
     """Relate a lesion to reference-map sets through focal/structural/functional lenses.
@@ -107,6 +118,28 @@ class Fingerprint(BaseAnalysis):
         Print progress messages.
     keep_intermediate : bool, default False
         Include intermediate results in the output.
+
+    Notes
+    -----
+    **Cross-lens magnitudes are not comparable.** The three lenses' fingerprint
+    *shapes* (the relative ranking of targets within one lesion) agree well --
+    a cross-lens experiment across a 23-lesion cohort found within-lesion
+    Spearman correlations of 0.56-0.79 between lens pairs. Their *magnitudes*
+    do not: the same experiment found the fingerprint L2 norm of the focal and
+    functional lenses anti-correlated at rho = -0.555 across lesions (and
+    structural vs. functional at rho = -0.364). This is mechanistic, not
+    noise -- the structural lens's endpoint mean regresses toward the
+    reference maps' grand mean as the intersecting-streamline count grows
+    (shrinking magnitude), while the functional lens's beta grows with seed
+    signal-to-noise (largely streamline/network connectivity, not NT
+    extremity). Concretely: a lesion with an extreme focal or structural
+    fingerprint tends to have a muted functional one, and vice versa.
+    Combining lenses for downstream modelling (e.g. concatenating
+    ``fingerprint_<set>_focal``, ``_structural`` and ``_functional`` into one
+    feature vector) therefore requires standardizing each lens's fingerprint
+    within lesion first (e.g. z-score each lens's target vector before
+    concatenating) -- comparing or summing raw magnitudes across lenses will
+    rank lesions in opposite orders depending on which lens dominates.
     """
 
     batch_strategy: str = "parallel"
@@ -300,7 +333,7 @@ class Fingerprint(BaseAnalysis):
                 if lens == "focal":
                     result = self._focal_result(refset, mask_data)
                 elif lens == "structural":
-                    result = self._structural_result(name, intersecting_ids)
+                    result = self._structural_result(name, intersecting_ids, mask_data)
                 else:
                     result = self._functional_result(name, functional_stats[name])
                 results[result.name] = result
@@ -513,16 +546,48 @@ class Fingerprint(BaseAnalysis):
             per_streamline_hits[nonempty] = np.add.reduceat(hit, offsets[nonempty])
         return np.flatnonzero(per_streamline_hits > 0).astype(np.int64)
 
-    def _structural_result(self, set_name: str, intersecting_ids: np.ndarray) -> ParcelData:
+    def _structural_result(
+        self, set_name: str, intersecting_ids: np.ndarray, mask_data: SubjectData
+    ) -> ParcelData:
+        """Score endpoint means over the intersecting streamlines, with precision.
+
+        Alongside the per-target mean, emits a per-target standard error
+        (``std / sqrt(n)`` across the intersecting streamlines, float64) so
+        callers can see how precisely each target is estimated -- this is
+        free, since the per-streamline values are already in hand. When the
+        intersecting-streamline count is below ``_MIN_RELIABLE_STREAMLINES``,
+        a warning names the subject and set: the mean itself is not wrong,
+        but with only a handful of streamlines it can be dominated by noise
+        (see the module-level comment on ``_MIN_RELIABLE_STREAMLINES``).
+        """
         prod = self._structural_products[set_name]
         n_intersecting = int(len(intersecting_ids))
         if n_intersecting == 0:
             # Port-source convention: no intersecting streamlines -> 0.0, n=0.
             scores = dict.fromkeys(prod.targets, 0.0)
+            se = dict.fromkeys(prod.targets, 0.0)
         else:
             values = prod.endpoint_values[intersecting_ids]  # (n_intersecting, k)
             means = values.mean(axis=0, dtype=np.float64)
+            stds = values.std(axis=0, dtype=np.float64)
+            se_values = stds / np.sqrt(n_intersecting)
             scores = {t: float(m) for t, m in zip(prod.targets, means, strict=True)}
+            se = {t: float(v) for t, v in zip(prod.targets, se_values, strict=True)}
+
+        if n_intersecting < _MIN_RELIABLE_STREAMLINES:
+            subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
+            logger.warning(
+                "Fingerprint structural lens: lesion for '%s' intersects only "
+                "%d streamline(s) in reference-map set '%s' (below the "
+                "reliability floor of %d). The structural fingerprint is "
+                "poorly sampled and should be interpreted alongside the "
+                "per-target standard error reported in the sidecar's 'se' "
+                "metadata.",
+                subject_id,
+                n_intersecting,
+                set_name,
+                _MIN_RELIABLE_STREAMLINES,
+            )
 
         return ParcelData(
             name=f"fingerprint_{set_name}_structural",
@@ -534,6 +599,7 @@ class Fingerprint(BaseAnalysis):
                 "lens": "structural",
                 "method": "mean",
                 "n_streamlines": n_intersecting,
+                "se": se,
                 "endpoint_combine": prod.metadata.get("endpoint_combine", "mean"),
                 "tractogram_path": str(self.tractogram_path),
                 "refmaps_dir": str(self.refmaps_dir),
