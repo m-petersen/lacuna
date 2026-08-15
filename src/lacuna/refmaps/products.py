@@ -264,9 +264,12 @@ def _refset_matrix_on_grid(
     return np.vstack(rows)
 
 
+_VIF_WARN_THRESHOLD = 10.0
+
+
 def _check_stage1_collinearity(
-    set_name: str, refset_matrix: np.ndarray, stage1_mask: np.ndarray
-) -> None:
+    set_name: str, targets: list[str], refset_matrix: np.ndarray, stage1_mask: np.ndarray
+) -> dict[str, Any]:
     """Warn on high collinearity; hard-fail on a rank-deficient stage-1 design.
 
     Ported from the 010-nt-mapping branch's inline collinearity check in
@@ -281,20 +284,41 @@ def _check_stage1_collinearity(
     solution with no meaningful per-target interpretation. That case is a
     hard failure, not a warning.
 
+    The condition number of ``X^T X`` alone is too coarse an instrument once
+    sets grow past a handful of targets: a diagnostic run on the bundled
+    22-target ``nt`` set (see ``docs/superpowers/plans/2026-08-15-fingerprint.md``
+    Task 4 addendum) found ``cond(X^T X) = 353.6`` -- comfortably under the
+    warning threshold below -- while 6/22 individual targets had a
+    per-target variance inflation factor (VIF) above 10 (max 29.1), meaning
+    their partial-beta standard errors are inflated 3-5x by near-duplicate
+    target maps. Per-target VIF is checked in addition to the condition
+    number for exactly this reason.
+
     Parameters
     ----------
     set_name : str
         Named in the warning/error for actionability.
+    targets : list[str]
+        Target names, same order as *refset_matrix*'s rows.
     refset_matrix : np.ndarray
         Shape ``(n_targets, n_voxels)``.
     stage1_mask : np.ndarray
         Boolean, shape ``(n_voxels,)``.
 
+    Returns
+    -------
+    dict
+        ``{"vif": dict[str, float], "max_vif": float, "condition_number": float}``
+        -- diagnostics to persist on the resulting product's metadata.
+
     Raises
     ------
     RefmapError
         If the stage-1 design matrix is exactly rank-deficient
-        (``matrix_rank < n_targets``).
+        (``matrix_rank < n_targets``), or if its correlation matrix is
+        numerically singular (targets collinear to the point that VIF is
+        undefined -- effectively the same failure mode by a different
+        route).
     """
     x_check = refset_matrix[:, stage1_mask].T  # (n_vox_s1, n_targets)
     n_targets = x_check.shape[1]
@@ -311,6 +335,65 @@ def _check_stage1_collinearity(
         )
 
     cond = float(np.linalg.cond(x_check.T @ x_check))
+
+    if n_targets < 2:
+        # VIF measures collinearity with OTHER targets; with a single
+        # target there is nothing to be collinear with, so it is
+        # trivially 1.0 (R^2 = 0) and np.corrcoef's degenerate
+        # single-column case (division by zero -> NaN) never comes up.
+        vif = {targets[0]: 1.0}
+    else:
+        corr = np.corrcoef(x_check, rowvar=False)
+        try:
+            inv_corr = np.linalg.inv(corr)
+        except np.linalg.LinAlgError as exc:
+            raise RefmapError(
+                f"Set '{set_name}': stage-1 regressor correlation matrix is "
+                "numerically singular, even though voxel-space rank "
+                f"({rank}) is nominally full ({n_targets} targets). This means "
+                "variance inflation factors are undefined -- targets are "
+                "collinear to the point of exact linear dependence. Betas from "
+                "such a design are not meaningful; reduce the target set or "
+                "review map construction."
+            ) from exc
+        vif = {t: float(v) for t, v in zip(targets, np.diag(inv_corr), strict=True)}
+
+    max_vif = max(vif.values())
+    median_vif = float(np.median(list(vif.values())))
+
+    logger.info(
+        "Set '%s': stage-1 collinearity summary -- max VIF %.2f, median VIF "
+        "%.2f, condition number %.1f.",
+        set_name,
+        max_vif,
+        median_vif,
+        cond,
+    )
+
+    offenders = sorted(
+        ((t, v) for t, v in vif.items() if v > _VIF_WARN_THRESHOLD),
+        key=lambda kv: kv[1],
+        reverse=True,
+    )
+    if offenders:
+        abs_corr = np.abs(corr)
+        np.fill_diagonal(abs_corr, 0.0)
+        i, j = np.unravel_index(np.argmax(abs_corr), abs_corr.shape)
+        offender_str = ", ".join(f"{t}={v:.1f}" for t, v in offenders)
+        logger.warning(
+            "Set '%s': %d target(s) with high collinearity (VIF > %.0f): %s. "
+            "Worst correlated pair: %s vs %s (r=%.3f). Partial betas for "
+            "these targets are conditional on strongly overlapping maps; "
+            "consider a curated hypothesis-driven subset.",
+            set_name,
+            len(offenders),
+            _VIF_WARN_THRESHOLD,
+            offender_str,
+            targets[i],
+            targets[j],
+            float(corr[i, j]),
+        )
+
     if cond > 1000:
         logger.warning(
             "Set '%s': high condition number (%.1f) in the stage-1 regressor "
@@ -318,6 +401,8 @@ def _check_stage1_collinearity(
             set_name,
             cond,
         )
+
+    return {"vif": vif, "max_vif": max_vif, "condition_number": cond}
 
 
 def subject_key(batch_file: str | Path, index: int) -> str:
@@ -451,8 +536,16 @@ def build_functional_product(
                 f"Set '{refset.name}': stage-1 mask is empty (no voxel is nonzero across "
                 "all target maps within the connectome mask)."
             )
-        _check_stage1_collinearity(refset.name, matrix, mask1)
-        prepared.append({"refset": refset, "matrix": matrix, "mask1": mask1, "rows": []})
+        collinearity = _check_stage1_collinearity(refset.name, refset.targets, matrix, mask1)
+        prepared.append(
+            {
+                "refset": refset,
+                "matrix": matrix,
+                "mask1": mask1,
+                "rows": [],
+                "collinearity": collinearity,
+            }
+        )
 
     subject_keys: list[str] = []
     for batch_idx, bf in enumerate(batch_files):
@@ -478,6 +571,7 @@ def build_functional_product(
     for item in prepared:
         refset: ReferenceMapSet = item["refset"]
         stacked = np.stack(item["rows"], axis=0).astype(np.float32)  # (n_sub, T, k)
+        collinearity = item["collinearity"]
         prod = FunctionalProduct(
             set_name=refset.name,
             targets=list(refset.targets),
@@ -491,6 +585,9 @@ def build_functional_product(
                 "method": "stage1_ols",
                 "created_at": created_at,
                 "lacuna_version": __version__,
+                "vif": collinearity["vif"],
+                "max_vif": collinearity["max_vif"],
+                "condition_number": collinearity["condition_number"],
             },
         )
         save_functional_product(prod, output_dir, overwrite=True)

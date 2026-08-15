@@ -693,23 +693,34 @@ class Fingerprint(BaseAnalysis):
 
     def _functional_result(self, set_name: str, stats: dict[str, dict[str, float]]) -> ParcelData:
         prod = self._functional_products[set_name]
+        metadata = {
+            "set": set_name,
+            "lens": "functional",
+            "method": "temporal",
+            "beta_mean": stats["beta_mean"],
+            "t": stats["t"],
+            "z": stats["z"],
+            "p": stats["p"],
+            "n_subjects": stats["n_subjects"],
+            "connectome_path": str(self.connectome_path),
+            "refmaps_dir": str(self.refmaps_dir),
+        }
+        # Stage-1 collinearity diagnostics computed at prepare time (see
+        # ``lacuna.refmaps.products._check_stage1_collinearity``). Older
+        # products built before this diagnostic existed simply lack the
+        # key -- skip gracefully rather than surfacing a partial/misleading
+        # reliability context.
+        vif = prod.metadata.get("vif")
+        if vif is not None:
+            metadata["vif"] = vif
+            metadata["max_vif"] = prod.metadata.get("max_vif")
+            metadata["condition_number"] = prod.metadata.get("condition_number")
         return ParcelData(
             name=f"fingerprint_{set_name}_functional",
             data=dict(stats["beta_mean"]),
             region_labels=list(prod.targets),
             aggregation_method="temporal_regression",
-            metadata={
-                "set": set_name,
-                "lens": "functional",
-                "method": "temporal",
-                "beta_mean": stats["beta_mean"],
-                "t": stats["t"],
-                "z": stats["z"],
-                "p": stats["p"],
-                "n_subjects": stats["n_subjects"],
-                "connectome_path": str(self.connectome_path),
-                "refmaps_dir": str(self.refmaps_dir),
-            },
+            metadata=metadata,
         )
 
     # ------------------------------------------------------------------

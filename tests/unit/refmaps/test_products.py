@@ -11,6 +11,7 @@ connectome batches" test in the repo.
 
 from __future__ import annotations
 
+import json
 import logging
 
 import h5py
@@ -260,6 +261,64 @@ class TestFunctionalProduct:
         messages = [record.getMessage() for record in caplog.records]
         assert any("condition number" in m for m in messages)
         assert any("collinear" in m for m in messages)
+
+    def test_vif_warns_and_names_collinear_targets(self, fake_connectome, tmp_path, caplog):
+        # T2 = 0.95*T1 + noise (rho tuned so the realized sample correlation
+        # over 8 voxels lands ~0.977): collinear enough to push VIF well
+        # past the warning threshold for both targets, but not exactly
+        # rank-deficient.
+        rng = np.random.default_rng(1)
+        n_vox = len(VOXEL_COORDS)
+        t1 = rng.standard_normal(n_vox)
+        e = rng.standard_normal(n_vox)
+        t2 = 0.95 * t1 + np.sqrt(1 - 0.95**2) * e
+        refset = _make_refset("vifpair", {"T1": t1, "T2": t2})
+
+        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
+            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+
+        prod = load_functional_product(tmp_path, "vifpair")
+        assert prod.metadata["vif"]["T1"] > 5
+        assert prod.metadata["vif"]["T2"] > 5
+        assert prod.metadata["max_vif"] == pytest.approx(max(prod.metadata["vif"].values()))
+        assert isinstance(prod.metadata["condition_number"], float)
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("T1" in m and "T2" in m and "VIF" in m for m in messages)
+
+    def test_no_vif_warning_for_near_orthogonal_maps(self, fake_connectome, tmp_path, caplog):
+        rng = np.random.default_rng(2)
+        n_vox = len(VOXEL_COORDS)
+        refset = _make_refset(
+            "orthogonalish",
+            {"T1": rng.standard_normal(n_vox), "T2": rng.standard_normal(n_vox)},
+        )
+
+        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
+            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+
+        prod = load_functional_product(tmp_path, "orthogonalish")
+        assert prod.metadata["vif"]["T1"] < 5
+        assert prod.metadata["vif"]["T2"] < 5
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert not any("VIF" in m for m in messages)
+
+    def test_vif_metadata_round_trips_and_is_json_serializable(
+        self, fake_connectome, small_refset, tmp_path
+    ):
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        prod = load_functional_product(tmp_path, small_refset.name)
+
+        assert set(prod.metadata["vif"]) == set(small_refset.targets)
+        for v in prod.metadata["vif"].values():
+            assert isinstance(v, float)
+        assert isinstance(prod.metadata["max_vif"], float)
+        assert isinstance(prod.metadata["condition_number"], float)
+        # Round-trips through JSON with no numpy scalar types surviving.
+        json.loads(json.dumps(prod.metadata))
 
     def test_rank_deficient_painted_set_raises(self, fake_connectome, tmp_path):
         # A parcellation matching the connectome grid, split into 2 parcels

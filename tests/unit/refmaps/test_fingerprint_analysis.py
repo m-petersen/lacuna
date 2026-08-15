@@ -353,6 +353,56 @@ class TestFunctionalLens:
         # value == mean beta across connectome subjects
         assert parcel.data["A"] == pytest.approx(meta["beta_mean"]["A"])
 
+    def test_metadata_carries_vif_dict(self, tmp_path, planted_connectome):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
+        result = analysis.run(_lesion_subject())
+        parcel = result.results["Fingerprint"]["fingerprint_planted_functional"]
+
+        assert set(parcel.metadata["vif"]) == {"A", "B"}
+        assert all(isinstance(v, float) for v in parcel.metadata["vif"].values())
+        assert isinstance(parcel.metadata["max_vif"], float)
+        assert isinstance(parcel.metadata["condition_number"], float)
+
+    def test_missing_vif_in_older_product_skipped_gracefully(self, tmp_path, planted_connectome):
+        import json
+
+        import h5py
+
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        # Simulate a product built before this diagnostic existed: strip
+        # the vif/max_vif/condition_number keys from the persisted metadata.
+        product_path = root / "sets" / refset.name / "functional_timeseries.h5"
+        with h5py.File(product_path, "r+") as hf:
+            metadata = json.loads(hf.attrs["metadata"])
+            for key in ("vif", "max_vif", "condition_number"):
+                metadata.pop(key, None)
+            del hf.attrs["metadata"]
+            hf.attrs["metadata"] = json.dumps(metadata)
+
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
+        result = analysis.run(_lesion_subject())
+        parcel = result.results["Fingerprint"]["fingerprint_planted_functional"]
+
+        assert "vif" not in parcel.metadata
+        assert "max_vif" not in parcel.metadata
+        assert "condition_number" not in parcel.metadata
+        # The rest of the functional metadata is unaffected.
+        assert parcel.metadata["lens"] == "functional"
+        assert parcel.metadata["n_subjects"] == N_SUBJECTS
+
     def test_subject_key_mismatch_raises(self, tmp_path, refmaps_dir, small_refset):
         from lacuna.analysis.fingerprint import Fingerprint
 
