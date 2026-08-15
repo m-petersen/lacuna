@@ -138,9 +138,15 @@ class TestScoreFunctionalTemporal:
         ts_a = rng.standard_normal(T)
         ts_b = rng.standard_normal(T)
         lesion = 2.0 * ts_a + 0.5 * ts_b + 0.1 * rng.standard_normal(T)
+        expected_scale = lesion.std()
         betas = score_functional_temporal({"A": ts_a, "B": ts_b}, lesion_timeseries=lesion)
-        assert betas["A"] == pytest.approx(2.0, abs=0.1)
-        assert betas["B"] == pytest.approx(0.5, abs=0.1)
+        # Betas are in standardized units (per-SD-of-lesion, per-SD-of-target),
+        # so the planted raw coefficients are recovered only after dividing
+        # by the lesion timeseries' own SD.
+        assert betas["A"] == pytest.approx(2.0 / expected_scale, abs=0.05)
+        assert betas["B"] == pytest.approx(0.5 / expected_scale, abs=0.05)
+        # Scale-free sanity check: the ratio between betas is scale-invariant.
+        assert betas["A"] / betas["B"] == pytest.approx(4.0, rel=0.1)
 
     def test_joint_not_marginal(self):
         # correlated regressors: joint betas must partition variance

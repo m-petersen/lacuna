@@ -157,11 +157,18 @@ def score_functional_temporal(
 
     Targets within one set are fit together (partial betas): targets of one
     domain partition variance competitively, per the set-as-model-boundary
-    rule. Reference (target) timeseries are standardized (zero mean, unit
-    variance) before the fit, so betas are comparable across targets within
-    a set; the lesion timeseries is only implicitly centered (via the
-    intercept column), not variance-scaled, so a beta directly recovers the
-    target's contribution in the lesion timeseries' own units. The stage-1
+    rule. Both the lesion timeseries and the target timeseries are
+    standardized (zero mean, unit variance) before the fit, so a beta is in
+    standardized units: the expected change in the lesion timeseries, in
+    units of its own SD, per one-SD change in the target timeseries. This
+    makes betas amplitude-invariant and directly comparable not only across
+    targets within a set but also across connectome subjects, whose raw
+    BOLD amplitude varies for reasons unrelated to connectivity. That
+    cross-subject comparability matters downstream: the fingerprint
+    functional lens fits this model once per connectome subject and
+    aggregates the per-subject betas into a mean/t/z statistic across
+    ~1000 subjects — unstandardized-y betas would inherit each subject's
+    raw amplitude as noise in exactly that group statistic. The stage-1
     timeseries this consumes follow the REACT approach (Dipasquale et al.,
     2019, NeuroImage).
 
@@ -171,6 +178,7 @@ def score_functional_temporal(
     y = np.asarray(lesion_timeseries, dtype=float)
     if y.std() == 0:
         return dict.fromkeys(targets, 0.0)
+    y = (y - y.mean()) / y.std()
 
     cols = []
     for t in targets:
