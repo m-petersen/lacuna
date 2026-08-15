@@ -96,8 +96,15 @@ class RunConfig:
         if hasattr(args, "keep_intermediate") and args.keep_intermediate:
             analysis_options["keep_intermediate"] = args.keep_intermediate
 
-        # FNM/SNM connectome path - always provided as path
-        if hasattr(args, "connectome_path") and args.connectome_path:
+        # FNM/SNM connectome path - always provided as path. Fingerprint (fp)
+        # takes connectome_path/tractogram_path as direct constructor kwargs
+        # (raw paths, not registry names) - handled in the fp-specific block
+        # below, not via the registry-registration path.
+        if (
+            hasattr(args, "connectome_path")
+            and args.connectome_path
+            and args.analysis not in ("fp", "fingerprint")
+        ):
             analysis_options["_connectome_path"] = args.connectome_path
         if hasattr(args, "method") and args.method:
             analysis_options["method"] = args.method
@@ -148,6 +155,18 @@ class RunConfig:
                 analysis_options["matrix_path"] = args.matrix_path
             if getattr(args, "lesion_weighting", None) is not None:
                 analysis_options["lesion_weighting"] = args.lesion_weighting
+
+        # Fingerprint (fp)-specific options
+        if args.analysis in ("fp", "fingerprint"):
+            analysis_options["refmaps_dir"] = args.refmaps_dir
+            if getattr(args, "reference_maps", None):
+                analysis_options["sets"] = args.reference_maps
+            if getattr(args, "lenses", None):
+                analysis_options["lenses"] = args.lenses
+            if getattr(args, "connectome_path", None) is not None:
+                analysis_options["connectome_path"] = args.connectome_path
+            if getattr(args, "tractogram_path", None) is not None:
+                analysis_options["tractogram_path"] = args.tractogram_path
 
         return cls(
             bids_dir=args.bids_dir,

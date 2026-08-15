@@ -279,13 +279,15 @@ def _build_run_parser(subparsers) -> None:
             "  fd   (focaldamage)                      - Lesion overlap with parcellations\n"
             "  fnm  (functionalnetworkmapping)            - Functional lesion connectivity maps\n"
             "  snm  (structuralnetworkmapping)            - White matter disconnection\n"
-            "  afnm (acceleratedfunctionalnetworkmapping)      - Accelerated functional LNM (M @ C)\n\n"
+            "  afnm (acceleratedfunctionalnetworkmapping)      - Accelerated functional LNM (M @ C)\n"
+            "  fp   (fingerprint)                          - Reference-map fingerprinting\n\n"
             "Examples:\n"
             "  lacuna run fd /bids /output --parcel-atlases schaefer2018parcels100networks7\n"
             "  lacuna run fnm /bids /output --connectome-path /path/to/gsp1000_batches --method boes\n"
             "  lacuna run snm /bids /output --connectome-path /path/to/tractogram.tck --nprocs 4\n"
             "  lacuna run afnm /bids /output --matrix-path /path/to/gsp1000_schaefer400.tsv \\\n"
-            "      --parcel-atlases schaefer2018parcels400networks17"
+            "      --parcel-atlases schaefer2018parcels400networks17\n"
+            "  lacuna run fp /bids /output --refmaps-dir /data/refmaps"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -303,6 +305,7 @@ def _build_run_parser(subparsers) -> None:
     _build_fnm_parser(analysis_subparsers)
     _build_snm_parser(analysis_subparsers)
     _build_afnm_parser(analysis_subparsers)
+    _build_fp_parser(analysis_subparsers)
 
 
 def _add_shared_run_arguments(parser: ArgumentParser) -> None:
@@ -779,6 +782,97 @@ def _build_afnm_parser(subparsers) -> None:
             "Custom parcellation: a short name for output labelling, NIfTI file "
             "path, labels file path, and coordinate space. Must match the "
             "parcellation used to build --matrix-path."
+        ),
+    )
+
+
+def _build_fp_parser(subparsers) -> None:
+    """Add the Fingerprint (fp) analysis parser."""
+    fp_parser = subparsers.add_parser(
+        "fp",
+        aliases=["fingerprint"],
+        help="Relate lesions to reference-map sets (focal/structural/functional lenses)",
+        description=(
+            "Lesion Fingerprinting Analysis\n\n"
+            "Relates a lesion to named reference-map sets (bundled neurotransmitter\n"
+            "PET collection, custom NIfTI directories, or ROI tables painted onto a\n"
+            "parcellation) through up to three lenses: focal overlap, structural\n"
+            "streamline endpoints, and functional temporal regression against a\n"
+            "normative connectome.\n\n"
+            "Reference-map sets and their per-lens products must be prepared first\n"
+            "with 'lacuna prepare fp'.\n\n"
+            "Examples:\n"
+            "  lacuna run fp /bids /output --refmaps-dir /data/refmaps\n"
+            "  lacuna run fp /bids /output --refmaps-dir /data/refmaps \\\n"
+            "      --reference-maps nt --lenses focal\n"
+            "  lacuna run fp /bids /output --refmaps-dir /data/refmaps \\\n"
+            "      --lenses structural --tractogram-path /path/to/tractogram.tck"
+        ),
+        formatter_class=RawDescriptionHelpFormatter,
+    )
+
+    _add_shared_run_arguments(fp_parser)
+
+    g_perf = fp_parser.add_argument_group("Performance options")
+    g_perf.add_argument(
+        "--nprocs",
+        type=int,
+        default=-1,
+        metavar="N",
+        help="Number of parallel processes (-1 for all CPUs)",
+    )
+    g_perf.add_argument(
+        "--batch-size",
+        type=int,
+        default=-1,
+        metavar="N",
+        help=(
+            "Number of subjects to process before writing outputs (-1 for all). "
+            "Lower values produce incremental output and reduce peak memory."
+        ),
+    )
+
+    g_fp = fp_parser.add_argument_group("Fingerprint options")
+    g_fp.add_argument(
+        "--refmaps-dir",
+        type=Path,
+        required=True,
+        metavar="PATH",
+        help="A 'lacuna prepare fp' output directory (contains sets/<name>/).",
+    )
+    g_fp.add_argument(
+        "--reference-maps",
+        nargs="+",
+        type=str,
+        metavar="SET",
+        help="Reference-map set names to score (default: all prepared sets).",
+    )
+    g_fp.add_argument(
+        "--lenses",
+        nargs="+",
+        choices=["focal", "structural", "functional"],
+        metavar="LENS",
+        help=(
+            "Lenses to compute (default: auto-select per set from the products "
+            "available under --refmaps-dir)."
+        ),
+    )
+    g_fp.add_argument(
+        "--connectome-path",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "HDF5 connectome (file or batch directory) for the functional lens. "
+            "Must be the same connectome the functional product was prepared from."
+        ),
+    )
+    g_fp.add_argument(
+        "--tractogram-path",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Tractogram (.tck) for the structural lens. Must be the same "
+            "tractogram the structural product was built from."
         ),
     )
 

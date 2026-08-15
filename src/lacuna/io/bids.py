@@ -575,6 +575,17 @@ def export_parcel_data(
     # Create DataFrame
     df = pd.DataFrame([{"region": k, "value": v} for k, v in parcel_data.data.items()])
 
+    # Fingerprint functional-lens extras: per-target t/z/p dicts, added as
+    # extra columns alongside the required region/value pair. Statistics
+    # (vectorstats) and the report's parcel-table loader only read
+    # region/value and tolerate/ignore extra columns.
+    metadata = parcel_data.metadata or {}
+    if "set" in metadata and "lens" in metadata:
+        for extra_col in ("t", "z", "p"):
+            extra = metadata.get(extra_col)
+            if isinstance(extra, dict) and set(extra) >= set(parcel_data.data):
+                df[extra_col] = df["region"].map(extra)
+
     # Save TSV
     df.to_csv(tsv_path, sep="\t", index=False)
 
@@ -929,7 +940,19 @@ def export_bids_derivatives(
 
                 # ParcelData -> TSV (goes to anat/ for BIDS compliance)
                 elif isinstance(value, ParcelDataType) and export_parcel_data:
-                    bf = BidsFilename.from_result_key(key, "values", namespace=_namespace)
+                    fp_metadata = value.metadata or {}
+                    if "set" in fp_metadata and "lens" in fp_metadata:
+                        # Fingerprint (fp) results: refmap-<set>_lens-<lens>
+                        # entities and a dedicated 'fingerprint' suffix
+                        # instead of atlas/parcelstats.
+                        bf = BidsFilename(
+                            method="fp",
+                            refmap=fp_metadata["set"],
+                            lens=fp_metadata["lens"],
+                            suffix="fingerprint",
+                        )
+                    else:
+                        bf = BidsFilename.from_result_key(key, "values", namespace=_namespace)
                     bids_key = str(bf)
                     try:
                         written_files.append(
