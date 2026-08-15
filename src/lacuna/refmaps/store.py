@@ -38,7 +38,7 @@ PROVENANCE_FILENAME = "provenance.json"
 SCHEMA_VERSION = 1
 
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9_.+-]")
-_SPACE_ENTITY_RE = re.compile(r"space-([A-Za-z0-9]+)")
+_SPACE_ENTITY_RE = re.compile(r"(?:^|_)space-([A-Za-z0-9]+)")
 _NT_MAP_FILENAME_TEMPLATE = "{map_id}_space-MNI152NLin6Asym_desc-proc.nii.gz"
 
 

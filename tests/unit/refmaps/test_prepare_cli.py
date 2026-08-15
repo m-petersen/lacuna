@@ -18,10 +18,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from lacuna.assets.parcellations.loader import Parcellation
+from lacuna.assets.parcellations.registry import ParcellationMetadata
 from lacuna.cli.parser import build_parser
 from lacuna.data.ntatlas import load_collection, parse_target
-from lacuna.prepare.fingerprint import run_prepare_fingerprint_cli
+from lacuna.prepare.fingerprint import _resolve_parcellation, run_prepare_fingerprint_cli
 from lacuna.refmaps.products import FUNCTIONAL_PRODUCT_FILENAME, STRUCTURAL_PRODUCT_FILENAME
+from lacuna.refmaps.roi import build_set_from_roi_table
 from lacuna.refmaps.store import PROVENANCE_FILENAME, load_set
 
 # ---------------------------------------------------------------------------
@@ -190,6 +193,78 @@ class TestParser:
 
 
 # ---------------------------------------------------------------------------
+# _resolve_parcellation: bundled-name branch
+# ---------------------------------------------------------------------------
+
+
+class TestResolveParcellationBundled:
+    def test_bundled_name_writes_index_labels_that_feed_roi_py(self, tmp_path, monkeypatch):
+        """Mock load_parcellation (real bundled atlases are slow to load) and
+        verify _resolve_parcellation writes an '<id> <name>' label file that
+        build_set_from_roi_table's stricter parser actually accepts -- the
+        registry's own on-disk label files use a different, incompatible
+        one-name-per-line format (see the module docstring)."""
+        import lacuna.prepare.fingerprint as fp_mod
+
+        data = np.zeros((4, 4, 4), dtype="int16")
+        data[0] = 1
+        data[1] = 2
+        img = nib.Nifti1Image(data, np.diag([2.0, 2.0, 2.0, 1.0]))
+        fake_parc = Parcellation(
+            image=img,
+            labels={1: "regionA", 2: "regionB"},
+            metadata=ParcellationMetadata(
+                name="toy_atlas",
+                description="toy",
+                space="MNI152NLin6Asym",
+                resolution=2.0,
+            ),
+        )
+        monkeypatch.setattr(fp_mod, "load_parcellation", lambda name: fake_parc)
+
+        work_dir = tmp_path / "work"
+        work_dir.mkdir()
+        img_path, labels_path, space, resolution = _resolve_parcellation(
+            ["toy_atlas"], work_dir=work_dir
+        )
+
+        assert space == "MNI152NLin6Asym"
+        assert resolution == 2.0
+        assert labels_path.read_text().splitlines() == ["1 regionA", "2 regionB"]
+
+        table = tmp_path / "expr.tsv"
+        pd.DataFrame({"region": ["regionA", "regionB"], "GENE1": [1.0, 2.0]}).to_csv(
+            table, sep="\t", index=False
+        )
+        refset = build_set_from_roi_table(
+            table,
+            parcellation_img=img_path,
+            parcellation_labels=labels_path,
+            name="t",
+            space=space,
+            resolution=resolution,
+            zscore=False,
+        )
+        assert refset.targets == ["GENE1"]
+        painted = np.asarray(refset.get_map("GENE1").dataobj)
+        assert np.all(painted[0] == 1.0)
+        assert np.all(painted[1] == 2.0)
+
+    def test_bundled_name_unknown_raises_refmap_error(self, tmp_path, monkeypatch):
+        import lacuna.prepare.fingerprint as fp_mod
+
+        def fake_load(name):
+            raise KeyError(f"Parcellation '{name}' not found in registry.")
+
+        monkeypatch.setattr(fp_mod, "load_parcellation", fake_load)
+
+        from lacuna.refmaps.errors import RefmapError
+
+        with pytest.raises(RefmapError, match="not found in registry"):
+            _resolve_parcellation(["nonexistent"], work_dir=tmp_path)
+
+
+# ---------------------------------------------------------------------------
 # Handler: base sets
 # ---------------------------------------------------------------------------
 
@@ -348,6 +423,99 @@ class TestBundledResolution:
         loaded = load_set(set_dir)
         assert loaded.domain == "neurotransmitter"
         assert set(loaded.targets) == {"D1", "D23"}
+
+    def _monkeypatch_nt_download(self, monkeypatch, cache_dir):
+        import lacuna.prepare.fingerprint as fp_mod
+
+        def fake_ensure(cache_dir_arg, **_kw):
+            cache_dir_arg = Path(cache_dir_arg)
+            cache_dir_arg.mkdir(parents=True, exist_ok=True)
+            for mid in _dopamine_map_ids():
+                _write_nt_map(cache_dir_arg, mid)
+            return cache_dir_arg
+
+        monkeypatch.setattr(fp_mod, "default_bundled_cache_dir", lambda name: cache_dir)
+        monkeypatch.setattr(fp_mod, "ensure_nt_collection", fake_ensure)
+
+    def test_matching_space_override_accepted_for_bundled_source(self, tmp_path, monkeypatch):
+        """--space threaded into build_reference_set for the bundled branch:
+        NT filenames carry 'space-MNI152NLin6Asym', so a matching override
+        is accepted (and the build succeeds) rather than being ignored."""
+        cache_dir = tmp_path / "cache" / "nt"
+        self._monkeypatch_nt_download(monkeypatch, cache_dir)
+
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=["nt"], output=out, space="MNI152NLin6Asym")
+        )
+        assert rc == 0
+        loaded = load_set(out / "sets" / "nt")
+        assert loaded.space == "MNI152NLin6Asym"
+
+    def test_mismatching_space_override_errors_for_bundled_source(self, tmp_path, monkeypatch):
+        """A mismatching --space now errors 'for free' via build_reference_set's
+        own space_override validation against the NT filenames' entity."""
+        cache_dir = tmp_path / "cache" / "nt"
+        self._monkeypatch_nt_download(monkeypatch, cache_dir)
+
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=["nt"], output=out, space="MNI152NLin2009cAsym")
+        )
+        assert rc == 1
+        assert not (out / "sets" / "nt" / PROVENANCE_FILENAME).exists()
+
+
+# ---------------------------------------------------------------------------
+# Handler: --space is meaningless for table-only invocations
+# ---------------------------------------------------------------------------
+
+
+class TestSpaceUnusedForTableOnly:
+    def test_table_only_with_space_errors(self, table_source, custom_parcellation, tmp_path):
+        nii, labels = custom_parcellation
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(
+                reference_maps=[str(table_source)],
+                parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
+                output=out,
+                space="MNI152NLin6Asym",
+            )
+        )
+        assert rc == 1
+        assert not (out / "sets").exists()
+
+    def test_table_only_with_space_error_message_mentions_space(
+        self, table_source, custom_parcellation, tmp_path, capsys
+    ):
+        nii, labels = custom_parcellation
+        out = tmp_path / "out"
+        run_prepare_fingerprint_cli(
+            _args(
+                reference_maps=[str(table_source)],
+                parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
+                output=out,
+                space="MNI152NLin6Asym",
+            )
+        )
+        assert "--space" in capsys.readouterr().err
+
+    def test_table_plus_dir_with_space_does_not_error(
+        self, table_source, custom_parcellation, dir_source, tmp_path
+    ):
+        """--space is used by the dir source, so a mixed table+dir build is fine."""
+        nii, labels = custom_parcellation
+        out = tmp_path / "out"
+        rc = run_prepare_fingerprint_cli(
+            _args(
+                reference_maps=[str(table_source), str(dir_source)],
+                parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
+                output=out,
+                space="MNI152NLin6Asym",
+            )
+        )
+        assert rc == 0
 
 
 # ---------------------------------------------------------------------------

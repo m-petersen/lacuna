@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -71,6 +72,30 @@ def _sha256(path: Path) -> str:
 def _map_filename(map_id: str) -> str:
     """Filename ``build_reference_set`` globs for a given map id."""
     return f"{map_id}_space-MNI152NLin6Asym_desc-proc.nii.gz"
+
+
+def _download_to(url: str, dest: Path, *, timeout: int = 60) -> None:
+    """Stream *url* to *dest*, bounded by *timeout* seconds.
+
+    Uses ``urlopen`` + ``shutil.copyfileobj`` rather than
+    ``urllib.request.urlretrieve``, which does not accept a per-call
+    timeout (a stalled connection would otherwise hang forever). On any
+    failure, *dest* is removed if partially written.
+
+    Raises
+    ------
+    RefmapError
+        On a network failure (including a timeout).
+    """
+    try:
+        with (
+            urllib.request.urlopen(url, timeout=timeout) as response,  # noqa: S310
+            open(dest, "wb") as f,
+        ):
+            shutil.copyfileobj(response, f)
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        dest.unlink(missing_ok=True)
+        raise RefmapError(f"Failed to download {url}: {e}") from e
 
 
 def ensure_nt_collection(
@@ -136,10 +161,7 @@ def ensure_nt_collection(
         expected_hash = file_hashes[rel_path]
 
         tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
-        try:
-            urllib.request.urlretrieve(map_download_url, tmp_path)  # noqa: S310
-        except (urllib.error.URLError, TimeoutError) as e:
-            raise RefmapError(f"Failed to download {map_download_url}: {e}") from e
+        _download_to(map_download_url, tmp_path, timeout=60)
 
         actual_hash = _sha256(tmp_path)
         if actual_hash != expected_hash:

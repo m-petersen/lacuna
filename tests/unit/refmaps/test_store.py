@@ -238,6 +238,22 @@ class TestGenericDirectoryIngestion:
             "serotonin_space-MNI152NLin2009cAsym",
         }
 
+    def test_word_containing_space_substring_is_not_a_false_positive_entity(self, tmp_path):
+        """'aerospace-2.nii.gz' must NOT be treated as carrying a 'space-2' entity.
+
+        The 'space-<X>' entity match requires a preceding '_' or start of
+        string; a bare substring match inside an unrelated word (here,
+        'aero' + 'space-2') must not bypass the --space requirement.
+        """
+        _write_plain_map(tmp_path, "aerospace-2.nii.gz")
+        _write_plain_map(tmp_path, "serotonin.nii.gz")
+
+        with pytest.raises(RefmapError, match="--space"):
+            build_reference_set(tmp_path, name="custom")
+
+        refset = build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
+        assert set(refset.targets) == {"aerospace-2", "serotonin"}
+
     def test_inconsistent_space_entities_raise(self, tmp_path):
         _write_plain_map(tmp_path, "dopamine_space-MNI152NLin6Asym.nii.gz")
         _write_plain_map(tmp_path, "serotonin_space-MNI152NLin2009cAsym.nii.gz")

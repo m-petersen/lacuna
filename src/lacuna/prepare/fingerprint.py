@@ -186,7 +186,12 @@ def _build_set(
     if verbose:
         print(f"[prepare fp] ensuring bundled set '{name}' is downloaded to {cache_dir} ...")
     ensure_nt_collection(cache_dir)
-    return build_reference_set(cache_dir, name=name, domain="neurotransmitter", zscore=zscore)
+    # NT filenames always carry a 'space-MNI152NLin6Asym' entity, so a
+    # mismatching --space errors for free via build_reference_set's own
+    # space_override validation -- no separate check needed here.
+    return build_reference_set(
+        cache_dir, name=name, domain="neurotransmitter", zscore=zscore, space=space_override
+    )
 
 
 # ----------------------------------------------------------------------
@@ -262,6 +267,12 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
             raise RefmapError(
                 "--parcellation is required when a --reference-maps source is a "
                 "ROI table (*.tsv)."
+            )
+        if space_override and all(kind == "table" for _, kind in classified):
+            raise RefmapError(
+                "--space is unused for table sources (their space comes from "
+                "--parcellation); remove --space, or add a directory/bundled "
+                "--reference-maps source."
             )
 
         sets: list[ReferenceMapSet] = []

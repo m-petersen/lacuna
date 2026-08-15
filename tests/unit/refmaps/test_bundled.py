@@ -6,21 +6,28 @@ Mirrors the download/verify/skip/force/hash-mismatch behaviors of the
 adapted to this branch's minimal, envelope-free download helper: a plain
 directory of ``<map_id>_space-MNI152NLin6Asym_desc-proc.nii.gz`` files ready
 for :func:`lacuna.refmaps.store.build_reference_set`.
+
+Downloads (both the file-hash manifest and each per-map file) go through
+``urllib.request.urlopen`` (see :func:`lacuna.refmaps.bundled._download_to`),
+so fakes here are ``io.BytesIO`` objects returned from a ``urlopen``
+``side_effect`` that dispatches on the requested URL -- the real hashes URL
+vs. any other (a map download).
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
-from pathlib import Path
+import urllib.error
 from unittest.mock import patch
 
 import nibabel as nib
 import numpy as np
 import pytest
 
-from lacuna.data.ntatlas import all_map_ids, load_collection, map_rel_path
+from lacuna.data.ntatlas import all_map_ids, hashes_url, load_collection, map_rel_path, map_url
 from lacuna.refmaps.bundled import (
     BUNDLED_SET_NAMES,
     default_bundled_cache_dir,
@@ -50,26 +57,33 @@ def _synthetic_nifti_bytes() -> bytes:
     return compressed.getvalue()
 
 
-class _FakeResp:
-    def __init__(self, data: bytes):
-        self._data = data
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc):
-        return False
-
-    def read(self):
-        return self._data
-
-
 def _hash_payload(content: bytes, map_ids: list[str]) -> tuple[bytes, str]:
-    import hashlib
-
     digest = hashlib.sha256(content).hexdigest()
     hashes = {map_rel_path(mid): digest for mid in map_ids}
     return json.dumps(hashes).encode("utf-8"), digest
+
+
+def _urlopen_stub(hashes_payload: bytes, map_content: bytes, *, fail_map_urls: bool = False):
+    """A ``urllib.request.urlopen`` side_effect dispatching by URL.
+
+    The real ``hashes_url()`` gets *hashes_payload*; every other URL (a map
+    download) gets *map_content*, or raises ``URLError`` if
+    *fail_map_urls*. Records every requested (url, timeout) on
+    ``.calls`` for assertions.
+    """
+    real_hashes_url = hashes_url()
+    calls: list[tuple[str, object]] = []
+
+    def _urlopen(url, timeout=None, **_kw):
+        calls.append((url, timeout))
+        if url == real_hashes_url:
+            return io.BytesIO(hashes_payload)
+        if fail_map_urls:
+            raise urllib.error.URLError("boom")
+        return io.BytesIO(map_content)
+
+    _urlopen.calls = calls
+    return _urlopen
 
 
 # ---------------------------------------------------------------------------
@@ -83,13 +97,7 @@ class TestEnsureNtCollection:
         map_ids = all_map_ids()
         hashes_payload, _ = _hash_payload(content, map_ids)
 
-        def fake_urlretrieve(url, out_path):
-            Path(out_path).write_bytes(content)
-
-        with (
-            patch("urllib.request.urlopen", return_value=_FakeResp(hashes_payload)),
-            patch("urllib.request.urlretrieve", side_effect=fake_urlretrieve),
-        ):
+        with patch("urllib.request.urlopen", side_effect=_urlopen_stub(hashes_payload, content)):
             result = ensure_nt_collection(tmp_path)
 
         assert result == tmp_path
@@ -102,13 +110,7 @@ class TestEnsureNtCollection:
         one_id = all_map_ids()[0]
         hashes_payload, _ = _hash_payload(content, [one_id])
 
-        def fake_urlretrieve(url, out_path):
-            Path(out_path).write_bytes(content)
-
-        with (
-            patch("urllib.request.urlopen", return_value=_FakeResp(hashes_payload)),
-            patch("urllib.request.urlretrieve", side_effect=fake_urlretrieve),
-        ):
+        with patch("urllib.request.urlopen", side_effect=_urlopen_stub(hashes_payload, content)):
             ensure_nt_collection(tmp_path, map_ids=[one_id])
 
         produced = list(tmp_path.glob("*.nii.gz"))
@@ -123,10 +125,7 @@ class TestEnsureNtCollection:
         def fail_if_called(*_a, **_kw):
             raise AssertionError("network should not be touched when fully cached")
 
-        with (
-            patch("urllib.request.urlopen", side_effect=fail_if_called),
-            patch("urllib.request.urlretrieve", side_effect=fail_if_called),
-        ):
+        with patch("urllib.request.urlopen", side_effect=fail_if_called):
             result = ensure_nt_collection(tmp_path)
 
         assert result == tmp_path
@@ -139,19 +138,13 @@ class TestEnsureNtCollection:
 
         content = _synthetic_nifti_bytes()
         hashes_payload, _ = _hash_payload(content, map_ids)
-        download_count = {"n": 0}
+        stub = _urlopen_stub(hashes_payload, content)
 
-        def fake_urlretrieve(url, out_path):
-            download_count["n"] += 1
-            Path(out_path).write_bytes(content)
-
-        with (
-            patch("urllib.request.urlopen", return_value=_FakeResp(hashes_payload)),
-            patch("urllib.request.urlretrieve", side_effect=fake_urlretrieve),
-        ):
+        with patch("urllib.request.urlopen", side_effect=stub):
             ensure_nt_collection(tmp_path, force=True)
 
-        assert download_count["n"] == len(map_ids)
+        map_download_calls = [u for u, _t in stub.calls if u != hashes_url()]
+        assert len(map_download_calls) == len(map_ids)
         for mid in map_ids:
             path = tmp_path / f"{mid}_space-MNI152NLin6Asym_desc-proc.nii.gz"
             assert path.read_bytes() == content
@@ -161,19 +154,14 @@ class TestEnsureNtCollection:
         hashes = {map_rel_path(mid): "0" * 64 for mid in map_ids}
         hashes_payload = json.dumps(hashes).encode("utf-8")
 
-        def fake_urlretrieve(url, out_path):
-            Path(out_path).write_bytes(b"wrong content")
-
+        stub = _urlopen_stub(hashes_payload, b"wrong content")
         with (
-            patch("urllib.request.urlopen", return_value=_FakeResp(hashes_payload)),
-            patch("urllib.request.urlretrieve", side_effect=fake_urlretrieve),
+            patch("urllib.request.urlopen", side_effect=stub),
             pytest.raises(RefmapError, match="SHA-256 mismatch"),
         ):
             ensure_nt_collection(tmp_path)
 
     def test_url_error_wrapped_as_refmap_error(self, tmp_path):
-        import urllib.error
-
         with (
             patch("urllib.request.urlopen", side_effect=urllib.error.URLError("boom")),
             pytest.raises(RefmapError, match="file hash manifest"),
@@ -188,19 +176,48 @@ class TestEnsureNtCollection:
             (tmp_path / f"{mid}_space-MNI152NLin6Asym_desc-proc.nii.gz").write_bytes(content)
 
         hashes_payload, _ = _hash_payload(content, map_ids)
-        download_count = {"n": 0}
+        stub = _urlopen_stub(hashes_payload, content)
 
-        def fake_urlretrieve(url, out_path):
-            download_count["n"] += 1
-            Path(out_path).write_bytes(content)
-
-        with (
-            patch("urllib.request.urlopen", return_value=_FakeResp(hashes_payload)),
-            patch("urllib.request.urlretrieve", side_effect=fake_urlretrieve),
-        ):
+        with patch("urllib.request.urlopen", side_effect=stub):
             ensure_nt_collection(tmp_path)
 
-        assert download_count["n"] == 1
+        map_download_calls = [u for u, _t in stub.calls if u != hashes_url()]
+        assert len(map_download_calls) == 1
+
+    def test_download_calls_are_timeout_bounded(self, tmp_path):
+        """Every urlopen call (hashes AND each map) passes an explicit timeout.
+
+        urlretrieve has no per-call timeout knob, which is why downloads go
+        through urlopen instead -- a stalled connection must not hang
+        forever. This asserts the bound is actually threaded through.
+        """
+        map_ids = all_map_ids()[:2]
+        content = _synthetic_nifti_bytes()
+        hashes_payload, _ = _hash_payload(content, map_ids)
+        stub = _urlopen_stub(hashes_payload, content)
+
+        with patch("urllib.request.urlopen", side_effect=stub):
+            ensure_nt_collection(tmp_path, map_ids=map_ids)
+
+        assert stub.calls  # sanity: requests were actually made
+        for _url, timeout in stub.calls:
+            assert timeout is not None and timeout > 0
+
+    def test_url_error_during_map_download_unlinks_partial_tmp(self, tmp_path):
+        """A failure mid-download must not leave a stray '.tmp' file behind."""
+        map_ids = all_map_ids()[:1]
+        content = _synthetic_nifti_bytes()
+        hashes_payload, _ = _hash_payload(content, map_ids)
+        stub = _urlopen_stub(hashes_payload, content, fail_map_urls=True)
+
+        with (
+            patch("urllib.request.urlopen", side_effect=stub),
+            pytest.raises(RefmapError, match="Failed to download"),
+        ):
+            ensure_nt_collection(tmp_path, map_ids=map_ids)
+
+        assert list(tmp_path.glob("*.tmp")) == []
+        assert list(tmp_path.glob("*.nii.gz")) == []
 
 
 class TestDefaultBundledCacheDir:
@@ -231,3 +248,11 @@ def test_ensure_nt_collection_real_download_single_map(tmp_path):
     assert out_path.exists()
     img = nib.load(str(out_path))
     assert img.shape[0] > 0
+
+
+def test_map_url_is_reachable_via_stub_dispatch():
+    """Sanity check that _urlopen_stub's URL dispatch actually distinguishes
+    the hashes URL from a real map URL (guards against both resolving equal
+    and silently making every test above vacuous)."""
+    one_id = all_map_ids()[0]
+    assert map_url(one_id) != hashes_url()
