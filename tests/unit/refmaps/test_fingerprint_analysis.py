@@ -452,3 +452,124 @@ class TestLensAutoSelection:
 
         with pytest.raises(RefmapError, match="lacuna prepare fp"):
             Fingerprint(refmaps_dir=tmp_path / "empty")
+
+
+# ----------------------------------------------------------------------
+# Follow-ups: voxelization caching, empty-lesion identity validation
+# ----------------------------------------------------------------------
+
+
+class TestTractogramVoxelizationCache:
+    def test_tractogram_loaded_once_across_subjects(
+        self, refmaps_dir, small_refset, tiny_tck, monkeypatch
+    ):
+        import nibabel.streamlines as nib_streamlines
+
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=refmaps_dir)
+
+        original_load = nib_streamlines.load
+        calls = []
+
+        def counting_load(*args, **kwargs):
+            calls.append(args)
+            return original_load(*args, **kwargs)
+
+        monkeypatch.setattr(nib_streamlines, "load", counting_load)
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+        )
+        result_1 = analysis.run(_lesion_subject())
+
+        # Second subject on the same TARGET grid: a different lesion.
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        data[1, :2, :2] = 1.0
+        second = SubjectData(
+            mask_img=nib.Nifti1Image(data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-02"},
+        )
+        result_2 = analysis.run(second)
+
+        # One load + voxelization for the whole sequential batch.
+        assert len(calls) == 1
+        # Both subjects still got real (differing lesions -> potentially
+        # differing) structural results.
+        p1 = result_1.results["Fingerprint"]["fingerprint_small_structural"]
+        p2 = result_2.results["Fingerprint"]["fingerprint_small_structural"]
+        assert p1.metadata["n_streamlines"] > 0
+        assert set(p1.data) == set(p2.data)
+
+
+class TestEmptyLesionFunctionalIdentity:
+    def test_empty_overlap_with_mismatched_connectome_raises(
+        self, tmp_path, refmaps_dir, small_refset
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        rng = np.random.default_rng(0)
+        ts = rng.standard_normal((N_SUBJECTS, T, len(VOXEL_COORDS))).astype(np.float32)
+
+        conn_a = tmp_path / "conn_a"
+        conn_a.mkdir()
+        _write_connectome(conn_a / "batch0.h5", ts[:3])
+        _write_connectome(conn_a / "batch1.h5", ts[3:])
+
+        # Same data, different batch file names -> different subject keys.
+        conn_b = tmp_path / "conn_b"
+        conn_b.mkdir()
+        _write_connectome(conn_b / "other0.h5", ts[:3])
+        _write_connectome(conn_b / "other1.h5", ts[3:])
+
+        build_functional_product([small_refset], connectome_path=conn_a, output_dir=refmaps_dir)
+
+        # Lesion with zero overlap with the connectome mask voxels: voxel
+        # (3, 3, 3) is outside VOXEL_COORDS.
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        data[3, 3, 3] = 1.0
+        lesion = SubjectData(
+            mask_img=nib.Nifti1Image(data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-03"},
+        )
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["functional"], connectome_path=conn_b
+        )
+        # The empty-lesion shortcut must still validate connectome identity
+        # instead of silently returning zero betas.
+        with pytest.raises(RefmapError) as excinfo:
+            analysis.run(lesion)
+        message = str(excinfo.value)
+        assert "batch0.h5::0" in message
+        assert "other0.h5::0" in message
+
+    def test_empty_overlap_with_matching_connectome_returns_zeros(
+        self, tmp_path, refmaps_dir, small_refset, fake_connectome
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=refmaps_dir
+        )
+
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        data[3, 3, 3] = 1.0
+        lesion = SubjectData(
+            mask_img=nib.Nifti1Image(data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-03"},
+        )
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["functional"], connectome_path=fake_connectome
+        )
+        result = analysis.run(lesion)
+        parcel = result.results["Fingerprint"]["fingerprint_small_functional"]
+        assert all(v == 0.0 for v in parcel.data.values())
+        assert parcel.metadata["n_subjects"] == N_SUBJECTS

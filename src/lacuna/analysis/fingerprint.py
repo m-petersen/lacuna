@@ -130,6 +130,12 @@ class Fingerprint(BaseAnalysis):
         self._structural_products: dict[str, StructuralProduct] = {}
         self._lenses_by_set: dict[str, list[str]] = self._resolve_lenses()
 
+        # Single-slot cache for the voxelized tractogram, keyed by the lesion
+        # grid (affine bytes + shape). After BaseAnalysis every subject shares
+        # the TARGET grid, so a sequential batch run loads and voxelizes the
+        # tractogram exactly once instead of once per subject.
+        self._voxelized_tractogram_cache: tuple[Any, tuple] | None = None
+
         # Computation space: all sets in one prepared directory share the
         # normalization space; the base machinery transforms the lesion there.
         first = next(iter(self._refsets.values()))
@@ -335,16 +341,34 @@ class Fingerprint(BaseAnalysis):
     # Structural lens
     # ------------------------------------------------------------------
 
-    def _intersecting_streamline_ids(self, mask_img: nib.Nifti1Image) -> np.ndarray:
-        """Ids (original-tractogram order) of streamlines intersecting the lesion.
+    _VOXELIZE_CHUNK = 1_000_000  # points per affine-transform chunk
 
-        Loads the original tractogram and tests voxel membership of every
-        streamline point against the lesion mask (see the module docstring
-        for why the intersection is computed directly rather than via an
-        SNM mask-tractogram or ``tckedit``). Also validates the tractogram
-        against every structural product's recorded streamline count.
+    def _voxelize_tractogram(
+        self, affine: np.ndarray, shape: tuple[int, ...]
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]:
+        """Load the tractogram and map every point to the lesion voxel grid.
+
+        Returns ``(voxels, in_bounds, offsets, lengths, n_streamlines)``:
+        per-point ``int32`` voxel indices, their in-bounds mask, and the
+        per-streamline segment offsets/lengths into the point axis.
+
+        The result is cached on the instance keyed by the grid identity
+        (affine bytes + shape): after BaseAnalysis every subject's lesion is
+        on the shared TARGET grid, so a sequential batch run pays the load +
+        voxelization cost once. Points stay float32 (the tck on-disk dtype)
+        and the float64 affine transform runs in bounded chunks, so the
+        transient footprint stays small even for multi-million-streamline
+        tractograms. Streamline-count validation against the structural
+        products happens once here, at load time.
         """
         import nibabel as nib_mod
+
+        key = (np.asarray(affine, dtype=np.float64).tobytes(), tuple(shape))
+        if (
+            self._voxelized_tractogram_cache is not None
+            and self._voxelized_tractogram_cache[0] == key
+        ):
+            return self._voxelized_tractogram_cache[1]
 
         tractogram = nib_mod.streamlines.load(str(self.tractogram_path))
         streamlines = tractogram.streamlines
@@ -364,23 +388,74 @@ class Fingerprint(BaseAnalysis):
                 )
 
         if n_streamlines == 0:
+            empty = (
+                np.zeros((0, 3), dtype=np.int32),
+                np.zeros(0, dtype=bool),
+                np.zeros(0, dtype=np.int64),
+                np.zeros(0, dtype=np.int64),
+                0,
+            )
+            self._voxelized_tractogram_cache = (key, empty)
+            return empty
+
+        lengths = np.fromiter((len(s) for s in streamlines), dtype=np.int64, count=n_streamlines)
+        # float32 (the on-disk tck dtype) until the affine transform below.
+        points = np.concatenate([np.asarray(s, dtype=np.float32) for s in streamlines], axis=0)
+        del tractogram, streamlines
+
+        inv_affine = np.linalg.inv(np.asarray(affine, dtype=np.float64))
+        n_points = len(points)
+        voxels = np.empty((n_points, 3), dtype=np.int32)
+        for start in range(0, n_points, self._VOXELIZE_CHUNK):
+            chunk = slice(start, min(start + self._VOXELIZE_CHUNK, n_points))
+            transformed = nib_mod.affines.apply_affine(inv_affine, points[chunk])
+            voxels[chunk] = np.round(transformed).astype(np.int32)
+        del points
+
+        upper = np.asarray(shape, dtype=np.int32)
+        in_bounds = np.all((voxels >= 0) & (voxels < upper), axis=1)
+        offsets = np.concatenate([[0], np.cumsum(lengths)[:-1]])
+
+        result = (voxels, in_bounds, offsets, lengths, n_streamlines)
+        self._voxelized_tractogram_cache = (key, result)
+        return result
+
+    def _intersecting_streamline_ids(self, mask_img: nib.Nifti1Image) -> np.ndarray:
+        """Ids (original-tractogram order) of streamlines intersecting the lesion.
+
+        Tests voxel membership of every streamline point against the lesion
+        mask, using the cached voxelized tractogram (see the module
+        docstring for why the intersection is computed directly rather than
+        via an SNM mask-tractogram or ``tckedit``).
+
+        Step-size assumption: membership is tested at the stored streamline
+        points only, so a lesion traversed *between* two consecutive points
+        is missed when the tracking step size exceeds the lesion voxel size.
+        At MRtrix defaults (step ~0.5 x voxel size) every traversed voxel
+        contains at least one point, so this is safe; tractograms with
+        coarser steps than the lesion grid would need segment
+        interpolation (not implemented in v1).
+        """
+        voxels, in_bounds, offsets, lengths, n_streamlines = self._voxelize_tractogram(
+            mask_img.affine, mask_img.shape
+        )
+        if n_streamlines == 0:
             return np.zeros(0, dtype=np.int64)
 
         lesion = np.asarray(mask_img.dataobj).astype(bool)
-        inv_affine = np.linalg.inv(mask_img.affine)
-        shape = np.array(lesion.shape, dtype=np.int64)
-
-        lengths = np.fromiter((len(s) for s in streamlines), dtype=np.int64, count=n_streamlines)
-        points = np.concatenate([np.asarray(s, dtype=np.float64) for s in streamlines], axis=0)
-
-        voxels = np.round(nib_mod.affines.apply_affine(inv_affine, points)).astype(np.int64)
-        in_bounds = np.all((voxels >= 0) & (voxels < shape), axis=1)
-        hit = np.zeros(len(points), dtype=bool)
+        hit = np.zeros(len(voxels), dtype=bool)
         vb = voxels[in_bounds]
         hit[in_bounds] = lesion[vb[:, 0], vb[:, 1], vb[:, 2]]
 
-        offsets = np.concatenate([[0], np.cumsum(lengths)[:-1]])
-        per_streamline_hits = np.add.reduceat(hit, offsets)
+        # np.add.reduceat misbehaves on zero-length segments (a repeated
+        # offset yields the value AT that offset -- a point belonging to the
+        # next streamline -- and a trailing empty streamline would index past
+        # the end), so reduce over non-empty streamlines only; empty ones
+        # can never intersect anything.
+        per_streamline_hits = np.zeros(n_streamlines, dtype=np.int64)
+        nonempty = lengths > 0
+        if nonempty.any():
+            per_streamline_hits[nonempty] = np.add.reduceat(hit, offsets[nonempty])
         return np.flatnonzero(per_streamline_hits > 0).astype(np.int64)
 
     def _structural_result(self, set_name: str, intersecting_ids: np.ndarray) -> ParcelData:
@@ -481,7 +556,19 @@ class Fingerprint(BaseAnalysis):
         if len(lesion_idx) == 0:
             # Empty lesion / no connectome overlap: zero betas for every
             # subject (matches score_functional_temporal's zero-variance
-            # convention) without touching the connectome data.
+            # convention) without reading the connectome's timeseries data.
+            # The connectome<->product identity is still validated (cheaply,
+            # via the shape-only subject-key iteration) so a wrong connectome
+            # fails loudly here too instead of returning silent zeros.
+            from lacuna.refmaps.products import iter_connectome_subject_keys
+
+            position = 0
+            for key in iter_connectome_subject_keys(self.connectome_path):
+                for name, prod in products.items():
+                    self._check_subject_key(name, position, key, prod)
+                position += 1
+            self._check_subject_count(products, position)
+
             for name, prod in products.items():
                 betas_by_set[name] = [np.zeros(len(prod.targets)) for _ in range(n_expected[name])]
         else:
@@ -498,21 +585,7 @@ class Fingerprint(BaseAnalysis):
                 for i in range(n_in_batch):
                     key = subject_key(batch_file, i)
                     for name, prod in products.items():
-                        if position >= n_expected[name] or prod.subject_keys[position] != key:
-                            stored = (
-                                prod.subject_keys[position]
-                                if position < n_expected[name]
-                                else "<none: product has fewer subjects>"
-                            )
-                            raise RefmapError(
-                                f"Connectome subject key mismatch for set '{name}' at "
-                                f"position {position}: connectome yields '{key}' but the "
-                                f"functional product stores '{stored}'. The connectome at "
-                                f"{self.connectome_path} differs from the one used at "
-                                "prepare time; rerun with that connectome, or rebuild "
-                                f"the product with: "
-                                f"{self._prepare_hint(name, f'--connectome-path {self.connectome_path}')}"
-                            )
+                        self._check_subject_key(name, position, key, prod)
                         if prod.timeseries.shape[1] != seed_ts.shape[1]:
                             raise RefmapError(
                                 f"Timepoint mismatch for set '{name}': the connectome has "
@@ -529,20 +602,48 @@ class Fingerprint(BaseAnalysis):
                         )
                     position += 1
 
-            for name in set_names:
-                if position != n_expected[name]:
-                    raise RefmapError(
-                        f"Connectome at {self.connectome_path} yields {position} subjects "
-                        f"but the functional product for set '{name}' stores "
-                        f"{n_expected[name]}. The connectome differs from the one used at "
-                        "prepare time."
-                    )
+            self._check_subject_count(products, position)
 
         stats_by_set: dict[str, dict[str, dict[str, float]]] = {}
         for name, prod in products.items():
             stacked = np.vstack(betas_by_set[name])  # (n_subjects, k)
             stats_by_set[name] = self._group_stats(prod.targets, stacked)
         return stats_by_set
+
+    def _check_subject_key(
+        self, name: str, position: int, key: str, prod: FunctionalProduct
+    ) -> None:
+        """Hard-fail when the connectome's subject key differs from the product's."""
+        n_stored = len(prod.subject_keys)
+        if position < n_stored and prod.subject_keys[position] == key:
+            return
+        stored = (
+            prod.subject_keys[position]
+            if position < n_stored
+            else "<none: product has fewer subjects>"
+        )
+        raise RefmapError(
+            f"Connectome subject key mismatch for set '{name}' at "
+            f"position {position}: connectome yields '{key}' but the "
+            f"functional product stores '{stored}'. The connectome at "
+            f"{self.connectome_path} differs from the one used at "
+            "prepare time; rerun with that connectome, or rebuild "
+            f"the product with: "
+            f"{self._prepare_hint(name, f'--connectome-path {self.connectome_path}')}"
+        )
+
+    def _check_subject_count(
+        self, products: dict[str, FunctionalProduct], n_connectome: int
+    ) -> None:
+        """Hard-fail when the connectome yields fewer subjects than a product stores."""
+        for name, prod in products.items():
+            if n_connectome != len(prod.subject_keys):
+                raise RefmapError(
+                    f"Connectome at {self.connectome_path} yields {n_connectome} subjects "
+                    f"but the functional product for set '{name}' stores "
+                    f"{len(prod.subject_keys)}. The connectome differs from the one used "
+                    "at prepare time."
+                )
 
     @staticmethod
     def _group_stats(targets: list[str], betas: np.ndarray) -> dict[str, dict[str, float]]:
