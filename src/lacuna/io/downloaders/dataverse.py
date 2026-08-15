@@ -177,6 +177,70 @@ class DataverseDownloader(BaseDownloader):
 
         return downloaded_files
 
+    def _parse_json_response(self, response: requests.Response, url: str) -> dict:
+        """
+        Parse a JSON response from the Dataverse API, raising an actionable
+        DownloadError instead of letting a raw JSONDecodeError escape.
+
+        Harvard Dataverse occasionally returns a 2xx status (commonly 202) with
+        an empty body, or an HTML page (e.g. from a WAF), for every endpoint
+        including trivial ones. In those cases ``response.raise_for_status()``
+        does not raise (2xx is not an error status), but ``response.json()``
+        would fail with a cryptic ``Expecting value: line 1 column 1 (char 0)``.
+        This method detects that situation up front and raises a clear,
+        actionable error instead.
+
+        Parameters
+        ----------
+        response : requests.Response
+            The HTTP response to parse.
+        url : str
+            The request URL, for error messages.
+
+        Returns
+        -------
+        dict
+            The parsed JSON body.
+
+        Raises
+        ------
+        DownloadError
+            If the response is not parseable JSON.
+        """
+        content_type = response.headers.get("content-type", "") or ""
+        body = response.text or ""
+        body_preview = body[:200].strip() or "(empty)"
+        guidance = (
+            "This is a server-side or network-level issue with Harvard Dataverse — "
+            "not a problem with your API key. Try again later, check "
+            "https://dataverse.harvard.edu in a browser, or use a different network. "
+            "If you already have the connectome downloaded, pass --connectome-path "
+            "directly and skip fetching."
+        )
+
+        if not body.strip() or "json" not in content_type.lower() or response.status_code == 202:
+            raise DownloadError(
+                url=url,
+                reason=(
+                    f"Harvard Dataverse returned HTTP {response.status_code} with "
+                    f"{'an empty body' if not body.strip() else 'a non-JSON response'} "
+                    f"(expected JSON). content-type: {content_type or '(none)'}, "
+                    f"body: {body_preview}. {guidance}"
+                ),
+            )
+
+        try:
+            return response.json()
+        except ValueError as e:
+            raise DownloadError(
+                url=url,
+                reason=(
+                    f"Harvard Dataverse returned HTTP {response.status_code} but the "
+                    f"body could not be parsed as JSON. content-type: "
+                    f"{content_type or '(none)'}, body: {body_preview}. {guidance}"
+                ),
+            ) from e
+
     def _get_dataset_files(self) -> list[dict]:
         """
         Get list of files in the dataset.
@@ -220,7 +284,7 @@ class DataverseDownloader(BaseDownloader):
         except requests.exceptions.RequestException as e:
             raise DownloadError(url=url, reason=str(e)) from e
 
-        data = response.json()
+        data = self._parse_json_response(response, url=url)
         if data.get("status") != "OK":
             raise DownloadError(
                 url=url,

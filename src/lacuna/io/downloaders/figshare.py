@@ -152,6 +152,61 @@ class FigshareDownloader(BaseDownloader):
         """Get request headers with API authentication."""
         return {"Authorization": f"token {self.api_key}"}
 
+    def _parse_json_response(self, response: requests.Response, url: str):
+        """
+        Parse a JSON response from the Figshare API, raising an actionable
+        DownloadError instead of letting a raw JSONDecodeError escape.
+
+        A 2xx status with an empty or non-JSON body (e.g. a WAF interception
+        page, or an upstream outage) would otherwise surface as a cryptic
+        ``Expecting value: line 1 column 1 (char 0)`` error. This detects
+        that up front and raises a clear, actionable error instead.
+
+        Parameters
+        ----------
+        response : requests.Response
+            The HTTP response to parse.
+        url : str
+            The request URL, for error messages.
+
+        Raises
+        ------
+        DownloadError
+            If the response is not parseable JSON.
+        """
+        content_type = response.headers.get("content-type", "") or ""
+        body = response.text or ""
+        body_preview = body[:200].strip() or "(empty)"
+        guidance = (
+            "This is a server-side or network-level issue with Figshare — not a "
+            "problem with your API key. Try again later, check https://figshare.com "
+            "in a browser, or use a different network. If you already have the "
+            "connectome downloaded, pass --connectome-path directly and skip fetching."
+        )
+
+        if not body.strip() or "json" not in content_type.lower() or response.status_code == 202:
+            raise DownloadError(
+                url=url,
+                reason=(
+                    f"Figshare returned HTTP {response.status_code} with "
+                    f"{'an empty body' if not body.strip() else 'a non-JSON response'} "
+                    f"(expected JSON). content-type: {content_type or '(none)'}, "
+                    f"body: {body_preview}. {guidance}"
+                ),
+            )
+
+        try:
+            return response.json()
+        except ValueError as e:
+            raise DownloadError(
+                url=url,
+                reason=(
+                    f"Figshare returned HTTP {response.status_code} but the body "
+                    f"could not be parsed as JSON. content-type: "
+                    f"{content_type or '(none)'}, body: {body_preview}. {guidance}"
+                ),
+            ) from e
+
     def _get_file_info(self) -> dict:
         """
         Get file information from Figshare API.
@@ -196,7 +251,7 @@ class FigshareDownloader(BaseDownloader):
                 reason=f"Failed to connect to Figshare API: {e}",
             ) from e
 
-        files = response.json()
+        files = self._parse_json_response(response, url=api_url)
         if not files:
             raise DownloadError(
                 url=api_url,

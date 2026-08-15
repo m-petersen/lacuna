@@ -7,6 +7,7 @@ without making actual network requests.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -80,6 +81,8 @@ class TestDataverseDownloader:
                 mock_resp = MagicMock()
                 mock_resp.json.return_value = mock_response
                 mock_resp.status_code = 200
+                mock_resp.headers = {"content-type": "application/json;charset=utf-8"}
+                mock_resp.text = json.dumps(mock_response)
                 mock_get.return_value = mock_resp
 
                 files = downloader._get_dataset_files()
@@ -88,6 +91,96 @@ class TestDataverseDownloader:
                 assert files[0]["id"] == 12345
                 assert files[0]["filename"] == "test_file.nii.gz"
                 assert files[0]["checksum"] == "abc123"
+
+    def test_get_dataset_files_raises_actionable_error_on_202_empty_body(self):
+        """A 202 with an empty body (Dataverse outage/WAF) should raise an
+        actionable DownloadError, not a raw JSONDecodeError."""
+        import requests
+
+        from lacuna.core.exceptions import DownloadError
+        from lacuna.io.downloaders import CONNECTOME_SOURCES
+        from lacuna.io.downloaders.dataverse import DataverseDownloader
+
+        source = CONNECTOME_SOURCES["gsp1000"]
+
+        with patch.dict("os.environ", {"DATAVERSE_API_KEY": "test-key"}):
+            downloader = DataverseDownloader(source)
+
+            with patch.object(downloader.session, "get") as mock_get:
+                mock_resp = MagicMock()
+                mock_resp.status_code = 202
+                mock_resp.headers = {}
+                mock_resp.text = ""
+                mock_resp.json.side_effect = requests.exceptions.JSONDecodeError(
+                    "Expecting value", "", 0
+                )
+                mock_get.return_value = mock_resp
+
+                with pytest.raises(DownloadError) as exc_info:
+                    downloader._get_dataset_files()
+
+                message = str(exc_info.value)
+                assert "JSONDecodeError" not in message
+                assert "Expecting value" not in message
+                assert "202" in message
+                assert "not a problem with your API key" in message
+                assert "dataverse.harvard.edu" in message
+
+    def test_get_dataset_files_raises_actionable_error_on_html_body(self):
+        """A 200 response whose body is an HTML page (e.g. WAF interception)
+        should raise a DownloadError mentioning the content-type, not attempt
+        to parse HTML as JSON."""
+        from lacuna.core.exceptions import DownloadError
+        from lacuna.io.downloaders import CONNECTOME_SOURCES
+        from lacuna.io.downloaders.dataverse import DataverseDownloader
+
+        source = CONNECTOME_SOURCES["gsp1000"]
+
+        with patch.dict("os.environ", {"DATAVERSE_API_KEY": "test-key"}):
+            downloader = DataverseDownloader(source)
+
+            with patch.object(downloader.session, "get") as mock_get:
+                mock_resp = MagicMock()
+                mock_resp.status_code = 200
+                mock_resp.headers = {"content-type": "text/html;charset=utf-8"}
+                mock_resp.text = "<html><body>Access Denied</body></html>"
+                mock_get.return_value = mock_resp
+
+                with pytest.raises(DownloadError) as exc_info:
+                    downloader._get_dataset_files()
+
+                message = str(exc_info.value)
+                assert "text/html" in message
+                assert "not a problem with your API key" in message
+
+    def test_get_dataset_files_reports_api_error_status(self):
+        """A well-formed JSON body with status != 'OK' should still raise the
+        existing API-error DownloadError (not be swallowed by the new parsing
+        guard)."""
+        import json as json_module
+
+        from lacuna.core.exceptions import DownloadError
+        from lacuna.io.downloaders import CONNECTOME_SOURCES
+        from lacuna.io.downloaders.dataverse import DataverseDownloader
+
+        source = CONNECTOME_SOURCES["gsp1000"]
+        api_error_body = {"status": "ERROR", "message": "Dataset not found"}
+
+        with patch.dict("os.environ", {"DATAVERSE_API_KEY": "test-key"}):
+            downloader = DataverseDownloader(source)
+
+            with patch.object(downloader.session, "get") as mock_get:
+                mock_resp = MagicMock()
+                mock_resp.status_code = 200
+                mock_resp.headers = {"content-type": "application/json"}
+                mock_resp.text = json_module.dumps(api_error_body)
+                mock_resp.json.return_value = api_error_body
+                mock_get.return_value = mock_resp
+
+                with pytest.raises(DownloadError) as exc_info:
+                    downloader._get_dataset_files()
+
+                assert "Dataset not found" in str(exc_info.value)
 
     def test_verify_checksum_correct(self, tmp_path):
         """_verify_checksum should return True for matching checksum."""
@@ -168,6 +261,59 @@ class TestFigshareDownloader:
         filename = downloader._get_filename_from_url(url)
         assert filename is None
 
+    def test_figshare_get_file_info_raises_actionable_error_on_202_empty_body(self):
+        """A 202 with an empty body should raise an actionable DownloadError,
+        not a raw JSONDecodeError."""
+        import requests
+
+        from lacuna.core.exceptions import DownloadError
+        from lacuna.io.downloaders import CONNECTOME_SOURCES
+        from lacuna.io.downloaders.figshare import FigshareDownloader
+
+        source = CONNECTOME_SOURCES["dtor985"]
+        downloader = FigshareDownloader(source, api_key="test-key")
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 202
+        mock_resp.headers = {}
+        mock_resp.text = ""
+        mock_resp.json.side_effect = requests.exceptions.JSONDecodeError("Expecting value", "", 0)
+
+        with patch.object(requests, "get", return_value=mock_resp):
+            with pytest.raises(DownloadError) as exc_info:
+                downloader._get_file_info()
+
+            message = str(exc_info.value)
+            assert "JSONDecodeError" not in message
+            assert "Expecting value" not in message
+            assert "202" in message
+            assert "not a problem with your API key" in message
+
+    def test_figshare_get_file_info_raises_actionable_error_on_html_body(self):
+        """A 200 response whose body is an HTML page should raise a
+        DownloadError mentioning the content-type."""
+        import requests
+
+        from lacuna.core.exceptions import DownloadError
+        from lacuna.io.downloaders import CONNECTOME_SOURCES
+        from lacuna.io.downloaders.figshare import FigshareDownloader
+
+        source = CONNECTOME_SOURCES["dtor985"]
+        downloader = FigshareDownloader(source, api_key="test-key")
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.headers = {"content-type": "text/html;charset=utf-8"}
+        mock_resp.text = "<html><body>Service Unavailable</body></html>"
+
+        with patch.object(requests, "get", return_value=mock_resp):
+            with pytest.raises(DownloadError) as exc_info:
+                downloader._get_file_info()
+
+            message = str(exc_info.value)
+            assert "text/html" in message
+            assert "not a problem with your API key" in message
+
     def test_figshare_download_requires_article_id(self, tmp_path):
         """FigshareDownloader should raise DownloadError if no article_id configured."""
         from lacuna.core.exceptions import DownloadError
@@ -203,13 +349,16 @@ class TestFigshareDownloader:
         # Mock API response for file info
         mock_api_response = MagicMock()
         mock_api_response.status_code = 200
-        mock_api_response.json.return_value = [
+        mock_api_response.headers = {"content-type": "application/json"}
+        mock_api_files = [
             {
                 "name": "tractogram.trk",
                 "download_url": "https://figshare.com/download/12345",
                 "size": 11000000000,  # 11GB
             }
         ]
+        mock_api_response.json.return_value = mock_api_files
+        mock_api_response.text = json.dumps(mock_api_files)
 
         # Mock download response
         mock_download_response = MagicMock()
