@@ -91,6 +91,58 @@ class TestDiscovery:
         assert inputs.subjects["sub-01"].lesion_mask.parent == derivatives / "sub-01" / "anat"
 
 
+class TestBidsDirLesionAsset:
+    """A --bids-dir lesion mask lives outside the report root, so
+    `lacuna view` (rooted at the derivatives dir) can't serve it directly.
+    Reference-mode builds must copy it into reports/assets/<subject>/ and
+    point the niivue panel there; bundle mode embeds bytes directly and
+    needs no copy."""
+
+    def _tree(self, tmp_path):
+        derivatives = tmp_path / "derivatives"
+        anat = derivatives / "sub-01" / "anat"
+        write_parcelstats(anat / "sub-01_atlas-testatlas_method-fd_parcelstats.tsv")
+        # no lesion mask copy in derivatives
+
+        bids_dir = tmp_path / "bids"
+        raw_mask = bids_dir / "sub-01" / "anat" / "sub-01_space-MNI152NLin6Asym_mask.nii.gz"
+        write_nifti(raw_mask)
+        return derivatives, bids_dir, raw_mask
+
+    def test_niivue_url_is_assets_relative_and_exists(self, tmp_path):
+        import re
+
+        from lacuna.viz.report.build import build_reports
+
+        derivatives, bids_dir, _raw_mask = self._tree(tmp_path)
+
+        build_reports(derivatives, bids_dir=bids_dir)
+
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        urls = re.findall(r'"url": "([^"]+)"', html)
+        lesion_urls = [u for u in urls if "lesion" in u]
+        assert lesion_urls, "no lesion niivue volume found in the page"
+        for url in lesion_urls:
+            assert url.startswith("assets/sub-01/"), url
+            assert ".." not in url, url
+            assert (derivatives / "reports" / url).resolve().is_file()
+        # the copy landed exactly where the fix specifies
+        copied = derivatives / "reports" / "assets" / "sub-01" / "lesion_mask.nii.gz"
+        assert copied.is_file()
+
+    def test_bundle_mode_needs_no_copy(self, tmp_path):
+        from lacuna.viz.report.build import build_reports
+
+        derivatives, bids_dir, _raw_mask = self._tree(tmp_path)
+
+        build_reports(derivatives, bids_dir=bids_dir, bundle=True)
+
+        # bundle mode embeds bytes as data URIs — no reports/assets/ dir at all
+        assert not (derivatives / "reports" / "assets").exists()
+        html = (derivatives / "reports" / "sub-01_report.bundle.html").read_text()
+        assert "<h2>Lesion</h2>" in html
+
+
 class TestBuildReports:
     def test_subject_and_index_pages(self, derivatives):
         from lacuna.viz.report.build import build_reports

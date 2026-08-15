@@ -364,6 +364,7 @@ def _lesion_section(
     bundle: bool,
     mni_ref: str | None,
     bg_img: Path | None,
+    root: Path,
 ) -> tuple[dict, str | None]:
     from lacuna.io.bids import _parse_bids_filename
 
@@ -396,13 +397,34 @@ def _lesion_section(
         bg_img=bg_img,
     )
     body = _img_html(fig, "lesion mask")
+
+    # niivue needs a URL servable from reports_dir (e.g. by `lacuna view`,
+    # rooted at the derivatives dir/report root). A mask discovered under
+    # `root` already lives there and gets a plain relative reference; one
+    # recovered from --bids-dir can be anywhere on disk, so in reference
+    # mode it is copied into reports/assets/<subject>/ first — same
+    # directory `image_root` already points at for this subject's static
+    # figures. Bundle mode reads the bytes directly regardless of
+    # location, so no copy is needed there.
+    niivue_source = lesion_mask
+    if not bundle:
+        try:
+            under_root = lesion_mask.resolve().is_relative_to(root.resolve())
+        except (OSError, ValueError):
+            under_root = False
+        if not under_root:
+            dest = image_root / subject_name / "lesion_mask.nii.gz"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(lesion_mask, dest)
+            niivue_source = dest
+
     body += _niivue_panel(
         container,
         "lesion",
         warnings=warnings,
         slot=f"{slot} niivue",
         style=style,
-        source_file=lesion_mask,
+        source_file=niivue_source,
         reports_dir=reports_dir,
         bundle=bundle,
         mni_ref=mni_ref,
@@ -891,6 +913,7 @@ def build_reports(
                     bundle,
                     mni_ref,
                     mni_bg,
+                    root,
                 )
                 sections.append(section)
                 thumb = thumb or sec_thumb
