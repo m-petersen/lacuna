@@ -48,6 +48,7 @@ def _run(args: argparse.Namespace) -> int:
         style=Style(theme=args.theme),
         subjects=subjects,
         overwrite=args.overwrite,
+        bids_dir=getattr(args, "bids_dir", None),
     )
     print(f"Wrote {len(result.pages)} report page(s) to {result.output_dir}")
     print(f"View them: lacuna view {args.derivatives_dir}")

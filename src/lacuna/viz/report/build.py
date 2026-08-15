@@ -787,6 +787,7 @@ def build_reports(
     style: Style | None = None,
     subjects: list[str] | None = None,
     overwrite: bool = False,
+    bids_dir: str | Path | None = None,
 ) -> ReportResult:
     """Build subject, index, and statistics group HTML reports.
 
@@ -810,10 +811,14 @@ def build_reports(
     overwrite:
         If False (default), an existing page is left untouched (with a
         warning); if True, it is rebuilt.
+    bids_dir:
+        Optional root of the original BIDS dataset, used to recover lesion
+        masks for subjects whose derivatives lack a copy. See
+        :func:`lacuna.viz.report.discovery.discover_report_inputs`.
     """
     root = Path(root)
     style = style or Style()
-    inputs: ReportInputs = discover_report_inputs(root)
+    inputs: ReportInputs = discover_report_inputs(root, bids_dir=bids_dir)
 
     reports_dir = Path(output_dir) if output_dir else root / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)

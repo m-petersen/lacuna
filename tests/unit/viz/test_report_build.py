@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from .conftest import AFFINE
+from .conftest import AFFINE, write_nifti, write_parcelstats
 
 
 class TestDiscovery:
@@ -37,6 +37,58 @@ class TestDiscovery:
         (tmp_path / "empty").mkdir()
         with pytest.raises(VizError, match="[Nn]o renderable"):
             discover_report_inputs(tmp_path / "empty")
+
+    def test_missing_lesion_mask_falls_back_to_bids_dir(self, tmp_path):
+        """A subject with no mask copy in derivatives (e.g. a run made with
+        --no-lesion-copy) gets one from the raw BIDS tree when --bids-dir
+        is supplied."""
+        from lacuna.viz.report.discovery import discover_report_inputs
+
+        derivatives = tmp_path / "derivatives"
+        anat = derivatives / "sub-01" / "anat"
+        write_parcelstats(anat / "sub-01_atlas-testatlas_method-fd_parcelstats.tsv")
+        # deliberately no *_mask.nii.gz here
+
+        bids_dir = tmp_path / "bids"
+        raw_mask = bids_dir / "sub-01" / "anat" / "sub-01_space-MNI152NLin6Asym_mask.nii.gz"
+        write_nifti(raw_mask)
+
+        inputs_no_fallback = discover_report_inputs(derivatives)
+        assert inputs_no_fallback.subjects["sub-01"].lesion_mask is None
+
+        inputs = discover_report_inputs(derivatives, bids_dir=bids_dir)
+        assert inputs.subjects["sub-01"].lesion_mask == raw_mask
+
+    def test_bids_dir_prefers_matching_label(self, tmp_path):
+        """When the BIDS root has masks for more than one label, the one
+        matching the subject's analysis-output label entity wins."""
+        from lacuna.viz.report.discovery import discover_report_inputs
+
+        derivatives = tmp_path / "derivatives"
+        anat = derivatives / "sub-01" / "anat"
+        write_nifti(
+            anat / "sub-01_label-WMH_space-MNI152NLin6Asym_method-fnm_desc-tmap_statmap.nii.gz"
+        )
+
+        bids_dir = tmp_path / "bids"
+        raw_anat = bids_dir / "sub-01" / "anat"
+        wmh_mask = raw_anat / "sub-01_label-WMH_space-MNI152NLin6Asym_mask.nii.gz"
+        other_mask = raw_anat / "sub-01_label-acuteinfarct_space-MNI152NLin6Asym_mask.nii.gz"
+        write_nifti(other_mask, seed=1)
+        write_nifti(wmh_mask, seed=2)
+
+        inputs = discover_report_inputs(derivatives, bids_dir=bids_dir)
+        assert inputs.subjects["sub-01"].lesion_mask == wmh_mask
+
+    def test_bids_dir_ignored_when_derivatives_mask_present(self, derivatives, tmp_path):
+        """A derivatives copy always wins over the --bids-dir fallback."""
+        from lacuna.viz.report.discovery import discover_report_inputs
+
+        bids_dir = tmp_path / "bids"
+        write_nifti(bids_dir / "sub-01" / "anat" / "sub-01_mask.nii.gz")
+
+        inputs = discover_report_inputs(derivatives, bids_dir=bids_dir)
+        assert inputs.subjects["sub-01"].lesion_mask.parent == derivatives / "sub-01" / "anat"
 
 
 class TestBuildReports:

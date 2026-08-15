@@ -65,8 +65,52 @@ class ReportInputs:
     statistics_runs: list[StatisticsRun]
 
 
-def discover_report_inputs(root: str | Path) -> ReportInputs:
+def _label_hint(subj: SubjectInputs) -> str | None:
+    """The ``label`` entity of one of this subject's analysis outputs, if any.
+
+    Used to prefer a matching lesion mask when falling back to a BIDS root
+    (a subject can in principle have masks for more than one label).
+    """
+    for feature in subj.features:
+        for _path, entities in feature.files.get(subj.subject, []):
+            label = entities.get("label")
+            if label:
+                return label
+    return None
+
+
+def _find_bids_lesion_mask(bids_dir: Path, subject: str, label_hint: str | None) -> Path | None:
+    """Look for a lesion mask for ``subject`` under a raw BIDS root.
+
+    Searches ``<bids_dir>/<subject>/[ses-*/]anat/*_mask.nii.gz``. When
+    ``label_hint`` is given (the ``label`` entity of the subject's other
+    analysis outputs), a matching ``label-`` file is preferred; otherwise
+    the first sorted match is used.
+    """
+    candidates = sorted(bids_dir.glob(f"{subject}/**/anat/*_mask.nii.gz"))
+    if not candidates:
+        return None
+    if label_hint:
+        for path in candidates:
+            if _parse_bids_filename(path.name).get("label") == label_hint:
+                return path
+    return candidates[0]
+
+
+def discover_report_inputs(root: str | Path, bids_dir: str | Path | None = None) -> ReportInputs:
     """Scan ``root`` for renderable subjects and statistics runs.
+
+    Parameters
+    ----------
+    root:
+        A lacuna derivatives directory.
+    bids_dir:
+        Optional root of the original BIDS dataset. For any subject whose
+        derivatives don't include a lesion mask copy (e.g. runs made with
+        ``--no-lesion-copy``), a mask is looked up here instead
+        (``<bids_dir>/sub-XX/[ses-YY/]anat/*_mask.nii.gz``). Subjects that
+        still have no mask simply get no lesion section — this is not an
+        error.
 
     Raises
     ------
@@ -141,6 +185,15 @@ def discover_report_inputs(root: str | Path) -> ReportInputs:
             continue
         if "tool" in provenance:
             statistics_runs.append(StatisticsRun(scaffold_dir=scaffold, provenance=provenance))
+
+    # Rescue lesion masks for subjects whose derivatives don't have one
+    # (e.g. produced with --no-lesion-copy, or from before export-by-default).
+    if bids_dir is not None:
+        bids_dir = Path(bids_dir)
+        for subject_name, subj in subjects.items():
+            if subj.lesion_mask is not None:
+                continue
+            subj.lesion_mask = _find_bids_lesion_mask(bids_dir, subject_name, _label_hint(subj))
 
     if not subjects and not statistics_runs:
         raise VizError(

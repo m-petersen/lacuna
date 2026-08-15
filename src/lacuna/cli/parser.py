@@ -385,6 +385,14 @@ def _add_shared_run_arguments(parser: ArgumentParser) -> None:
         help="Keep intermediate results in output",
     )
     g_other.add_argument(
+        "--no-lesion-copy",
+        action="store_true",
+        help=(
+            "Do not copy the input lesion mask into the derivatives "
+            "(reports then need --bids-dir to show the lesion)"
+        ),
+    )
+    g_other.add_argument(
         "-v",
         "--verbose",
         dest="verbose_count",
@@ -1537,11 +1545,14 @@ def _build_report_parser(subparsers) -> None:
             "Generate HTML reports from a lacuna output directory: one page per\n"
             "subject, a cohort index, and one page per statistics run found.\n"
             "Static figures embedded; interactive views via niivue.\n\n"
+            "The lesion mask shown on each subject page comes from the derivatives\n"
+            "copy (the default since 'lacuna run') or, if missing, from --bids-dir.\n\n"
             "Requires the viz extra: pip install 'lacuna[viz]'\n\n"
             "Examples:\n"
             "  lacuna report /output\n"
             "  lacuna report /output --bundle          # single-file shareable reports\n"
             "  lacuna report /output --participant-label 001 002\n"
+            "  lacuna report /output --bids-dir /data/bids  # recover lesions from old runs\n"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -1556,6 +1567,17 @@ def _build_report_parser(subparsers) -> None:
         type=Path,
         metavar="DIR",
         help="Report output directory (default: <derivatives_dir>/reports)",
+    )
+    report_parser.add_argument(
+        "--bids-dir",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Root of the original BIDS dataset, used to find lesion masks for "
+            "subjects whose derivatives lack a copy (e.g. runs made with "
+            "--no-lesion-copy). Looked up as "
+            "<bids-dir>/sub-XX/[ses-YY/]anat/*_mask.nii.gz."
+        ),
     )
     report_parser.add_argument(
         "--bundle",

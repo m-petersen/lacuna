@@ -6,6 +6,8 @@ Uses the `derivatives`/`stats_scaffold` fixtures from tests/unit/viz/conftest.py
 
 from lacuna.cli.main import main
 
+from .conftest import write_nifti, write_parcelstats
+
 
 class TestReportCommand:
     def test_generates_reports(self, derivatives, capsys):
@@ -44,3 +46,33 @@ class TestReportCommand:
         assert "already exists, skipped" in out
         assert "Use --overwrite to rebuild existing pages." in out
         assert "rerun after fixing the noted issues" not in out
+
+
+class TestBidsDirFallback:
+    """`--bids-dir` rescues the lesion section for derivatives trees that
+    have no mask copy (e.g. produced with `lacuna run --no-lesion-copy`)."""
+
+    def test_bids_dir_recovers_lesion_section(self, tmp_path):
+        derivatives = tmp_path / "derivatives"
+        anat = derivatives / "sub-01" / "anat"
+        write_parcelstats(anat / "sub-01_atlas-testatlas_method-fd_parcelstats.tsv")
+        # no lesion mask copy in derivatives
+
+        bids_dir = tmp_path / "bids"
+        write_nifti(bids_dir / "sub-01" / "anat" / "sub-01_space-MNI152NLin6Asym_mask.nii.gz")
+
+        exit_code = main(["report", str(derivatives), "--bids-dir", str(bids_dir)])
+        assert exit_code == 0
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "<h2>Lesion</h2>" in html
+
+    def test_missing_mask_without_bids_dir_has_no_lesion_section(self, tmp_path):
+        derivatives = tmp_path / "derivatives"
+        anat = derivatives / "sub-01" / "anat"
+        write_parcelstats(anat / "sub-01_atlas-testatlas_method-fd_parcelstats.tsv")
+        # no lesion mask copy anywhere, and no --bids-dir
+
+        exit_code = main(["report", str(derivatives)])
+        assert exit_code == 0
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "<h2>Lesion</h2>" not in html

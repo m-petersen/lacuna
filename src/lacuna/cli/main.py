@@ -56,6 +56,7 @@ class RunConfig:
     tmp_dir: Path | None = None
     overwrite: bool = False
     keep_intermediate: bool = False
+    no_lesion_copy: bool = False
     on_empty: str = "warn"  # "warn", "skip", or "error"
     verbose_count: int = 0
     # Analysis-specific options stored as dict
@@ -161,6 +162,7 @@ class RunConfig:
             tmp_dir=getattr(args, "tmp_dir", None),
             overwrite=getattr(args, "overwrite", False),
             keep_intermediate=getattr(args, "keep_intermediate", False),
+            no_lesion_copy=getattr(args, "no_lesion_copy", False),
             on_empty=getattr(args, "on_empty", "warn"),
             verbose_count=getattr(args, "verbose_count", 0),
             analysis_options=analysis_options,
@@ -1712,7 +1714,7 @@ def _process_single_subject(
             export_bids_derivatives(
                 subject_data=result,
                 output_dir=config.output_dir,
-                export_lesion_mask=False,
+                export_lesion_mask=not config.no_lesion_copy,
                 export_provenance=False,
                 overwrite=config.overwrite,
             )
@@ -1815,7 +1817,7 @@ def _process_batch(
                     export_bids_derivatives(
                         subject_data=result,
                         output_dir=config.output_dir,
-                        export_lesion_mask=False,
+                        export_lesion_mask=not config.no_lesion_copy,
                         export_provenance=False,
                         overwrite=config.overwrite,
                     )
