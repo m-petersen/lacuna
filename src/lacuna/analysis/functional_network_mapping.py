@@ -70,6 +70,32 @@ def _combine_moments(
     return mean_ab, M2_ab, n_ab
 
 
+def extract_lesion_timeseries_batch(
+    batch_timeseries: np.ndarray, lesion_voxel_indices: np.ndarray
+) -> np.ndarray:
+    """Extract each subject's mean timeseries across lesion voxels (BOES method).
+
+    Shared seed-extraction core used by FNM's per-batch pipeline and by the
+    fingerprint analysis' functional lens (which needs the same lesion seed
+    timecourse per connectome subject without running the full FNM voxel
+    correlation).
+
+    Parameters
+    ----------
+    batch_timeseries : np.ndarray
+        Shape (n_subjects, n_timepoints, n_voxels). Connectome batch data.
+    lesion_voxel_indices : np.ndarray
+        1D array of voxel indices within the connectome mask.
+
+    Returns
+    -------
+    np.ndarray
+        Shape (n_subjects, n_timepoints). Mean timeseries for each subject.
+    """
+    lesion_ts = batch_timeseries[:, :, lesion_voxel_indices]
+    return np.mean(lesion_ts, axis=2)
+
+
 class FunctionalNetworkMapping(BaseAnalysis):
     """Functional connectivity-based lesion network mapping.
 
@@ -944,15 +970,9 @@ class FunctionalNetworkMapping(BaseAnalysis):
         np.ndarray
             Shape (n_subjects, n_timepoints). Mean timeseries for each subject.
         """
-        # Extract timeseries for lesion voxels
-        # Shape: (n_subjects, n_timepoints, n_lesion_voxels)
-        lesion_ts = batch_timeseries[:, :, lesion_voxel_indices]
-
-        # Compute mean across voxels
-        # Shape: (n_subjects, n_timepoints)
-        lesion_mean_ts = np.mean(lesion_ts, axis=2)
-
-        return lesion_mean_ts
+        # Delegates to the shared module-level helper (also used by the
+        # fingerprint analysis' functional lens).
+        return extract_lesion_timeseries_batch(batch_timeseries, lesion_voxel_indices)
 
     def _extract_lesion_timeseries_pini_batch(
         self, batch_timeseries: np.ndarray, lesion_voxel_indices: np.ndarray

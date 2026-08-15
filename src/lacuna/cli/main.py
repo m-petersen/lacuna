@@ -1543,6 +1543,8 @@ def _run_analysis_workflow(config: RunConfig) -> int:
         "structuralnetworkmapping": "StructuralNetworkMapping",
         "afnm": "AcceleratedFunctionalNetworkMapping",
         "acceleratedfunctionalnetworkmapping": "AcceleratedFunctionalNetworkMapping",
+        "fp": "Fingerprint",
+        "fingerprint": "Fingerprint",
     }
 
     analysis_class_name = analysis_name_map.get(config.analysis.lower())

@@ -1,0 +1,454 @@
+"""Tests for the Fingerprint analysis (focal / structural / functional lenses).
+
+Fixtures mirror ``tests/unit/refmaps/test_products.py``: a tiny 4x4x4 grid at
+2 mm with 8 in-mask voxels, fake connectome batch HDF5 files mimicking the
+real layout, and a tiny nibabel tractogram.
+"""
+
+from __future__ import annotations
+
+import h5py
+import nibabel as nib
+import numpy as np
+import pytest
+from nibabel.streamlines import Tractogram
+
+from lacuna.core.subject_data import SubjectData
+from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.products import (
+    build_functional_product,
+    build_structural_product,
+    load_structural_product,
+)
+from lacuna.refmaps.store import save_set
+from lacuna.refmaps.types import ReferenceMapSet
+
+MASK_SHAPE = (4, 4, 4)
+MASK_AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
+SPACE = "MNI152NLin6Asym"
+# 8 in-mask voxels: a 2x2x2 corner block.
+VOXEL_COORDS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
+# The lesion covers the first four in-mask voxels (x == 0).
+LESION_COORDS = VOXEL_COORDS[:4]
+
+N_SUBJECTS = 5
+T = 60
+
+
+def _make_refset(name: str, targets: dict[str, np.ndarray]) -> ReferenceMapSet:
+    maps = {}
+    for target, values in targets.items():
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        for (x, y, z), v in zip(VOXEL_COORDS, values, strict=True):
+            data[x, y, z] = v
+        maps[target] = nib.Nifti1Image(data, MASK_AFFINE)
+    return ReferenceMapSet(name=name, maps=maps, space=SPACE, resolution=2.0, domain="custom")
+
+
+def _write_connectome(path, timeseries):
+    mask_indices = np.array(VOXEL_COORDS).T  # (3, n_vox)
+    with h5py.File(path, "w") as hf:
+        hf.create_dataset("timeseries", data=timeseries)
+        hf.create_dataset("mask_indices", data=mask_indices)
+        hf.create_dataset("mask_affine", data=MASK_AFFINE)
+        hf.attrs["mask_shape"] = np.asarray(MASK_SHAPE, dtype=np.int32)
+
+
+def _lesion_subject() -> SubjectData:
+    data = np.zeros(MASK_SHAPE, dtype=np.float32)
+    for x, y, z in LESION_COORDS:
+        data[x, y, z] = 1.0
+    img = nib.Nifti1Image(data, MASK_AFFINE)
+    return SubjectData(mask_img=img, space=SPACE, resolution=2.0, metadata={"subject_id": "sub-01"})
+
+
+@pytest.fixture
+def small_refset():
+    rng = np.random.default_rng(1)
+    n_vox = len(VOXEL_COORDS)
+    return _make_refset(
+        "small",
+        {"T1": rng.standard_normal(n_vox), "T2": rng.standard_normal(n_vox)},
+    )
+
+
+@pytest.fixture
+def refmaps_dir(tmp_path, small_refset):
+    root = tmp_path / "refmaps"
+    save_set(small_refset, root / "sets" / small_refset.name)
+    return root
+
+
+@pytest.fixture
+def fake_connectome(tmp_path):
+    """Two batch files splitting N_SUBJECTS subjects, mimicking real layout."""
+    rng = np.random.default_rng(0)
+    ts = rng.standard_normal((N_SUBJECTS, T, len(VOXEL_COORDS))).astype(np.float32)
+    conn_dir = tmp_path / "connectome"
+    conn_dir.mkdir()
+    _write_connectome(conn_dir / "batch0.h5", ts[:3])
+    _write_connectome(conn_dir / "batch1.h5", ts[3:])
+    return conn_dir
+
+
+@pytest.fixture
+def tiny_tck(tmp_path):
+    """~20 straight-line streamlines living inside the grid's world extent."""
+    rng = np.random.default_rng(3)
+    streams = []
+    for i in range(20):
+        if i < 10:
+            # Guaranteed lesion hits: start inside the lesion block
+            # (voxel x == 0 -> mm x < 1.0 after rounding; y/z voxels 0-1).
+            start = rng.uniform([0.0, 0.0, 0.0], [0.9, 2.9, 2.9])
+        else:
+            start = rng.uniform(0.5, 5.5, size=3)
+        end = rng.uniform(0.5, 5.5, size=3)
+        streams.append(np.linspace(start, end, num=5).astype(np.float32))
+    path = tmp_path / "tiny.tck"
+    nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(path))
+    return path
+
+
+# ----------------------------------------------------------------------
+# Registration
+# ----------------------------------------------------------------------
+
+
+class TestRegistration:
+    def test_discovered_by_registry(self):
+        from lacuna.analysis import get_analysis
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        assert get_analysis("Fingerprint") is Fingerprint
+
+    def test_exported_from_analysis_package(self):
+        from lacuna.analysis import Fingerprint  # noqa: F401
+
+
+# ----------------------------------------------------------------------
+# Shared FNM seed-extraction helper (regression: FNM behavior unchanged)
+# ----------------------------------------------------------------------
+
+
+class TestSharedSeedExtraction:
+    def test_module_helper_matches_private_method_and_manual_mean(self):
+        from lacuna.analysis.functional_network_mapping import (
+            FunctionalNetworkMapping,
+            extract_lesion_timeseries_batch,
+        )
+
+        rng = np.random.default_rng(5)
+        batch_ts = rng.standard_normal((3, 10, 8)).astype(np.float32)
+        idx = np.array([1, 4, 6])
+
+        expected = batch_ts[:, :, idx].mean(axis=2)
+        helper = extract_lesion_timeseries_batch(batch_ts, idx)
+        # The private FNM method must still produce the identical result
+        # (it now delegates to the shared helper; the method body uses no
+        # instance state, so calling it unbound is safe).
+        method = FunctionalNetworkMapping._extract_lesion_timeseries_boes_batch(None, batch_ts, idx)
+
+        np.testing.assert_allclose(helper, expected)
+        np.testing.assert_allclose(method, expected)
+
+
+# ----------------------------------------------------------------------
+# Focal lens
+# ----------------------------------------------------------------------
+
+
+class TestFocalLens:
+    def test_focal_scores_match_lesion_means(self, refmaps_dir, small_refset):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        analysis = Fingerprint(refmaps_dir=refmaps_dir, lenses=["focal"])
+        result = analysis.run(_lesion_subject())
+
+        results = result.results["Fingerprint"]
+        assert "fingerprint_small_focal" in results
+        parcel = results["fingerprint_small_focal"]
+        assert set(parcel.data) == set(small_refset.targets)
+
+        for target in small_refset.targets:
+            data = np.asarray(small_refset.get_map(target).dataobj)
+            vals = np.array([data[c] for c in LESION_COORDS])
+            expected = vals[vals != 0].mean()
+            assert parcel.data[target] == pytest.approx(expected, rel=1e-5)
+
+        assert parcel.metadata["set"] == "small"
+        assert parcel.metadata["lens"] == "focal"
+
+    def test_unknown_set_raises(self, refmaps_dir):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        with pytest.raises(RefmapError, match="nope"):
+            Fingerprint(refmaps_dir=refmaps_dir, sets=["nope"])
+
+
+# ----------------------------------------------------------------------
+# Structural lens
+# ----------------------------------------------------------------------
+
+
+def _expected_intersecting_ids(tck_path, lesion_coords):
+    """Reference implementation: any streamline point in a lesion voxel."""
+    lesion = np.zeros(MASK_SHAPE, dtype=bool)
+    for c in lesion_coords:
+        lesion[c] = True
+    inv = np.linalg.inv(MASK_AFFINE)
+    ids = []
+    for i, s in enumerate(nib.streamlines.load(str(tck_path)).streamlines):
+        vox = np.round(nib.affines.apply_affine(inv, np.asarray(s))).astype(int)
+        inb = np.all((vox >= 0) & (vox < np.array(MASK_SHAPE)), axis=1)
+        if inb.any() and lesion[vox[inb, 0], vox[inb, 1], vox[inb, 2]].any():
+            ids.append(i)
+    return np.array(ids, dtype=int)
+
+
+class TestStructuralLens:
+    def test_structural_scores_aggregate_product_rows(self, refmaps_dir, small_refset, tiny_tck):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        prod = load_structural_product(refmaps_dir, "small")
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+        )
+        result = analysis.run(_lesion_subject())
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+
+        ids = _expected_intersecting_ids(tiny_tck, LESION_COORDS)
+        assert len(ids) > 0  # fixture sanity: the lesion must catch streamlines
+        assert parcel.metadata["n_streamlines"] == len(ids)
+        for j, target in enumerate(prod.targets):
+            expected = prod.endpoint_values[ids, j].mean()
+            assert parcel.data[target] == pytest.approx(expected, rel=1e-5)
+        assert parcel.metadata["lens"] == "structural"
+
+    def test_no_intersecting_streamlines_scores_zero(self, refmaps_dir, small_refset, tmp_path):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        # Streamlines confined near the origin (x < 1.2 mm -> voxel x == 0/1
+        # only after rounding stays at 0); lesion moved to voxel x == 3.
+        streams = [np.array([[0.1, 0.1, 0.1], [0.5, 0.5, 0.5]], dtype=np.float32) for _ in range(4)]
+        tck = tmp_path / "far.tck"
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
+        build_structural_product([small_refset], tractogram_path=tck, output_dir=refmaps_dir)
+
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        data[3, 3, 3] = 1.0
+        lesion = SubjectData(
+            mask_img=nib.Nifti1Image(data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-02"},
+        )
+
+        analysis = Fingerprint(refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tck)
+        result = analysis.run(lesion)
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        assert parcel.metadata["n_streamlines"] == 0
+        assert all(v == 0.0 for v in parcel.data.values())
+
+    def test_streamline_count_mismatch_raises(self, refmaps_dir, small_refset, tiny_tck, tmp_path):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=refmaps_dir)
+
+        # A different tractogram with a different streamline count.
+        streams = [np.array([[1.0, 1.0, 1.0], [3.0, 3.0, 3.0]], dtype=np.float32) for _ in range(3)]
+        other_tck = tmp_path / "other.tck"
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(other_tck))
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=other_tck
+        )
+        with pytest.raises(RefmapError, match="3.*20|20.*3"):
+            analysis.run(_lesion_subject())
+
+    def test_structural_without_product_names_prepare_invocation(self, refmaps_dir, tiny_tck):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        with pytest.raises(RefmapError, match="lacuna prepare fp"):
+            Fingerprint(refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck)
+
+    def test_structural_without_tractogram_path_raises(self, refmaps_dir, small_refset, tiny_tck):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        with pytest.raises(RefmapError, match="tractogram"):
+            Fingerprint(refmaps_dir=refmaps_dir, lenses=["structural"])
+
+
+# ----------------------------------------------------------------------
+# Functional lens
+# ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def planted_connectome(tmp_path):
+    """Connectome whose BOLD is driven by two known per-subject timeseries.
+
+    BOLD_i = a_ts_i x mapA + b_ts_i x mapB + noise. mapA is strong on the
+    lesion voxels and weak elsewhere; mapB the reverse. A lesion over the
+    mapA-strong voxels therefore has a seed timecourse dominated by a_ts,
+    and the functional lens must assign target A a much larger beta than B.
+    """
+    rng = np.random.default_rng(42)
+    n_vox = len(VOXEL_COORDS)
+
+    # Random within-group variation keeps the two demeaned maps linearly
+    # independent (constant-valued halves would make them exactly
+    # anti-collinear after stage-1 demeaning across voxels).
+    map_a = np.concatenate([rng.uniform(1.0, 3.0, 4), rng.uniform(0.05, 0.6, 4)])
+    map_b = np.concatenate([rng.uniform(0.05, 0.6, 4), rng.uniform(1.0, 3.0, 4)])
+
+    a_ts = rng.standard_normal((N_SUBJECTS, T))
+    b_ts = rng.standard_normal((N_SUBJECTS, T))
+    bold = (
+        a_ts[:, :, None] * map_a[None, None, :]
+        + b_ts[:, :, None] * map_b[None, None, :]
+        + 0.05 * rng.standard_normal((N_SUBJECTS, T, n_vox))
+    ).astype(np.float32)
+
+    conn_dir = tmp_path / "planted_conn"
+    conn_dir.mkdir()
+    _write_connectome(conn_dir / "batch0.h5", bold[:3])
+    _write_connectome(conn_dir / "batch1.h5", bold[3:])
+
+    refset = _make_refset("planted", {"A": map_a, "B": map_b})
+    return conn_dir, refset
+
+
+class TestFunctionalLens:
+    def test_planted_association_recovered(self, tmp_path, planted_connectome):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
+        result = analysis.run(_lesion_subject())
+        parcel = result.results["Fingerprint"]["fingerprint_planted_functional"]
+
+        beta_a = parcel.data["A"]
+        beta_b = parcel.data["B"]
+        assert beta_a > 0.5
+        assert beta_a > 5 * abs(beta_b)
+
+        meta = parcel.metadata
+        assert meta["lens"] == "functional"
+        assert meta["method"] == "temporal"
+        assert meta["n_subjects"] == N_SUBJECTS
+        for key in ("t", "z", "p"):
+            assert set(meta[key]) == {"A", "B"}
+        # Strong planted effect: large positive t/z, small p for A.
+        assert meta["t"]["A"] > 5
+        assert meta["z"]["A"] > 3
+        assert meta["p"]["A"] < 0.01
+        # value == mean beta across connectome subjects
+        assert parcel.data["A"] == pytest.approx(meta["beta_mean"]["A"])
+
+    def test_subject_key_mismatch_raises(self, tmp_path, refmaps_dir, small_refset):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        rng = np.random.default_rng(0)
+        ts = rng.standard_normal((N_SUBJECTS, T, len(VOXEL_COORDS))).astype(np.float32)
+
+        conn_a = tmp_path / "conn_a"
+        conn_a.mkdir()
+        _write_connectome(conn_a / "batch0.h5", ts[:3])
+        _write_connectome(conn_a / "batch1.h5", ts[3:])
+
+        # Same data, different batch file names -> different subject keys.
+        conn_b = tmp_path / "conn_b"
+        conn_b.mkdir()
+        _write_connectome(conn_b / "other0.h5", ts[:3])
+        _write_connectome(conn_b / "other1.h5", ts[3:])
+
+        build_functional_product([small_refset], connectome_path=conn_a, output_dir=refmaps_dir)
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["functional"], connectome_path=conn_b
+        )
+        with pytest.raises(RefmapError) as excinfo:
+            analysis.run(_lesion_subject())
+        message = str(excinfo.value)
+        assert "batch0.h5::0" in message
+        assert "other0.h5::0" in message
+        assert "prepare" in message
+
+    def test_functional_without_product_names_prepare_invocation(
+        self, refmaps_dir, fake_connectome
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        with pytest.raises(RefmapError, match="lacuna prepare fp"):
+            Fingerprint(
+                refmaps_dir=refmaps_dir,
+                lenses=["functional"],
+                connectome_path=fake_connectome,
+            )
+
+    def test_functional_without_connectome_path_raises(
+        self, refmaps_dir, small_refset, fake_connectome
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=refmaps_dir
+        )
+        with pytest.raises(RefmapError, match="connectome"):
+            Fingerprint(refmaps_dir=refmaps_dir, lenses=["functional"])
+
+
+# ----------------------------------------------------------------------
+# Lens auto-selection
+# ----------------------------------------------------------------------
+
+
+class TestLensAutoSelection:
+    def test_focal_only_without_products(self, refmaps_dir):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        analysis = Fingerprint(refmaps_dir=refmaps_dir)
+        result = analysis.run(_lesion_subject())
+        keys = set(result.results["Fingerprint"])
+        assert keys == {"fingerprint_small_focal"}
+
+    def test_functional_added_with_product_and_connectome(
+        self, refmaps_dir, small_refset, fake_connectome
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=refmaps_dir
+        )
+        analysis = Fingerprint(refmaps_dir=refmaps_dir, connectome_path=fake_connectome)
+        result = analysis.run(_lesion_subject())
+        keys = set(result.results["Fingerprint"])
+        assert keys == {"fingerprint_small_focal", "fingerprint_small_functional"}
+
+    def test_product_without_input_path_not_auto_selected(
+        self, refmaps_dir, small_refset, fake_connectome
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=refmaps_dir
+        )
+        # Product exists but no connectome_path given: auto-selection must
+        # not include the functional lens.
+        analysis = Fingerprint(refmaps_dir=refmaps_dir)
+        result = analysis.run(_lesion_subject())
+        assert set(result.results["Fingerprint"]) == {"fingerprint_small_focal"}
+
+    def test_empty_refmaps_dir_raises(self, tmp_path):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        with pytest.raises(RefmapError, match="lacuna prepare fp"):
+            Fingerprint(refmaps_dir=tmp_path / "empty")

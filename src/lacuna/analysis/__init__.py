@@ -21,6 +21,8 @@ ParcelAggregation
     Aggregate voxel-wise results to parcels.
 FocalDamage
     Focal damage analysis.
+Fingerprint
+    Lesion fingerprinting against reference-map sets.
 StructuralNetworkMapping
     Structural lesion network mapping analysis.
 
@@ -42,6 +44,7 @@ from lacuna.analysis.accelerated_functional_network_mapping import (
     AcceleratedFunctionalNetworkMapping,
 )
 from lacuna.analysis.base import BaseAnalysis
+from lacuna.analysis.fingerprint import Fingerprint
 from lacuna.analysis.focal_damage import FocalDamage
 from lacuna.analysis.functional_network_mapping import FunctionalNetworkMapping
 from lacuna.analysis.parcel_aggregation import ParcelAggregation
@@ -57,6 +60,7 @@ __all__ = [
     "ParcelAggregation",
     "FunctionalNetworkMapping",
     "FocalDamage",
+    "Fingerprint",
     "AcceleratedFunctionalNetworkMapping",
     "StructuralNetworkMapping",
 ]
