@@ -176,7 +176,7 @@ def score_functional_temporal(
     """
     targets = list(reference_timeseries)
     y = np.asarray(lesion_timeseries, dtype=float)
-    if y.std() == 0:
+    if y.std() < 1e-12:
         return dict.fromkeys(targets, 0.0)
     y = (y - y.mean()) / y.std()
 
