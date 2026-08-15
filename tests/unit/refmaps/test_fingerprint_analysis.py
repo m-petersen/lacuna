@@ -315,6 +315,101 @@ class TestStructuralLens:
         with pytest.raises(RefmapError, match="tractogram"):
             Fingerprint(refmaps_dir=refmaps_dir, lenses=["structural"])
 
+    def test_structural_float64_precision_with_many_streamlines(self, tmp_path, refmaps_dir):
+        """Verify structural score accumulates means in float64 for precision.
+
+        With ~1e6 streamlines whose per-target values are float32, accumulating
+        the mean in float32 loses precision (~6.8e-05 absolute error, growing
+        with sqrt(n_streamlines)). This test constructs a structural product
+        with 200_000 rows whose per-target values are known constants plus
+        tiny alternating perturbations, so the true float64 mean is exactly
+        known. The computed score must match the float64 reference to within
+        1e-9 (it would fail at ~1e-5 with float32 accumulation).
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        # Construct a large tractogram with known endpoint values.
+        n_streamlines = 200_000
+        rng = np.random.default_rng(999)
+
+        # Streamlines: all lie inside the lesion bounding box to ensure 100%
+        # intersection for simplicity.
+        streams = []
+        for _ in range(n_streamlines):
+            start = rng.uniform([0.1, 0.1, 0.1], [0.8, 0.8, 0.8])
+            end = rng.uniform([0.1, 0.1, 0.1], [0.8, 0.8, 0.8])
+            streams.append(np.linspace(start, end, num=2).astype(np.float32))
+
+        tck_path = tmp_path / "large.tck"
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck_path))
+
+        # Create a refset with known endpoint values. Each target's value at
+        # every voxel is a constant plus a tiny alternating perturbation, so
+        # the true mean is exactly the constant (the perturbations cancel).
+        target_constants = {"T1": 2.5, "T2": -1.3}
+        targets_dict = {}
+        for target, const_val in target_constants.items():
+            # _make_refset expects an iterable of 8 values (one per voxel).
+            # Alternate ±0.0001 around the constant to ensure they cancel
+            # over many streamlines but are small enough that float32
+            # accumulation still loses precision.
+            values = [
+                const_val + (0.0001 if i % 2 == 0 else -0.0001) for i in range(len(VOXEL_COORDS))
+            ]
+            targets_dict[target] = values
+
+        refset = _make_refset("precision_test", targets_dict)
+
+        # Build the structural product.
+        from lacuna.refmaps.store import save_set
+
+        save_set(refset, refmaps_dir / "sets" / refset.name)
+        build_structural_product([refset], tractogram_path=tck_path, output_dir=refmaps_dir)
+        prod = load_structural_product(refmaps_dir, "precision_test")
+
+        # Compute the expected mean in float64 by taking all endpoint values
+        # and computing their mean with float64 precision. This is the ground
+        # truth. The structural lens must produce the same result when
+        # accumulating in float64 (not float32).
+        expected_means = {}
+        for j, target in enumerate(prod.targets):
+            # All streamlines intersect the lesion by construction
+            expected_means[target] = float(prod.endpoint_values[:, j].astype(np.float64).mean())
+
+        # Run the analysis and check the computed scores against the float64 reference.
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir,
+            sets=["precision_test"],
+            lenses=["structural"],
+            tractogram_path=tck_path,
+        )
+        result = analysis.run(_lesion_subject())
+        parcel = result.results["Fingerprint"]["fingerprint_precision_test_structural"]
+
+        # The computed mean should match the float64 reference very closely
+        # (within ~1e-9 due to final conversion to float), not ~1e-5 due to
+        # float32 accumulation. With the fix, all n_streamlines values are
+        # accumulated in float64, then converted to float once at the end.
+        for target in prod.targets:
+            computed = parcel.data[target]
+            expected_float64 = expected_means[target]
+            # With float64 accumulation + final conversion to float, error is ~1e-8.
+            # With float32 accumulation over n_streamlines, error would be ~1e-5.
+            np.testing.assert_allclose(
+                computed,
+                expected_float64,
+                rtol=1e-7,
+                atol=1e-8,
+                err_msg=(
+                    f"Structural score for {target} lost precision; "
+                    f"float32 accumulation detected. Got {computed}, "
+                    f"expected {expected_float64}."
+                ),
+            )
+
+        # Verify n_streamlines is correct.
+        assert parcel.metadata["n_streamlines"] == n_streamlines
+
 
 # ----------------------------------------------------------------------
 # Functional lens

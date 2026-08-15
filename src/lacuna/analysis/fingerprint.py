@@ -521,7 +521,7 @@ class Fingerprint(BaseAnalysis):
             scores = dict.fromkeys(prod.targets, 0.0)
         else:
             values = prod.endpoint_values[intersecting_ids]  # (n_intersecting, k)
-            means = values.mean(axis=0)
+            means = values.mean(axis=0, dtype=np.float64)
             scores = {t: float(m) for t, m in zip(prod.targets, means, strict=True)}
 
         return ParcelData(
