@@ -25,6 +25,7 @@ from lacuna.refmaps.normalization import (
     _zscore_excluding_zeros,
     apply_normalization,
     common_support,
+    raw_from_normalized,
     validate_normalize,
 )
 from lacuna.refmaps.products import _stage1_timeseries
@@ -90,28 +91,30 @@ class TestZscoreExcludingZeros:
     def test_stats_mask_selects_the_voxels_the_stats_come_from(self):
         data = np.array([1.0, 2.0, 3.0, 10.0])
         stats_mask = np.array([True, True, True, False])
-        result = _zscore_excluding_zeros(data, stats_mask=stats_mask)
+        result, mean, sd = _zscore_excluding_zeros(data, stats_mask=stats_mask)
         sub = data[:3]
+        assert mean == pytest.approx(sub.mean())
+        assert sd == pytest.approx(sub.std())
         np.testing.assert_allclose(result[:3], (sub - sub.mean()) / sub.std(), rtol=1e-12)
         # The out-of-domain voxel is still transformed -- by the domain's stats.
         assert result[3] == pytest.approx((10.0 - sub.mean()) / sub.std())
 
     def test_zeros_stay_zero_even_when_inside_the_stats_mask(self):
         data = np.array([0.0, 1.0, 2.0, 3.0])
-        result = _zscore_excluding_zeros(data, stats_mask=np.ones(4, dtype=bool))
+        result, _mean, _sd = _zscore_excluding_zeros(data, stats_mask=np.ones(4, dtype=bool))
         assert result[0] == 0.0
 
 
 class TestApplyNormalization:
     def test_none_returns_values_unchanged(self):
         arrays = _unequal_support_maps()
-        out = apply_normalization(arrays, "none", context="test")
+        out, params = apply_normalization(arrays, "none", context="test")
         for t in arrays:
             np.testing.assert_array_equal(out[t], arrays[t])
 
     def test_own_support_gives_every_map_unit_variance_over_its_own_support(self):
         arrays = _unequal_support_maps()
-        out = apply_normalization(arrays, "own-support", context="test")
+        out, _params = apply_normalization(arrays, "own-support", context="test")
         for data in out.values():
             nz = data[data != 0]
             assert nz.mean() == pytest.approx(0.0, abs=1e-10)
@@ -120,7 +123,7 @@ class TestApplyNormalization:
     def test_common_support_uses_the_intersection_for_the_stats(self):
         arrays = _unequal_support_maps()
         mask = common_support(arrays)
-        out = apply_normalization(arrays, "common-support", context="test")
+        out, _params = apply_normalization(arrays, "common-support", context="test")
         for target, data in out.items():
             inside = data[mask]
             assert inside.mean() == pytest.approx(0.0, abs=1e-10), target
@@ -129,7 +132,7 @@ class TestApplyNormalization:
     def test_common_support_leaves_broad_maps_off_unit_variance_over_own_support(self):
         """The whole point: WIDE is standardized over NARROW's territory."""
         arrays = _unequal_support_maps()
-        out = apply_normalization(arrays, "common-support", context="test")
+        out, _params = apply_normalization(arrays, "common-support", context="test")
         wide = out["WIDE"]
         nz = wide[wide != 0]
         assert abs(nz.mean()) > 1e-6 or abs(nz.std() - 1.0) > 1e-6
@@ -137,8 +140,8 @@ class TestApplyNormalization:
     def test_common_support_equals_own_support_when_supports_match(self):
         rng = np.random.default_rng(3)
         arrays = {"A": rng.random(SHAPE) + 0.5, "B": rng.random(SHAPE) + 0.5}
-        common = apply_normalization(arrays, "common-support", context="test")
-        own = apply_normalization(arrays, "own-support", context="test")
+        common, _cp = apply_normalization(arrays, "common-support", context="test")
+        own, _op = apply_normalization(arrays, "own-support", context="test")
         for t in arrays:
             np.testing.assert_allclose(common[t], own[t], rtol=1e-12, atol=1e-12)
 
@@ -153,6 +156,52 @@ class TestApplyNormalization:
     def test_unknown_domain_raises(self):
         with pytest.raises(RefmapError):
             apply_normalization({"A": np.ones(SHAPE)}, "bogus", context="test")
+
+
+class TestNormalizationParameters:
+    """The per-target mean/SD are reported (and persisted) so consumers can
+    invert the transform -- the structural product stores RAW map values."""
+
+    def test_reported_params_match_the_transform_applied(self):
+        arrays = _unequal_support_maps()
+        out, params = apply_normalization(arrays, "common-support", context="test")
+        assert set(params) == set(arrays)
+        for target, data in arrays.items():
+            mean, sd = params[target]["mean"], params[target]["sd"]
+            nz = data != 0
+            np.testing.assert_allclose(out[target][nz], (data[nz] - mean) / sd, rtol=1e-12)
+
+    def test_none_reports_the_identity(self):
+        arrays = _unequal_support_maps()
+        _out, params = apply_normalization(arrays, "none", context="test")
+        for p in params.values():
+            assert (p["mean"], p["sd"]) == (0.0, 1.0)
+
+    def test_raw_from_normalized_round_trips(self):
+        arrays = _unequal_support_maps()
+        out, params = apply_normalization(arrays, "own-support", context="test")
+        for target, data in arrays.items():
+            recovered = raw_from_normalized(
+                out[target], params[target]["mean"], params[target]["sd"]
+            )
+            np.testing.assert_allclose(recovered, data, rtol=1e-10, atol=1e-10)
+
+    def test_raw_from_normalized_keeps_background_at_zero(self):
+        values = np.array([0.0, 1.0, -1.0])
+        recovered = raw_from_normalized(values, mean=50.0, sd=10.0)
+        # Zero is background, not a measurement: it was never shifted.
+        assert recovered[0] == 0.0
+        assert recovered[1] == pytest.approx(60.0)
+        assert recovered[2] == pytest.approx(40.0)
+
+    def test_degenerate_target_reports_zero_sd(self):
+        constant = np.zeros(SHAPE)
+        constant[:2] = 3.0
+        other = np.ones(SHAPE)
+        _out, params = apply_normalization(
+            {"CONST": constant, "OTHER": other}, "own-support", context="test"
+        )
+        assert params["CONST"]["sd"] == 0.0
 
 
 # ---------------------------------------------------------------------------

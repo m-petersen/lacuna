@@ -90,6 +90,12 @@ VALID_LENSES = ("focal", "structural", "functional")
 # validated cutoff.
 _MIN_RELIABLE_STREAMLINES = 100
 
+#: How the structural lens combines a streamline's two endpoint values. The
+#: product stores the RAW value at each endpoint precisely so this is a
+#: run-time choice (see :class:`~lacuna.refmaps.products.StructuralProduct`);
+#: ``mean`` is the spec default and the only rule implemented so far.
+_ENDPOINT_COMBINE = "mean"
+
 
 class Fingerprint(BaseAnalysis):
     """Relate a lesion to reference-map sets through focal/structural/functional lenses.
@@ -708,7 +714,12 @@ class Fingerprint(BaseAnalysis):
             scores = dict.fromkeys(prod.targets, float("nan"))
             se = dict.fromkeys(prod.targets, float("nan"))
         else:
-            values = prod.endpoint_values[intersecting_ids]  # (n_intersecting, k)
+            # The product stores RAW per-endpoint values so that any
+            # combination rule can be applied here; `mean` is the spec
+            # default (and the only rule implemented so far). The result is
+            # cached on the product, so a cohort pays for it once per set.
+            combined = prod.combined_values(_ENDPOINT_COMBINE)
+            values = combined[intersecting_ids]  # (n_intersecting, k)
             means = values.mean(axis=0, dtype=np.float64)
             stds = values.std(axis=0, dtype=np.float64)
             se_values = stds / np.sqrt(n_intersecting)
@@ -754,7 +765,7 @@ class Fingerprint(BaseAnalysis):
                 "method": "mean",
                 "n_streamlines": n_intersecting,
                 "se": se,
-                "endpoint_combine": prod.metadata.get("endpoint_combine", "mean"),
+                "endpoint_combine": _ENDPOINT_COMBINE,
                 "tractogram_path": str(self.tractogram_path),
                 "refmaps_dir": str(self.refmaps_dir),
             },

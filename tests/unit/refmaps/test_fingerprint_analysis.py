@@ -257,7 +257,7 @@ class TestStructuralLens:
         assert len(ids) > 0  # fixture sanity: the lesion must catch streamlines
         assert parcel.metadata["n_streamlines"] == len(ids)
         for j, target in enumerate(prod.targets):
-            expected = prod.endpoint_values[ids, j].mean()
+            expected = prod.combined_values("mean")[ids, j].mean()
             assert parcel.data[target] == pytest.approx(expected, rel=1e-5)
         assert parcel.metadata["lens"] == "structural"
 
@@ -464,7 +464,9 @@ class TestStructuralLens:
         expected_means = {}
         for j, target in enumerate(prod.targets):
             # All streamlines intersect the lesion by construction
-            expected_means[target] = float(prod.endpoint_values[:, j].astype(np.float64).mean())
+            expected_means[target] = float(
+                prod.combined_values("mean")[:, j].astype(np.float64).mean()
+            )
 
         # Run the analysis and check the computed scores against the float64 reference.
         analysis = Fingerprint(

@@ -76,24 +76,24 @@ def _populate_full_collection(src: Path) -> list[str]:
 class TestZscoreExcludingZeros:
     def test_zero_voxels_stay_zero(self):
         data = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
-        result = _zscore_excluding_zeros(data)
+        result, _mean, _sd = _zscore_excluding_zeros(data)
         assert result[0] == 0.0
 
     def test_nonzero_voxels_are_zscored(self):
         data = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
-        result = _zscore_excluding_zeros(data)
+        result, _mean, _sd = _zscore_excluding_zeros(data)
         nonzero = data[data != 0]
         expected = (nonzero - nonzero.mean()) / nonzero.std()
         np.testing.assert_allclose(result[1:], expected, rtol=1e-5)
 
     def test_constant_nonzero_returns_zeros(self):
         data = np.array([0.0, 3.0, 3.0, 3.0])
-        result = _zscore_excluding_zeros(data)
+        result, _mean, _sd = _zscore_excluding_zeros(data)
         np.testing.assert_array_equal(result, np.zeros(4))
 
     def test_all_zeros_returns_zeros(self):
         data = np.zeros(5)
-        result = _zscore_excluding_zeros(data)
+        result, _mean, _sd = _zscore_excluding_zeros(data)
         np.testing.assert_array_equal(result, np.zeros(5))
 
 
@@ -412,6 +412,26 @@ class TestSaveLoadSet:
             loaded = load_set(cache)
         assert loaded.metadata["normalize"] == LEGACY_NORMALIZE == "own-support"
         assert "normalize" in caplog.text
+
+    def test_roundtrip_preserves_normalization_parameters(self, small_set_dir, tmp_path):
+        """The per-target mean/SD the domain applied are set identity: without
+        them a prepared set (loaded, never rebuilt, at analysis time) cannot
+        say what its maps looked like before normalization, and the structural
+        product stores exactly those raw values."""
+        refset = build_reference_set(small_set_dir, name="nt", domain="neurotransmitter")
+        cache = tmp_path / "cache"
+        save_set(refset, cache)
+
+        provenance = json.loads((cache / PROVENANCE_FILENAME).read_text())
+        assert set(provenance["normalize_params"]) == set(refset.targets)
+
+        loaded = load_set(cache)
+        for target in refset.targets:
+            stored = loaded.metadata["normalize_params"][target]
+            built = refset.metadata["normalize_params"][target]
+            assert stored["mean"] == pytest.approx(built["mean"])
+            assert stored["sd"] == pytest.approx(built["sd"])
+            assert stored["sd"] > 0
 
     def test_load_nonexistent_raises(self, tmp_path):
         with pytest.raises(RefmapError):

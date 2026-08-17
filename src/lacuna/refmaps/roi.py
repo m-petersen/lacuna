@@ -145,7 +145,9 @@ def build_set_from_roi_table(
             lut[label_map[region]] = value
         raw_arrays[target] = lut[parc_data]
 
-    processed = apply_normalization(raw_arrays, normalize, context=str(table_path))
+    processed, normalize_params = apply_normalization(
+        raw_arrays, normalize, context=str(table_path)
+    )
     maps: dict[str, nib.Nifti1Image] = {
         target: nib.Nifti1Image(data.astype(np.float32), parc.affine)
         for target, data in processed.items()
@@ -159,6 +161,7 @@ def build_set_from_roi_table(
         domain=domain,
         metadata={
             "normalize": normalize,
+            "normalize_params": normalize_params,
             # Same shape as build_reference_set's source descriptor (type /
             # path / parcellation) so save_set can persist one polymorphic
             # thing rather than special-casing per source kind -- and so the

@@ -7,7 +7,7 @@ given analysis consumes. Targets are named after the analysis they prepare for
 | Target | Produces | Consumed by |
 |--------|----------|-------------|
 | `afnm` | A parcel-level N×N connectivity matrix | `--matrix-path` in [`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping) |
-| `ntf` | Normalized reference-map sets and their per-lens products | `--refmaps-dir` in [`lacuna run ntf`](05-run.md#lacuna-run-ntf-lesion-fingerprinting) |
+| `ntf` | Normalized reference-map sets and their per-lens products | `--refmaps-dir` in [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) |
 
 ## Synopsis
 
@@ -71,7 +71,7 @@ records the source connectome, atlas, and shape. `lacuna run afnm` consumes the
 Builds one or more named reference-map sets — bundled collections (e.g. the
 neurotransmitter PET collection), directories of NIfTI maps, or ROI tables painted onto
 a parcellation — normalizes them, and optionally precomputes the per-lens products
-[`lacuna run ntf`](05-run.md#lacuna-run-ntf-lesion-fingerprinting) consumes: a
+[`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) consumes: a
 functional stage-1 reference-timeseries product (`--connectome-path`) and a structural
 per-streamline endpoint-value product (`--tractogram-path`).
 
@@ -127,16 +127,25 @@ lacuna prepare ntf \
 
 ```
 /data/refmaps/sets/<name>/
-├── provenance.json           # schema version, domain, space, targets, normalize, source
+├── provenance.json           # schema version, domain, space, targets, normalize (+ its
+│                             #   per-target mean/SD), source
 ├── <target>.nii.gz           # one normalized NIfTI per target
 ├── functional_timeseries.h5  # stage-1 reference timeseries product (if --connectome-path given)
 └── structural_endpoints.h5   # per-streamline endpoint-value product (if --tractogram-path given)
 ```
 
-`lacuna run ntf` consumes the whole `sets/` directory via `--refmaps-dir`.
+The structural product stores the **raw** (pre-normalization) reference value at *each* of a
+streamline's two endpoints, together with the set's per-target normalization parameters, so
+the endpoint combination rule is a run-time choice rather than something baked in at prepare
+time (multiplying two z-scores, for instance, would rank a streamline between two
+receptor-poor regions like one between two rich regions). It is therefore about twice the
+size of a product storing one combined number per streamline.
+
+`lacuna run ntf` consumes the whole `sets/` directory via `--refmaps-dir` (one set per
+directory, see [`lacuna run ntf`](05-run.md)).
 
 ## See also
 
 - [`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping) — consumes the matrix via `--matrix-path`
-- [`lacuna run ntf`](05-run.md#lacuna-run-ntf-lesion-fingerprinting) — consumes the reference-map sets via `--refmaps-dir`
+- [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) — consumes the reference-map sets via `--refmaps-dir`
 - [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md) — the experiments behind the `ntf` defaults

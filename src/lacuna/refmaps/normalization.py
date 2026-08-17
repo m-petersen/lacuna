@@ -32,6 +32,14 @@ Three domains are supported:
     over the parcellation footprint is exactly the re-referencing this
     module exists to make explicit).
 
+Whatever the domain, the per-target statistics it applied are returned by
+:func:`apply_normalization` and recorded in the set's provenance. The
+transform is a per-target affine map, so those two numbers are enough to
+invert it (:func:`raw_from_normalized`) -- which is what the structural
+product does to store RAW map values at streamline endpoints, so that an
+endpoint combination rule that is *not* affine (multiplying two densities)
+can be applied correctly at run time.
+
 Why the choice matters: the focal and structural lenses are plain means of
 map values, so a per-map affine change (which is all a change of
 normalization domain is) survives into the fingerprint and can reorder it.
@@ -74,7 +82,9 @@ def validate_normalize(normalize: str) -> str:
     return normalize
 
 
-def _zscore_excluding_zeros(data: np.ndarray, stats_mask: np.ndarray | None = None) -> np.ndarray:
+def _zscore_excluding_zeros(
+    data: np.ndarray, stats_mask: np.ndarray | None = None
+) -> tuple[np.ndarray, float, float]:
     """Z-score an array, computing mean/SD on a subset of its voxels.
 
     Parameters
@@ -87,25 +97,29 @@ def _zscore_excluding_zeros(data: np.ndarray, stats_mask: np.ndarray | None = No
 
     Returns
     -------
-    np.ndarray
+    result : np.ndarray
         The map's nonzero voxels standardized by those statistics; zero
         voxels stay exactly zero (they are background, see
         :mod:`lacuna.refmaps.scoring`).
+    mean, sd : float
+        The statistics actually applied, so the transform can be inverted
+        (see :func:`raw_from_normalized`). ``sd == 0`` marks a degenerate
+        map that was zeroed out and cannot be inverted.
     """
     result = np.zeros_like(data)
     nonzero_mask = data != 0
     if not nonzero_mask.any():
-        return result
+        return result, 0.0, 0.0
 
     stats_values = data[nonzero_mask] if stats_mask is None else data[stats_mask]
     if stats_values.size == 0:
-        return result
+        return result, 0.0, 0.0
     mean = float(np.mean(stats_values.astype(np.float64)))
     std = float(np.std(stats_values.astype(np.float64)))
     if std == 0:
-        return result
+        return result, mean, 0.0
     result[nonzero_mask] = (data[nonzero_mask] - mean) / std
-    return result
+    return result, mean, std
 
 
 def common_support(arrays: dict[str, np.ndarray]) -> np.ndarray:
@@ -123,7 +137,7 @@ def apply_normalization(
     normalize: str,
     *,
     context: str,
-) -> dict[str, np.ndarray]:
+) -> tuple[dict[str, np.ndarray], dict[str, dict[str, float]]]:
     """Normalize a set's maps over the requested domain.
 
     Parameters
@@ -138,8 +152,17 @@ def apply_normalization(
 
     Returns
     -------
-    dict[str, np.ndarray]
+    normalized : dict[str, np.ndarray]
         Normalized maps, same keys and order.
+    params : dict[str, dict[str, float]]
+        The per-target ``{"mean": ..., "sd": ...}`` actually applied, in
+        the same key order. Recorded in the set's provenance because the
+        transform is a per-target affine one and consumers need to invert
+        it: the structural product stores RAW endpoint values so that a
+        non-affine endpoint combination rule (a product of two densities)
+        can be applied correctly, and raw values are recovered from the
+        stored maps with these parameters. ``normalize="none"`` reports the
+        identity ``{"mean": 0.0, "sd": 1.0}``.
 
     Raises
     ------
@@ -150,10 +173,16 @@ def apply_normalization(
     validate_normalize(normalize)
 
     if normalize == "none":
-        return dict(arrays)
+        identity = {"mean": 0.0, "sd": 1.0}
+        return dict(arrays), {t: dict(identity) for t in arrays}
 
     if normalize == "own-support":
-        return {t: _zscore_excluding_zeros(d) for t, d in arrays.items()}
+        normalized: dict[str, np.ndarray] = {}
+        params: dict[str, dict[str, float]] = {}
+        for target, data in arrays.items():
+            normalized[target], mean, sd = _zscore_excluding_zeros(data)
+            params[target] = {"mean": mean, "sd": sd}
+        return normalized, params
 
     mask = common_support(arrays)
     n_common = int(np.count_nonzero(mask))
@@ -171,4 +200,28 @@ def apply_normalization(
         context,
         n_common,
     )
-    return {t: _zscore_excluding_zeros(d, stats_mask=mask) for t, d in arrays.items()}
+    normalized = {}
+    params = {}
+    for target, data in arrays.items():
+        normalized[target], mean, sd = _zscore_excluding_zeros(data, stats_mask=mask)
+        params[target] = {"mean": mean, "sd": sd}
+    return normalized, params
+
+
+def raw_from_normalized(values: np.ndarray, mean: float, sd: float) -> np.ndarray:
+    """Invert :func:`apply_normalization`'s per-target affine transform.
+
+    ``values`` are normalized map values (or samples of them); the result
+    is the pre-normalization values, ``values * sd + mean``, with exact
+    zeros left at zero because zero is background, not a value (see
+    :mod:`lacuna.refmaps.scoring`) and was never shifted by the transform.
+
+    A degenerate target (``sd == 0``: a map with no variance over the
+    normalization domain, which normalization zeroed out) has no
+    recoverable raw values and is returned unchanged.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    if sd == 0:
+        return values
+    result = values * sd + mean
+    return np.where(values == 0, 0.0, result)

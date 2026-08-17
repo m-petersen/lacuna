@@ -539,12 +539,43 @@ class TestStructuralProduct:
     def test_endpoint_values_shape(self, small_refset, tiny_tck, tmp_path):
         build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
         prod = load_structural_product(tmp_path, small_refset.name)
-        assert prod.endpoint_values.shape == (N_FAKE_STREAMLINES, len(small_refset.targets))
+        # (n_streamlines, 2 endpoints, n_targets): both endpoints kept apart.
+        assert prod.endpoint_values_raw.shape == (
+            N_FAKE_STREAMLINES,
+            2,
+            len(small_refset.targets),
+        )
+        assert prod.normalization_mean.shape == (len(small_refset.targets),)
+        assert prod.normalization_sd.shape == (len(small_refset.targets),)
         assert prod.endpoints_start.shape == (N_FAKE_STREAMLINES, 3)
         assert prod.endpoints_end.shape == (N_FAKE_STREAMLINES, 3)
         assert list(prod.targets) == list(small_refset.targets)
+        assert prod.metadata["endpoint_values"] == "raw_per_endpoint"
 
-    def test_endpoint_values_are_mean_of_sampled_endpoints(self, small_refset, tiny_tck, tmp_path):
+    def test_raw_endpoint_values_are_the_two_sampled_endpoints(
+        self, small_refset, tiny_tck, tmp_path
+    ):
+        """An un-normalized set's maps ARE the raw values, so each stored
+        endpoint must equal the map sampled at that endpoint's voxel."""
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path, small_refset.name)
+
+        t_idx = prod.targets.index("T1")
+        data = np.asarray(small_refset.get_map("T1").dataobj)
+        starts = prod.endpoints_start
+        ends = prod.endpoints_end
+        np.testing.assert_allclose(
+            prod.endpoint_values_raw[:, 0, t_idx],
+            data[starts[:, 0], starts[:, 1], starts[:, 2]],
+            atol=1e-6,
+        )
+        np.testing.assert_allclose(
+            prod.endpoint_values_raw[:, 1, t_idx],
+            data[ends[:, 0], ends[:, 1], ends[:, 2]],
+            atol=1e-6,
+        )
+
+    def test_mean_combination_matches_the_endpoint_mean(self, small_refset, tiny_tck, tmp_path):
         build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
         prod = load_structural_product(tmp_path, small_refset.name)
 
@@ -556,7 +587,109 @@ class TestStructuralProduct:
             data[starts[:, 0], starts[:, 1], starts[:, 2]]
             + data[ends[:, 0], ends[:, 1], ends[:, 2]]
         ) / 2.0
-        np.testing.assert_allclose(prod.endpoint_values[:, t_idx], expected, atol=1e-6)
+        np.testing.assert_allclose(
+            prod.combined_values("mean")[:, t_idx], expected, rtol=1e-6, atol=1e-6
+        )
+
+    def test_unknown_combination_rule_raises(self, small_refset, tiny_tck, tmp_path):
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path, small_refset.name)
+        with pytest.raises(RefmapError, match="endpoint_combine"):
+            prod.combined_values("product")
+
+    def test_normalized_set_stores_pre_normalization_values(self, tmp_path, tiny_tck):
+        """The set on disk is z-scored; the product must store what the maps
+        held BEFORE that transform, plus the parameters to undo/redo it."""
+        from lacuna.refmaps.store import build_reference_set
+
+        source = tmp_path / "maps"
+        source.mkdir()
+        rng = np.random.default_rng(7)
+        raw = {}
+        for label in ("A", "B"):
+            data = np.zeros(MASK_SHAPE, dtype=np.float32)
+            for x, y, z in VOXEL_COORDS:
+                data[x, y, z] = rng.uniform(10.0, 90.0)
+            # target names are derived from the filename stem
+            raw[f"{label}_space-MNI152NLin6Asym"] = data
+            nib.save(
+                nib.Nifti1Image(data, MASK_AFFINE),
+                source / f"{label}_space-MNI152NLin6Asym.nii.gz",
+            )
+
+        refset = build_reference_set(source, name="normed", normalize="common-support")
+        target_a = refset.targets[0]
+        # sanity: the set's maps are NOT the raw values any more
+        assert not np.allclose(np.asarray(refset.get_map(target_a).dataobj), raw[target_a])
+
+        out = tmp_path / "out"
+        build_structural_product([refset], tractogram_path=tiny_tck, output_dir=out)
+        prod = load_structural_product(out, "normed")
+
+        t_idx = prod.targets.index(target_a)
+        starts = prod.endpoints_start
+        expected_raw = raw[target_a][starts[:, 0], starts[:, 1], starts[:, 2]]
+        np.testing.assert_allclose(
+            prod.endpoint_values_raw[:, 0, t_idx], expected_raw, rtol=1e-5, atol=1e-4
+        )
+
+        nz = raw[target_a][raw[target_a] != 0]
+        assert prod.normalization_sd[t_idx] > 0
+        assert prod.normalization_mean[t_idx] == pytest.approx(nz.mean(), rel=1e-5)
+
+    def test_mean_combination_reproduces_the_previous_implementation(self, tmp_path, tiny_tck):
+        """Regression guard for the schema change: for the `mean` rule the
+        product must yield exactly what the old implementation stored --
+        the mean of the two values sampled from the NORMALIZED maps."""
+        from lacuna.refmaps.store import build_reference_set
+
+        source = tmp_path / "maps"
+        source.mkdir()
+        rng = np.random.default_rng(11)
+        for label in ("A", "B"):
+            data = np.zeros(MASK_SHAPE, dtype=np.float32)
+            for x, y, z in VOXEL_COORDS:
+                data[x, y, z] = rng.uniform(1.0, 50.0)
+            nib.save(
+                nib.Nifti1Image(data, MASK_AFFINE),
+                source / f"{label}_space-MNI152NLin6Asym.nii.gz",
+            )
+        refset = build_reference_set(source, name="normed", normalize="common-support")
+
+        out = tmp_path / "out"
+        build_structural_product([refset], tractogram_path=tiny_tck, output_dir=out)
+        prod = load_structural_product(out, "normed")
+
+        for t_idx, target in enumerate(prod.targets):
+            normalized = np.asarray(refset.get_map(target).dataobj)
+            starts, ends = prod.endpoints_start, prod.endpoints_end
+            # exactly the old build_structural_product line
+            previous = (
+                normalized[starts[:, 0], starts[:, 1], starts[:, 2]]
+                + normalized[ends[:, 0], ends[:, 1], ends[:, 2]]
+            ) / 2.0
+            np.testing.assert_allclose(
+                prod.combined_values("mean")[:, t_idx], previous, rtol=1e-5, atol=1e-6
+            )
+
+    def test_set_without_recorded_normalization_params_is_rejected(
+        self, small_refset, tiny_tck, tmp_path
+    ):
+        """No silent fallback: a set that says it was z-scored but cannot say
+        with what has no recoverable raw values."""
+        small_refset.metadata["normalize"] = "common-support"
+        with pytest.raises(RefmapError, match="normalization parameters"):
+            build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+
+    def test_old_schema_product_is_rejected_with_an_actionable_error(
+        self, small_refset, tiny_tck, tmp_path
+    ):
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        path = tmp_path / "sets" / small_refset.name / "structural_endpoints.h5"
+        with h5py.File(path, "r+") as hf:
+            hf.attrs["schema_version"] = 1
+        with pytest.raises(RefmapError, match="--overwrite"):
+            load_structural_product(tmp_path, small_refset.name)
 
     def test_multiple_sets(self, small_refset, second_refset, tiny_tck, tmp_path):
         build_structural_product(
@@ -565,8 +698,8 @@ class TestStructuralProduct:
         assert sorted(list_sets(tmp_path)) == ["second", "small"]
         prod_small = load_structural_product(tmp_path, "small")
         prod_second = load_structural_product(tmp_path, "second")
-        assert prod_small.endpoint_values.shape[1] == 2
-        assert prod_second.endpoint_values.shape[1] == 1
+        assert prod_small.endpoint_values_raw.shape[2] == 2
+        assert prod_second.endpoint_values_raw.shape[2] == 1
 
     def test_empty_tractogram(self, small_refset, tmp_path):
         empty_path = tmp_path / "empty.tck"
@@ -575,7 +708,8 @@ class TestStructuralProduct:
             [small_refset], tractogram_path=empty_path, output_dir=tmp_path / "out"
         )
         prod = load_structural_product(tmp_path / "out", small_refset.name)
-        assert prod.endpoint_values.shape == (0, len(small_refset.targets))
+        assert prod.endpoint_values_raw.shape == (0, 2, len(small_refset.targets))
+        assert prod.combined_values("mean").shape == (0, len(small_refset.targets))
 
     def test_overwrite_protection(self, small_refset, tiny_tck, tmp_path):
         build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)

@@ -49,9 +49,18 @@ LEGACY_NORMALIZE = "own-support"
 #: Build-provenance keys carried verbatim through ``save_set``/``load_set``
 #: alongside the fixed schema fields. These are set *identity*, not cosmetics:
 #: without them a saved bundled set cannot say which NiSpace commit it was
-#: pinned to, and an ROI-painted set cannot say which parcellation gave its
-#: regions their voxels. Absent keys are simply not written.
-PROVENANCE_EXTRA_KEYS = ("nispace_commit", "collection", "systems", "target_to_map_id")
+#: pinned to, an ROI-painted set cannot say which parcellation gave its
+#: regions their voxels, and ``normalize_params`` (the per-target mean/SD the
+#: normalization domain applied) is what lets a consumer invert the transform
+#: and recover raw map values -- the structural product needs exactly that.
+#: Absent keys are simply not written.
+PROVENANCE_EXTRA_KEYS = (
+    "nispace_commit",
+    "collection",
+    "systems",
+    "target_to_map_id",
+    "normalize_params",
+)
 
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9_.+-]")
 _SPACE_ENTITY_RE = re.compile(r"(?:^|_)space-([A-Za-z0-9]+)")
@@ -238,7 +247,9 @@ def build_reference_set(
         # accumulated in float64 (see _zscore_excluding_zeros).
         raw_arrays[target] = img.get_fdata(dtype=np.float32)
 
-    processed = apply_normalization(raw_arrays, normalize, context=str(source_dir))
+    processed, normalize_params = apply_normalization(
+        raw_arrays, normalize, context=str(source_dir)
+    )
     maps: dict[str, nib.Nifti1Image] = {
         target: nib.Nifti1Image(data.astype(np.float32), reference_affine)
         for target, data in processed.items()
@@ -249,6 +260,7 @@ def build_reference_set(
 
     metadata: dict = {
         "normalize": normalize,
+        "normalize_params": normalize_params,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source": {"type": "dir", "path": str(source_dir), "parcellation": None},
     }

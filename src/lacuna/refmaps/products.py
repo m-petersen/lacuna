@@ -11,10 +11,12 @@ connectome or tractogram at analysis time:
   Consumed by the functional lens together with a subject's lesion
   timeseries via :func:`lacuna.refmaps.scoring.score_functional_temporal`.
 - :class:`StructuralProduct` -- for every streamline in a tractogram, the
-  reference-map value at each of its two endpoints (already combined via
-  ``mean``, the spec default), plus the endpoint voxel coordinates so a
-  run-time lesion-streamline intersection can look up the right rows by
-  streamline index.
+  RAW (pre-normalization) reference-map value at each of its two endpoints,
+  kept separate, plus the set's per-target normalization parameters and the
+  endpoint voxel coordinates so a run-time lesion-streamline intersection
+  can look up the right rows by streamline index and apply any endpoint
+  combination rule. See :class:`StructuralProduct` for why raw values,
+  rather than one combined number, are what gets stored.
 
 Investigation findings (Task 4, ``docs/superpowers/plans/2026-08-15-fingerprint.md``)
 --------------------------------------------------------------------------------------
@@ -90,14 +92,25 @@ from lacuna.assets.connectomes.functional_io import (
     read_mask_info,
 )
 from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.normalization import raw_from_normalized
 from lacuna.refmaps.types import ReferenceMapSet
 from lacuna.utils.progress import progress_bar
 
 logger = logging.getLogger(__name__)
 
-PRODUCT_SCHEMA_VERSION = 1
+#: Schema versions are per product, not shared: the two products change for
+#: unrelated reasons and a bump forces a rebuild of that product only. That
+#: matters here -- the functional product costs a full connectome pass
+#: (hours for GSP1000), and a structural-only change must not invalidate it.
+FUNCTIONAL_PRODUCT_SCHEMA_VERSION = 1
+#: v2 stores RAW per-endpoint values plus the set's normalization parameters
+#: (v1 stored the mean of the two ALREADY-normalized endpoint values).
+STRUCTURAL_PRODUCT_SCHEMA_VERSION = 2
 FUNCTIONAL_PRODUCT_FILENAME = "functional_timeseries.h5"
 STRUCTURAL_PRODUCT_FILENAME = "structural_endpoints.h5"
+
+#: Endpoint combination rules a :class:`StructuralProduct` can serve.
+ENDPOINT_COMBINE_CHOICES = ("mean",)
 
 
 # ----------------------------------------------------------------------
@@ -134,19 +147,48 @@ class FunctionalProduct:
 
 @dataclass
 class StructuralProduct:
-    """Per-streamline reference-map endpoint values for one set.
+    """Per-streamline RAW reference-map endpoint values for one set.
+
+    **Why raw, and why both endpoints.** Reference-map sets are normalized
+    (z-scored over the set's common support by default), and this product
+    used to store the *mean of the two already-normalized endpoint values*
+    -- one number per streamline and target. That is lossless for the
+    ``mean`` combination rule, which is an affine function of the two
+    endpoints and therefore commutes with the per-target z-transform, but
+    it destroys any rule that is not. The planned Koch-style ``product``
+    rule (Koch et al., Brain 2025, doi:10.1093/brain/awaf185) multiplies
+    the two endpoints' RAW, non-negative densities and z-transforms the
+    resulting per-streamline weights afterwards; multiplying z-scores
+    instead would score a streamline joining two receptor-POOR regions
+    (two large negatives) exactly like one joining two rich regions.
+
+    So the raw per-endpoint values are stored, both endpoints kept
+    separate, together with the set's per-target normalization parameters
+    -- everything any combination rule needs, applied at run time by
+    :meth:`combined_values`. Storage roughly doubles (``n_streamlines x 2 x
+    n_targets`` instead of ``n_streamlines x n_targets``); that is
+    accepted as the price of not baking one combination rule into the
+    prepare step.
 
     Parameters
     ----------
     set_name : str
         The reference-map set this product was built from.
     targets : list[str]
-        Target names, in the set's insertion order. Column order of
-        :attr:`endpoint_values`' last axis.
-    endpoint_values : np.ndarray
-        Shape ``(n_streamlines, n_targets)``, float32. Each entry is the
-        mean of the reference-map value at the streamline's start and end
-        endpoints (``endpoint_combine="mean"``, the spec default).
+        Target names, in the set's insertion order. Last-axis order of
+        :attr:`endpoint_values_raw`.
+    endpoint_values_raw : np.ndarray
+        Shape ``(n_streamlines, 2, n_targets)``, float32. Axis 1 is
+        ``(start, end)``. Values are PRE-normalization (raw map units);
+        exact zeros mean "outside this target's support" (background --
+        see :mod:`lacuna.refmaps.scoring`).
+    normalization_mean, normalization_sd : np.ndarray
+        Shape ``(n_targets,)``, float64: the per-target mean/SD the set's
+        normalization domain applied (see
+        :func:`lacuna.refmaps.normalization.apply_normalization`). Applying
+        them to a combined raw value reproduces the normalized scale the
+        focal and functional lenses live on. ``sd == 0`` marks a degenerate
+        target that normalization zeroed out.
     endpoints_start, endpoints_end : np.ndarray
         Shape ``(n_streamlines, 3)``, int. Voxel coordinates of each
         streamline's two endpoints in *this set's* grid (sets may have
@@ -157,10 +199,78 @@ class StructuralProduct:
 
     set_name: str
     targets: list[str]
-    endpoint_values: np.ndarray
+    endpoint_values_raw: np.ndarray
+    normalization_mean: np.ndarray
+    normalization_sd: np.ndarray
     endpoints_start: np.ndarray
     endpoints_end: np.ndarray
     metadata: dict[str, Any] = field(default_factory=dict)
+    _combined_cache: dict[str, np.ndarray] = field(default_factory=dict, repr=False, compare=False)
+
+    def combined_values(self, combine: str = "mean") -> np.ndarray:
+        """Per-streamline per-target values under an endpoint combination rule.
+
+        Parameters
+        ----------
+        combine : {"mean"}
+            ``"mean"``: put both endpoints back on the set's normalized
+            scale and average them. Since the normalization is a per-target
+            affine map, this is exactly the historical behaviour (the mean
+            of the two values sampled from the normalized maps) -- and it
+            has to be spelled out per endpoint rather than "average the raw
+            values, then normalize", because the two differ whenever one
+            endpoint falls outside a target's support: there the raw value
+            is exactly 0 (background, not a measurement), and the set's own
+            transform leaves it at 0 on the normalized scale rather than
+            mapping it to ``-mean/sd``.
+
+            The future Koch-style ``product`` rule is why the raw values are
+            stored at all: it multiplies ``endpoint_values_raw[:, 0] *
+            endpoint_values_raw[:, 1]`` and z-transforms the result across
+            streamlines -- it must NOT go through the normalized scale.
+
+        Returns
+        -------
+        np.ndarray
+            Shape ``(n_streamlines, n_targets)``, float32. Cached per rule:
+            a cohort run asks for the same rule once per subject and set.
+        """
+        if combine not in ENDPOINT_COMBINE_CHOICES:
+            raise RefmapError(
+                f"Unknown endpoint_combine {combine!r}; expected one of "
+                f"{', '.join(repr(c) for c in ENDPOINT_COMBINE_CHOICES)}."
+            )
+        cached = self._combined_cache.get(combine)
+        if cached is not None:
+            return cached
+
+        raw = self.endpoint_values_raw
+        n_streamlines, _, n_targets = raw.shape
+        values = np.zeros((n_streamlines, n_targets), dtype=np.float32)
+        # Per target, not one big (n, 2, k) float64 temporary: a whole-brain
+        # tractogram has millions of streamlines and the float64 intermediate
+        # would be several GB.
+        for j in range(n_targets):
+            sd = float(self.normalization_sd[j])
+            if sd <= 0:
+                continue  # degenerate target: its normalized map is all zeros
+            mean = float(self.normalization_mean[j])
+            start = self._to_normalized(raw[:, 0, j], mean, sd)
+            end = self._to_normalized(raw[:, 1, j], mean, sd)
+            values[:, j] = ((start + end) / 2.0).astype(np.float32)
+        self._combined_cache[combine] = values
+        return values
+
+    @staticmethod
+    def _to_normalized(raw_column: np.ndarray, mean: float, sd: float) -> np.ndarray:
+        """One target's raw endpoint values on the set's normalized scale.
+
+        The set's own transform, applied in float64: an exact zero is
+        background (outside the target's support) and stays zero rather than
+        mapping to ``-mean/sd``.
+        """
+        column = np.asarray(raw_column, dtype=np.float64)
+        return np.where(column == 0, 0.0, (column - mean) / sd)
 
 
 # ----------------------------------------------------------------------
@@ -790,7 +900,7 @@ def save_functional_product(
             "subject_keys", data=np.array(prod.subject_keys, dtype=object), dtype=str_dtype
         )
         hf.attrs["set_name"] = prod.set_name
-        hf.attrs["schema_version"] = PRODUCT_SCHEMA_VERSION
+        hf.attrs["schema_version"] = FUNCTIONAL_PRODUCT_SCHEMA_VERSION
         hf.attrs["lacuna_version"] = __version__
         hf.attrs["metadata"] = json.dumps(prod.metadata)
     return path
@@ -804,10 +914,10 @@ def load_functional_product(output_dir: str | Path, set_name: str) -> Functional
 
     with h5py.File(path, "r") as hf:
         schema_version = int(hf.attrs.get("schema_version", -1))
-        if schema_version != PRODUCT_SCHEMA_VERSION:
+        if schema_version != FUNCTIONAL_PRODUCT_SCHEMA_VERSION:
             raise RefmapError(
                 f"Unsupported functional product schema_version {schema_version!r} at "
-                f"{path} (expected {PRODUCT_SCHEMA_VERSION})."
+                f"{path} (expected {FUNCTIONAL_PRODUCT_SCHEMA_VERSION})."
             )
         timeseries = hf["timeseries"][:]
         targets = _decode_strings(hf["targets"][:])
@@ -826,6 +936,40 @@ def load_functional_product(output_dir: str | Path, set_name: str) -> Functional
 # ----------------------------------------------------------------------
 # Structural product: build / save / load
 # ----------------------------------------------------------------------
+
+
+def _normalization_params(refset: ReferenceMapSet) -> dict[str, tuple[float, float]]:
+    """Per-target ``(mean, sd)`` the set's normalization applied.
+
+    Read from the set's ``normalize_params`` provenance (written by every
+    ingestion path, persisted by :func:`lacuna.refmaps.store.save_set`). A
+    set that was never normalized (``normalize`` absent or ``"none"`` --
+    e.g. one constructed directly from arrays) holds raw values already, so
+    the identity transform is correct for it.
+
+    Raises
+    ------
+    RefmapError
+        If the set was normalized but does not record the parameters --
+        there is no way to recover raw values, and silently treating
+        z-scores as raw densities would corrupt any non-affine endpoint
+        combination rule.
+    """
+    params = refset.metadata.get("normalize_params")
+    if isinstance(params, dict) and set(params) >= set(refset.targets):
+        return {t: (float(params[t]["mean"]), float(params[t]["sd"])) for t in refset.targets}
+
+    normalize = refset.metadata.get("normalize")
+    if normalize in (None, "none"):
+        return dict.fromkeys(refset.targets, (0.0, 1.0))
+
+    raise RefmapError(
+        f"Reference-map set '{refset.name}' was normalized (normalize={normalize!r}) "
+        "but its provenance does not record the per-target normalization parameters, "
+        "so the raw map values the structural product stores cannot be recovered. "
+        "Rebuild the set with: lacuna prepare ntf --reference-maps <source> "
+        "--output <dir> --overwrite"
+    )
 
 
 def _mm_to_voxel(
@@ -847,20 +991,29 @@ def build_structural_product(
     *,
     overwrite: bool = False,
 ) -> dict[str, StructuralProduct]:
-    """Build per-streamline reference-map endpoint values for every set.
+    """Build per-streamline RAW reference-map endpoint values for every set.
 
     Loads *tractogram_path* once; for each set, endpoint mm-coordinates are
     mapped to that set's own voxel grid (sets may differ in resolution),
-    and each target map is sampled at both endpoints. The two endpoint
-    values are combined with ``mean`` (the spec default for
-    ``endpoint_combine``) and stored per streamline, alongside the endpoint
-    voxel coordinates, so a run-time lesion-streamline intersection can
-    select rows by streamline index without re-reading the tractogram.
+    and each target map is sampled at both endpoints. Both endpoints are
+    stored separately and in RAW (pre-normalization) units, alongside the
+    set's per-target normalization parameters and the endpoint voxel
+    coordinates, so a run-time lesion-streamline intersection can select
+    rows by streamline index without re-reading the tractogram and apply
+    ANY endpoint combination rule -- see :class:`StructuralProduct` for why
+    a stored ``mean`` was not enough.
+
+    The set's maps are normalized, so the raw values are recovered by
+    inverting the set's own per-target transform (its
+    ``normalize_params`` provenance); this is exact, the transform being a
+    per-target affine map.
 
     Parameters
     ----------
     sets : list[ReferenceMapSet]
-        Sets to build products for. Names must be unique.
+        Sets to build products for. Names must be unique. Each must carry
+        ``normalize_params`` in its metadata (every set built by
+        ``lacuna prepare ntf`` does), unless it was never normalized.
     tractogram_path : str or Path
         Path to a ``.tck`` (or other nibabel-readable) tractogram.
     output_dir : str or Path
@@ -874,6 +1027,12 @@ def build_structural_product(
     -------
     dict[str, StructuralProduct]
         Keyed by set name.
+
+    Raises
+    ------
+    RefmapError
+        If a set was normalized but its provenance does not record the
+        per-target parameters that normalization applied.
     """
     _validate_sets(sets)
     tractogram_path = Path(tractogram_path)
@@ -909,7 +1068,10 @@ def build_structural_product(
         ends_vox = _mm_to_voxel(ends_mm, affine, shape)
 
         n_targets = len(refset.targets)
-        endpoint_values = np.zeros((n_streamlines, n_targets), dtype=np.float32)
+        params = _normalization_params(refset)
+        endpoint_values_raw = np.zeros((n_streamlines, 2, n_targets), dtype=np.float32)
+        norm_mean = np.zeros(n_targets, dtype=np.float64)
+        norm_sd = np.zeros(n_targets, dtype=np.float64)
         target_iter = progress_bar(
             list(enumerate(refset.targets)),
             desc=f"Endpoint values [{refset.name}]",
@@ -917,21 +1079,30 @@ def build_structural_product(
             total=n_targets,
         )
         for t_idx, target in target_iter:
+            mean, sd = params[target]
+            norm_mean[t_idx] = mean
+            norm_sd[t_idx] = sd
             data = np.asarray(refset.get_map(target).dataobj)
             val_start = data[starts_vox[:, 0], starts_vox[:, 1], starts_vox[:, 2]]
             val_end = data[ends_vox[:, 0], ends_vox[:, 1], ends_vox[:, 2]]
-            endpoint_values[:, t_idx] = (val_start + val_end) / 2.0
+            endpoint_values_raw[:, 0, t_idx] = raw_from_normalized(val_start, mean, sd)
+            endpoint_values_raw[:, 1, t_idx] = raw_from_normalized(val_end, mean, sd)
 
         prod = StructuralProduct(
             set_name=refset.name,
             targets=list(refset.targets),
-            endpoint_values=endpoint_values,
+            endpoint_values_raw=endpoint_values_raw,
+            normalization_mean=norm_mean,
+            normalization_sd=norm_sd,
             endpoints_start=starts_vox,
             endpoints_end=ends_vox,
             metadata={
                 "tractogram_path": str(tractogram_path),
                 "n_streamlines": n_streamlines,
-                "endpoint_combine": "mean",
+                # What is STORED (raw, both endpoints); the combination rule
+                # is a run-time choice, not a property of the product.
+                "endpoint_values": "raw_per_endpoint",
+                "normalize": str(refset.metadata.get("normalize", "none")),
                 "created_at": created_at,
                 "lacuna_version": __version__,
             },
@@ -961,35 +1132,56 @@ def save_structural_product(
     str_dtype = h5py.string_dtype(encoding="utf-8")
     with h5py.File(path, "w") as hf:
         hf.create_dataset(
-            "endpoint_values",
-            data=prod.endpoint_values.astype(np.float32),
+            "endpoint_values_raw",
+            data=prod.endpoint_values_raw.astype(np.float32),
             compression="gzip",
             compression_opts=4,
+        )
+        hf.create_dataset(
+            "normalization_mean", data=np.asarray(prod.normalization_mean, dtype=np.float64)
+        )
+        hf.create_dataset(
+            "normalization_sd", data=np.asarray(prod.normalization_sd, dtype=np.float64)
         )
         hf.create_dataset("endpoints_start", data=prod.endpoints_start.astype(np.int32))
         hf.create_dataset("endpoints_end", data=prod.endpoints_end.astype(np.int32))
         hf.create_dataset("targets", data=np.array(prod.targets, dtype=object), dtype=str_dtype)
         hf.attrs["set_name"] = prod.set_name
-        hf.attrs["schema_version"] = PRODUCT_SCHEMA_VERSION
+        hf.attrs["schema_version"] = STRUCTURAL_PRODUCT_SCHEMA_VERSION
         hf.attrs["lacuna_version"] = __version__
         hf.attrs["metadata"] = json.dumps(prod.metadata)
     return path
 
 
 def load_structural_product(output_dir: str | Path, set_name: str) -> StructuralProduct:
-    """Load a :class:`StructuralProduct` from ``<output_dir>/sets/<name>/``."""
+    """Load a :class:`StructuralProduct` from ``<output_dir>/sets/<name>/``.
+
+    A product written by an older lacuna is rejected outright rather than
+    migrated: schema v1 stored only the MEAN of the two already-normalized
+    endpoint values, so the raw per-endpoint values v2 is built around
+    cannot be reconstructed from it.
+    """
     path = _structural_product_path(output_dir, set_name)
     if not path.exists():
         raise RefmapError(f"No structural product found for set '{set_name}' at {path}.")
 
     with h5py.File(path, "r") as hf:
         schema_version = int(hf.attrs.get("schema_version", -1))
-        if schema_version != PRODUCT_SCHEMA_VERSION:
+        if schema_version != STRUCTURAL_PRODUCT_SCHEMA_VERSION:
             raise RefmapError(
-                f"Unsupported structural product schema_version {schema_version!r} at "
-                f"{path} (expected {PRODUCT_SCHEMA_VERSION})."
+                f"Structural product at {path} has schema_version {schema_version!r}, "
+                f"but this lacuna reads version {STRUCTURAL_PRODUCT_SCHEMA_VERSION}. "
+                "Version 2 stores the RAW value at each of a streamline's two "
+                "endpoints plus the set's normalization parameters, so any endpoint "
+                "combination rule can be applied at run time; an older product kept "
+                "only their combined, already-normalized mean and cannot be migrated. "
+                "Rebuild it with: lacuna prepare ntf --reference-maps <source> "
+                f"--output {Path(output_dir)} --tractogram-path <tractogram.tck> "
+                "--overwrite"
             )
-        endpoint_values = hf["endpoint_values"][:]
+        endpoint_values_raw = hf["endpoint_values_raw"][:]
+        normalization_mean = hf["normalization_mean"][:]
+        normalization_sd = hf["normalization_sd"][:]
         endpoints_start = hf["endpoints_start"][:]
         endpoints_end = hf["endpoints_end"][:]
         targets = _decode_strings(hf["targets"][:])
@@ -998,7 +1190,9 @@ def load_structural_product(output_dir: str | Path, set_name: str) -> Structural
     return StructuralProduct(
         set_name=set_name,
         targets=targets,
-        endpoint_values=endpoint_values,
+        endpoint_values_raw=endpoint_values_raw,
+        normalization_mean=normalization_mean,
+        normalization_sd=normalization_sd,
         endpoints_start=endpoints_start,
         endpoints_end=endpoints_end,
         metadata=metadata,
