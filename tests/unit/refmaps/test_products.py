@@ -26,6 +26,7 @@ from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.products import (
     _parcel_partition,
     _stage1_timeseries,
+    _stream_endpoints,
     build_functional_product,
     build_structural_product,
     iter_connectome_subject_keys,
@@ -774,3 +775,66 @@ class TestListSets:
         )
         build_structural_product([second_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
         assert sorted(list_sets(tmp_path)) == ["second", "small"]
+
+
+class TestStreamEndpoints:
+    """``_stream_endpoints`` reads endpoints lazily; it must match the eager form.
+
+    The eager form -- ``nib.streamlines.load(path)`` then a list comprehension
+    over ``streamlines`` -- is what this replaced. It materialised every point
+    of every streamline (~12.5 GB for the full dTOR-985 tractogram) purely to
+    read two points per streamline.
+    """
+
+    @staticmethod
+    def _eager(path):
+        tractogram = nib.streamlines.load(str(path))
+        streamlines = tractogram.streamlines
+        if not len(streamlines):
+            return np.zeros((0, 3)), np.zeros((0, 3)), 0
+        return (
+            np.asarray([s[0] for s in streamlines], dtype=np.float64),
+            np.asarray([s[-1] for s in streamlines], dtype=np.float64),
+            len(streamlines),
+        )
+
+    def test_matches_the_eager_implementation(self, tiny_tck):
+        starts, ends, n = _stream_endpoints(tiny_tck)
+        e_starts, e_ends, e_n = self._eager(tiny_tck)
+        assert n == e_n == N_FAKE_STREAMLINES
+        np.testing.assert_array_equal(starts, e_starts)
+        np.testing.assert_array_equal(ends, e_ends)
+
+    def test_empty_tractogram(self, tmp_path):
+        path = tmp_path / "empty.tck"
+        nib.streamlines.save(Tractogram([], affine_to_rasmm=np.eye(4)), str(path))
+        starts, ends, n = _stream_endpoints(path)
+        assert n == 0
+        assert starts.shape == (0, 3) and ends.shape == (0, 3)
+
+    def test_single_point_streamlines(self, tmp_path):
+        """A one-point streamline has start == end; it must not be skipped."""
+        pts = [np.array([[1.0, 2.0, 3.0]], dtype=np.float32)]
+        path = tmp_path / "one.tck"
+        nib.streamlines.save(Tractogram(pts, affine_to_rasmm=np.eye(4)), str(path))
+        starts, ends, n = _stream_endpoints(path)
+        assert n == 1
+        np.testing.assert_allclose(starts[0], [1.0, 2.0, 3.0])
+        np.testing.assert_array_equal(starts, ends)
+
+    def test_header_count_is_only_a_hint(self, tiny_tck, monkeypatch):
+        """A wrong header count must not truncate or pad the result."""
+        import nibabel as nib_mod
+
+        real_load = nib_mod.streamlines.load
+
+        def lying_load(path, **kwargs):
+            tractogram = real_load(path, **kwargs)
+            tractogram.header["count"] = 3  # far fewer than actually present
+            return tractogram
+
+        monkeypatch.setattr(nib_mod.streamlines, "load", lying_load)
+        starts, ends, n = _stream_endpoints(tiny_tck)
+        assert n == N_FAKE_STREAMLINES
+        assert starts.shape == (N_FAKE_STREAMLINES, 3)
+        np.testing.assert_array_equal(starts, self._eager(tiny_tck)[0])
