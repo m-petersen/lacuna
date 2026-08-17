@@ -6,6 +6,7 @@
     * [Structural network mapping](tutorials/04-structural-network-mapping.ipynb)
     * [Focal damage](tutorials/05-focal-damage.ipynb)
     * [Neurotransmitter fingerprinting](tutorials/06-neurotransmitter-fingerprinting.ipynb)
+    * [Group statistics](tutorials/07-group-statistics.ipynb)
 * [How-to guides](how-to/index.md)
     * [Spatial normalization](how-to/01-spatial-normalization.ipynb)
     * [Custom atlases](how-to/02-custom-atlases.ipynb)

@@ -44,4 +44,10 @@ Start with the getting started tutorial, then explore the analysis-specific guid
 
     Relate a lesion to neurotransmitter maps through focal, structural and functional lenses.
 
+-   [**Group statistics**](07-group-statistics.ipynb)
+
+    ---
+
+    Test lesion outputs across subjects with permutation-based, FWE-corrected inference.
+
 </div>
