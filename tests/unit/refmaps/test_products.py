@@ -139,14 +139,14 @@ class TestFunctionalProduct:
     ):
         import lacuna.refmaps.products as products_mod
 
-        original = products_mod._read_batch_timeseries
+        original = products_mod.read_batch_timeseries
         calls = []
 
         def counting_read(path):
             calls.append(path)
             return original(path)
 
-        monkeypatch.setattr(products_mod, "_read_batch_timeseries", counting_read)
+        monkeypatch.setattr(products_mod, "read_batch_timeseries", counting_read)
 
         build_functional_product(
             [small_refset, second_refset], connectome_path=fake_connectome, output_dir=tmp_path

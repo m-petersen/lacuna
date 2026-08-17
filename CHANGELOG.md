@@ -32,7 +32,8 @@ While Lacuna is in alpha, minor releases may include breaking changes.
   overlap, structural streamline endpoints, and functional temporal
   regression against the normative connectome — with `lacuna prepare ntf`
   precomputing the per-lens products and full statistics/report/collect/check
-  integration.
+  integration. Cohort runs read the connectome and the tractogram once for
+  the whole batch rather than once per lesion.
 
 ## [0.1.0] - 2026-06-12
 

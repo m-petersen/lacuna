@@ -49,6 +49,7 @@ convention.
 from __future__ import annotations
 
 import logging
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -142,20 +143,22 @@ class Fingerprint(BaseAnalysis):
     rank lesions in opposite orders depending on which lens dominates.
     """
 
-    #: Sequential, deliberately -- not "parallel". Both expensive lenses are
-    #: memory-bound on a per-worker resource that cannot be shared across
-    #: processes: the structural lens caches the voxelized tractogram on the
-    #: instance (``_voxelized_tractogram_cache``, designed for exactly this
-    #: sequential reuse), and the functional lens streams the whole connectome
-    #: per subject. Under the loky backend each worker unpickles its own copy
-    #: of the analysis, so the cache is rebuilt per worker and its footprint
-    #: multiplies by the worker count (for dTOR-985 the structural lens peaks
-    #: ~2.5 GB and retains ~1.3 GB *per worker*), while the functional lens
-    #: performs a full connectome pass per subject x worker. Sequential runs
-    #: pay the tractogram load exactly once for the whole batch. This matches
-    #: the other tractogram analysis (SNM, "sequential"); the other connectome
-    #: analysis (FNM) uses "vectorized" for the same shared-resource reason.
-    batch_strategy: str = "sequential"
+    #: Vectorized, deliberately -- not "parallel". Both expensive lenses are
+    #: bound to a resource that a cohort should read ONCE, and that cannot be
+    #: shared across processes: the structural lens caches the voxelized
+    #: tractogram on the instance (``_voxelized_tractogram_cache``) and the
+    #: functional lens streams the whole connectome. Under the loky backend
+    #: each worker unpickles its own copy of the analysis, so the tractogram
+    #: cache is rebuilt per worker and its footprint multiplies by the worker
+    #: count (for dTOR-985 the structural lens peaks ~2.5 GB and retains
+    #: ~1.3 GB *per worker*). The vectorized strategy hands :meth:`run_batch`
+    #: the whole cohort in ONE process, which both keeps that cache benefit
+    #: (one tractogram load per batch, exactly as the previous "sequential"
+    #: strategy did) and lets the functional lens invert its loop to
+    #: ``for connectome batch: for lesion:`` -- one pass over the connectome
+    #: for the whole cohort instead of one pass per lesion. This matches the
+    #: other connectome analysis (FNM, also "vectorized").
+    batch_strategy: str = "vectorized"
 
     def __init__(
         self,
@@ -323,23 +326,129 @@ class Fingerprint(BaseAnalysis):
         if not np.all(np.isin(np.unique(data), [0, 1])):
             raise ValueError("Fingerprint requires a binary lesion mask (0 and 1 only).")
 
+    @property
+    def _needs_structural(self) -> bool:
+        return any("structural" in lenses for lenses in self._lenses_by_set.values())
+
+    @property
+    def _functional_sets(self) -> list[str]:
+        return [name for name, lenses in self._lenses_by_set.items() if "functional" in lenses]
+
     def _run_analysis(self, mask_data: SubjectData) -> dict[str, ParcelData]:
-        results: dict[str, ParcelData] = {}
-
-        needs_structural = any("structural" in lenses for lenses in self._lenses_by_set.values())
-        needs_functional = any("functional" in lenses for lenses in self._lenses_by_set.values())
-
         intersecting_ids: np.ndarray | None = None
-        if needs_structural:
+        if self._needs_structural:
             intersecting_ids = self._intersecting_streamline_ids(mask_data.mask_img)
 
         functional_stats: dict[str, dict[str, dict[str, float]]] = {}
-        if needs_functional:
-            functional_sets = [
-                name for name, lenses in self._lenses_by_set.items() if "functional" in lenses
-            ]
-            functional_stats = self._compute_functional_stats(mask_data, functional_sets)
+        functional_sets = self._functional_sets
+        if functional_sets:
+            functional_stats = self._compute_functional_stats(
+                [mask_data.mask_img], functional_sets
+            )[0]
 
+        return self._assemble_results(mask_data, intersecting_ids, functional_stats)
+
+    def run_batch(self, mask_data_list: list[SubjectData]) -> list[SubjectData]:
+        """Score a whole cohort, reading each shared input exactly once.
+
+        The per-lesion work of every lens is cheap; the inputs are not. This
+        is the same computation :meth:`_run_analysis` performs per subject,
+        restructured so that the two expensive shared inputs are read once
+        for the batch rather than once per subject:
+
+        - the tractogram is loaded and voxelized once (the instance cache
+          already did this for a sequential batch, and still does here);
+        - the connectome is streamed once, with the functional lens' loop
+          inverted to ``for connectome batch: for lesion:`` -- each batch
+          file's timeseries is read once and every lesion's seed timecourse
+          is extracted from it before it is dropped. Previously each subject
+          re-read the entire connectome, so an N-lesion cohort paid N full
+          passes over it (for GSP1000 that is N x ~96 GB of I/O).
+
+        Numerically identical to running :meth:`BaseAnalysis.run` per
+        subject: the same helpers are called with the same arguments, only
+        in a different order.
+
+        Called by :class:`~lacuna.batch.strategies.VectorizedStrategy`
+        (selected via ``batch_strategy = "vectorized"``).
+
+        A lesion that fails preparation or validation (wrong space, non-binary
+        mask) is warned about and dropped, so one bad subject does not take
+        the cohort down with it -- the same containment the per-subject batch
+        strategies give. Failures of the SHARED inputs (a connectome that
+        doesn't match the product, a tractogram with the wrong streamline
+        count) still raise: they are wrong for every subject.
+        """
+        prepared_list: list[SubjectData] = []
+        original_affines: list[np.ndarray] = []
+        original_spaces: list[str | None] = []
+        original_resolutions: list[float | None] = []
+        for mask_data in mask_data_list:
+            try:
+                prepared, original_affine = self._prepare_input(mask_data)
+                self._validate_inputs(prepared)
+            except Exception as exc:
+                subject_id = mask_data.metadata.get("subject_id", "unknown")
+                warnings.warn(
+                    f"Analysis failed for {subject_id}: {exc}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                continue
+            original_spaces.append(mask_data.space)
+            original_resolutions.append(mask_data.resolution)
+            prepared_list.append(prepared)
+            original_affines.append(original_affine)
+
+        if not prepared_list:
+            warnings.warn(
+                f"All {len(mask_data_list)} subject(s) failed preparation; "
+                "no fingerprints computed.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return []
+
+        intersecting_ids: list[np.ndarray | None] = [None] * len(prepared_list)
+        if self._needs_structural:
+            # Sequential, in this one process: the first lesion pays the
+            # tractogram load + voxelization and the rest hit the cache.
+            intersecting_ids = [
+                self._intersecting_streamline_ids(prepared.mask_img) for prepared in prepared_list
+            ]
+
+        functional_sets = self._functional_sets
+        if functional_sets:
+            functional_stats = self._compute_functional_stats(
+                [prepared.mask_img for prepared in prepared_list], functional_sets
+            )
+        else:
+            functional_stats = [{} for _ in prepared_list]
+
+        results: list[SubjectData] = []
+        for i, prepared in enumerate(prepared_list):
+            results_dict = self._assemble_results(
+                prepared, intersecting_ids[i], functional_stats[i]
+            )
+            results.append(
+                self._finalize_results(
+                    prepared,
+                    results_dict,
+                    original_affines[i],
+                    original_spaces[i],
+                    original_resolutions[i],
+                )
+            )
+        return results
+
+    def _assemble_results(
+        self,
+        mask_data: SubjectData,
+        intersecting_ids: np.ndarray | None,
+        functional_stats: dict[str, dict[str, dict[str, float]]],
+    ) -> dict[str, ParcelData]:
+        """Build one subject's ``{name: ParcelData}`` from precomputed lens inputs."""
+        results: dict[str, ParcelData] = {}
         for name, lenses in self._lenses_by_set.items():
             refset = self._refsets[name]
             for lens in lenses:
@@ -350,7 +459,6 @@ class Fingerprint(BaseAnalysis):
                 else:
                     result = self._functional_result(name, functional_stats[name])
                 results[result.name] = result
-
         return results
 
     # ------------------------------------------------------------------
@@ -680,14 +788,24 @@ class Fingerprint(BaseAnalysis):
         return flat[flat >= 0]
 
     def _compute_functional_stats(
-        self, mask_data: SubjectData, set_names: list[str]
-    ) -> dict[str, dict[str, dict[str, float]]]:
-        """One pass over the connectome; per set: per-target beta_mean/t/z/p.
+        self, mask_imgs: list[nib.Nifti1Image], set_names: list[str]
+    ) -> list[dict[str, dict[str, dict[str, float]]]]:
+        """ONE pass over the connectome for ALL lesions; per set: beta_mean/t/z/p.
 
-        For every connectome subject, the lesion seed timecourse is
-        extracted with the shared FNM helper and regressed jointly on that
-        subject's stage-1 reference timeseries (product row matched by
-        POSITION, with a subject-key equality check per row).
+        Loop order is ``for connectome batch file: for connectome subject:
+        for lesion:`` -- deliberately, and this is the whole point of the
+        method taking a list. The per-lesion work (a seed mean over the
+        lesion's voxel columns plus one small least-squares fit) is trivial
+        next to reading a connectome batch file, so the read is hoisted to
+        the outermost loop: an N-lesion cohort streams the connectome once,
+        not N times. The seed timecourses for all lesions are extracted from
+        a batch's timeseries before it is dropped, and each connectome
+        subject's stage-1 reference timeseries -- already precomputed in the
+        prepare product -- is regressed against every lesion's seed in turn
+        (product row matched by POSITION, with the subject-key equality check
+        applied once per position).
+
+        Returns one ``{set: stats}`` mapping per lesion, in input order.
         """
         from lacuna.analysis.functional_network_mapping import (
             extract_lesion_timeseries_batch,
@@ -699,21 +817,27 @@ class Fingerprint(BaseAnalysis):
         from lacuna.refmaps.scoring import score_functional_temporal
 
         products = {name: self._functional_products[name] for name in set_names}
-        n_expected = {name: len(p.subject_keys) for name, p in products.items()}
+        n_lesions = len(mask_imgs)
 
         batch_files = list_connectome_batch_files(self.connectome_path)
         mask_info = read_mask_info(batch_files[0])
-        lesion_idx = self._lesion_voxel_indices(mask_data.mask_img, mask_info)
+        lesion_indices = [self._lesion_voxel_indices(img, mask_info) for img in mask_imgs]
+        # Lesions with no connectome overlap score zero betas for every
+        # subject (matching score_functional_temporal's zero-variance
+        # convention) and are skipped in the extraction below.
+        overlapping = [i for i, idx in enumerate(lesion_indices) if len(idx) > 0]
 
-        betas_by_set: dict[str, list[np.ndarray]] = {name: [] for name in set_names}
+        # betas_by_set[set][lesion] -> one beta vector per connectome subject.
+        betas_by_set: dict[str, list[list[np.ndarray]]] = {
+            name: [[] for _ in range(n_lesions)] for name in set_names
+        }
 
-        if len(lesion_idx) == 0:
-            # Empty lesion / no connectome overlap: zero betas for every
-            # subject (matches score_functional_temporal's zero-variance
-            # convention) without reading the connectome's timeseries data.
-            # The connectome<->product identity is still validated (cheaply,
-            # via the shape-only subject-key iteration) so a wrong connectome
-            # fails loudly here too instead of returning silent zeros.
+        if not overlapping:
+            # No lesion overlaps the connectome: skip reading its timeseries
+            # entirely. The connectome<->product identity is still validated
+            # (cheaply, via the shape-only subject-key iteration) so a wrong
+            # connectome fails loudly here too instead of returning silent
+            # zeros.
             from lacuna.refmaps.products import iter_connectome_subject_keys
 
             position = 0
@@ -724,45 +848,61 @@ class Fingerprint(BaseAnalysis):
             self._check_subject_count(products, position)
 
             for name, prod in products.items():
-                betas_by_set[name] = [np.zeros(len(prod.targets)) for _ in range(n_expected[name])]
+                for i in range(n_lesions):
+                    betas_by_set[name][i] = [
+                        np.zeros(len(prod.targets)) for _ in range(len(prod.subject_keys))
+                    ]
         else:
-            import h5py
+            from lacuna.refmaps.products import read_batch_timeseries
 
             position = 0
             for batch_file in batch_files:
-                with h5py.File(batch_file, "r") as hf:
-                    batch_ts = hf["timeseries"][:]
-                seed_ts = extract_lesion_timeseries_batch(batch_ts, lesion_idx)
+                batch_ts = read_batch_timeseries(batch_file)
+                n_in_batch = int(batch_ts.shape[0])
+                n_timepoints = int(batch_ts.shape[1])
+                # All lesions' seed timecourses out of this one read; the
+                # (n_subjects, n_timepoints) means are tiny compared to the
+                # batch itself, which is dropped immediately after.
+                seed_ts = {
+                    i: extract_lesion_timeseries_batch(batch_ts, lesion_indices[i])
+                    for i in overlapping
+                }
                 del batch_ts
 
-                n_in_batch = seed_ts.shape[0]
-                for i in range(n_in_batch):
-                    key = subject_key(batch_file, i)
+                for s in range(n_in_batch):
+                    key = subject_key(batch_file, s)
                     for name, prod in products.items():
                         self._check_subject_key(name, position, key, prod)
-                        if prod.timeseries.shape[1] != seed_ts.shape[1]:
+                        if prod.timeseries.shape[1] != n_timepoints:
                             raise RefmapError(
                                 f"Timepoint mismatch for set '{name}': the connectome has "
-                                f"{seed_ts.shape[1]} timepoints but the functional product "
+                                f"{n_timepoints} timepoints but the functional product "
                                 f"was built with {prod.timeseries.shape[1]}."
                             )
                         reference_ts = {
                             target: prod.timeseries[position, :, j]
                             for j, target in enumerate(prod.targets)
                         }
-                        betas = score_functional_temporal(reference_ts, seed_ts[i])
-                        betas_by_set[name].append(
-                            np.array([betas[t] for t in prod.targets], dtype=np.float64)
-                        )
+                        for i in range(n_lesions):
+                            if i not in seed_ts:
+                                betas_by_set[name][i].append(np.zeros(len(prod.targets)))
+                                continue
+                            betas = score_functional_temporal(reference_ts, seed_ts[i][s])
+                            betas_by_set[name][i].append(
+                                np.array([betas[t] for t in prod.targets], dtype=np.float64)
+                            )
                     position += 1
 
             self._check_subject_count(products, position)
 
-        stats_by_set: dict[str, dict[str, dict[str, float]]] = {}
-        for name, prod in products.items():
-            stacked = np.vstack(betas_by_set[name])  # (n_subjects, k)
-            stats_by_set[name] = self._group_stats(prod.targets, stacked)
-        return stats_by_set
+        stats: list[dict[str, dict[str, dict[str, float]]]] = []
+        for i in range(n_lesions):
+            per_set: dict[str, dict[str, dict[str, float]]] = {}
+            for name, prod in products.items():
+                stacked = np.vstack(betas_by_set[name][i])  # (n_subjects, k)
+                per_set[name] = self._group_stats(prod.targets, stacked)
+            stats.append(per_set)
+        return stats
 
     def _check_subject_key(
         self, name: str, position: int, key: str, prod: FunctionalProduct

@@ -235,9 +235,30 @@ class BaseAnalysis(ABC):
         # Step 3: Run analysis computation
         analysis_results = self._run_analysis(transformed_data)
 
-        # Step 4: Namespace results under class name
-        results_dict = analysis_results
+        # Steps 4-7: intermediates, reorientation, namespacing, provenance.
+        return self._finalize_results(
+            transformed_data,
+            analysis_results,
+            original_affine,
+            original_space,
+            original_resolution,
+        )
 
+    def _finalize_results(
+        self,
+        transformed_data: SubjectData,
+        results_dict: dict,
+        original_affine: np.ndarray,
+        original_space: str | None,
+        original_resolution: float | None,
+    ) -> SubjectData:
+        """Wrap raw analysis outputs into a result :class:`SubjectData`.
+
+        Shared tail of the single-subject ``run()`` and of any vectorized
+        ``run_batch()`` implementation, so both paths attach intermediates,
+        restore the caller's storage orientation, namespace the results and
+        record provenance identically.
+        """
         # Add analysis mask to intermediates if keep_intermediate=True
         # Note: This is a fallback that stores the space-transformed mask.
         # Analyses that resample further (e.g., FNM to connectome grid) should
@@ -278,7 +299,6 @@ class BaseAnalysis(ABC):
         updated_results = transformed_data.results.copy()
         updated_results[namespace_key] = results_dict
 
-        # Step 4: Create new SubjectData with updated results
         # Create a new instance with updated results (manual approach for namespace overwriting)
         result_mask_data = SubjectData(
             mask_img=transformed_data.mask_img,
@@ -289,7 +309,7 @@ class BaseAnalysis(ABC):
             results=updated_results,
         )
 
-        # Step 5: Record provenance
+        # Record provenance
         provenance_record = create_provenance_record(
             function=f"{self.__class__.__module__}.{self.__class__.__name__}",
             parameters=self._get_parameters(),

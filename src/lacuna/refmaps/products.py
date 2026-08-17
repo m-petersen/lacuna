@@ -571,12 +571,15 @@ def iter_connectome_subject_keys(connectome_path: str | Path) -> Iterator[str]:
             yield subject_key(bf, i)
 
 
-def _read_batch_timeseries(path: Path) -> np.ndarray:
+def read_batch_timeseries(path: Path) -> np.ndarray:
     """Read the ``timeseries`` dataset of one connectome batch file.
 
-    Factored out as the single I/O choke point for connectome batch reads
-    so tests can monkeypatch it to verify a multi-set build performs one
-    pass over the connectome regardless of how many sets are being built.
+    The single I/O choke point for connectome batch reads, shared by the
+    prepare-time product build and by the run-time functional fingerprint
+    lens. Both are expected to read each batch file exactly once per pass
+    regardless of how many reference-map sets (or lesions) they process, and
+    routing every read through here lets tests assert that by monkeypatching
+    one function.
     """
     with h5py.File(path, "r") as hf:
         return hf["timeseries"][:]
@@ -704,7 +707,7 @@ def build_functional_product(
             logger.info(
                 "Reading connectome batch %d/%d: %s", batch_idx + 1, len(batch_files), bf.name
             )
-        batch_ts = _read_batch_timeseries(bf)  # (n_subjects, n_timepoints, n_voxels)
+        batch_ts = read_batch_timeseries(bf)  # (n_subjects, n_timepoints, n_voxels)
         n_subjects = batch_ts.shape[0]
         for i in range(n_subjects):
             subject_keys.append(subject_key(bf, i))

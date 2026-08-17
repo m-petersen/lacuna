@@ -676,6 +676,322 @@ class TestFunctionalLens:
 
 
 # ----------------------------------------------------------------------
+# Cohort (vectorized) functional lens: one connectome pass for all lesions
+# ----------------------------------------------------------------------
+
+
+def _cohort_subjects() -> list[SubjectData]:
+    """Three differing lesions on the shared grid, all overlapping the connectome."""
+    specs = [
+        ("sub-01", LESION_COORDS),  # the x == 0 block (4 voxels)
+        ("sub-02", [(1, y, z) for y in (0, 1) for z in (0, 1)]),  # the x == 1 block
+        ("sub-03", [(0, 0, 0), (1, 1, 1)]),  # two voxels, one from each block
+    ]
+    subjects = []
+    for subject_id, coords in specs:
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        for x, y, z in coords:
+            data[x, y, z] = 1.0
+        subjects.append(
+            SubjectData(
+                mask_img=nib.Nifti1Image(data, MASK_AFFINE),
+                space=SPACE,
+                resolution=2.0,
+                metadata={"subject_id": subject_id},
+            )
+        )
+    return subjects
+
+
+def _reference_functional_stats(refmaps_dir, conn_dir, set_name, mask_img):
+    """Reference (pre-inversion) functional lens: one full connectome pass per lesion.
+
+    Deliberately kept here rather than in production code: this is the
+    ``for lesion: for connectome batch:`` loop the cohort path replaced, and
+    the cohort path must reproduce it exactly.
+    """
+    from lacuna.analysis.fingerprint import Fingerprint
+    from lacuna.analysis.functional_network_mapping import extract_lesion_timeseries_batch
+    from lacuna.assets.connectomes.functional_io import (
+        list_connectome_batch_files,
+        read_mask_info,
+    )
+    from lacuna.refmaps.products import load_functional_product
+    from lacuna.refmaps.scoring import score_functional_temporal
+
+    prod = load_functional_product(refmaps_dir, set_name)
+    analysis = Fingerprint(refmaps_dir=refmaps_dir, lenses=["functional"], connectome_path=conn_dir)
+
+    batch_files = list_connectome_batch_files(conn_dir)
+    lesion_idx = analysis._lesion_voxel_indices(mask_img, read_mask_info(batch_files[0]))
+
+    betas = []
+    position = 0
+    for batch_file in batch_files:
+        with h5py.File(batch_file, "r") as hf:
+            batch_ts = hf["timeseries"][:]
+        seed_ts = extract_lesion_timeseries_batch(batch_ts, lesion_idx)
+        for i in range(seed_ts.shape[0]):
+            reference_ts = {
+                target: prod.timeseries[position, :, j] for j, target in enumerate(prod.targets)
+            }
+            fitted = score_functional_temporal(reference_ts, seed_ts[i])
+            betas.append(np.array([fitted[t] for t in prod.targets], dtype=np.float64))
+            position += 1
+
+    return Fingerprint._group_stats(prod.targets, np.vstack(betas))
+
+
+class TestCohortFunctionalLens:
+    def test_vectorized_batch_strategy_selected(self, refmaps_dir):
+        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.batch.selection import select_strategy
+
+        analysis = Fingerprint(refmaps_dir=refmaps_dir)
+        assert Fingerprint.batch_strategy == "vectorized"
+        assert select_strategy(analysis, n_subjects=3).name == "vectorized"
+
+    def test_cohort_matches_per_lesion_reference(self, tmp_path, planted_connectome):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        subjects = _cohort_subjects()
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
+        cohort = analysis.run_batch(subjects)
+
+        assert [r.metadata["subject_id"] for r in cohort] == [
+            s.metadata["subject_id"] for s in subjects
+        ]
+
+        for subject, result in zip(subjects, cohort, strict=True):
+            expected = _reference_functional_stats(root, conn_dir, "planted", subject.mask_img)
+            parcel = result.results["Fingerprint"]["fingerprint_planted_functional"]
+            for target in ("A", "B"):
+                assert parcel.data[target] == pytest.approx(
+                    expected["beta_mean"][target], abs=1e-12, rel=0
+                )
+                for key in ("t", "z", "p"):
+                    assert parcel.metadata[key][target] == pytest.approx(
+                        expected[key][target], abs=1e-12, rel=0
+                    )
+            assert parcel.metadata["n_subjects"] == expected["n_subjects"]
+
+        # Different lesions must not collapse onto one another.
+        betas = [
+            r.results["Fingerprint"]["fingerprint_planted_functional"].data["A"] for r in cohort
+        ]
+        assert len(set(betas)) == len(betas)
+
+    def test_cohort_matches_single_subject_run(self, tmp_path, planted_connectome):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        subjects = _cohort_subjects()
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
+
+        cohort = analysis.run_batch(subjects)
+        singles = [analysis.run(s) for s in subjects]
+
+        for single, batched in zip(singles, cohort, strict=True):
+            p_single = single.results["Fingerprint"]["fingerprint_planted_functional"]
+            p_batch = batched.results["Fingerprint"]["fingerprint_planted_functional"]
+            assert p_batch.data == p_single.data
+            assert p_batch.metadata == p_single.metadata
+            # The batch path must record provenance exactly like run() does.
+            assert [p["function"] for p in batched.provenance] == [
+                p["function"] for p in single.provenance
+            ]
+
+    def test_connectome_read_once_per_batch_file_for_whole_cohort(
+        self, tmp_path, planted_connectome, monkeypatch
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.refmaps import products as products_mod
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        original = products_mod.read_batch_timeseries
+        reads: list = []
+
+        def counting_read(path):
+            reads.append(path)
+            return original(path)
+
+        monkeypatch.setattr(products_mod, "read_batch_timeseries", counting_read)
+
+        subjects = _cohort_subjects()
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
+        analysis.run_batch(subjects)
+
+        # Two batch files, three lesions: two reads, not six.
+        assert len(reads) == 2
+        assert sorted(p.name for p in reads) == ["batch0.h5", "batch1.h5"]
+
+    def test_cohort_mixes_overlapping_and_non_overlapping_lesions(
+        self, tmp_path, planted_connectome
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        # Voxel (3, 3, 3) is outside the connectome mask -> zero betas.
+        empty_data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        empty_data[3, 3, 3] = 1.0
+        no_overlap = SubjectData(
+            mask_img=nib.Nifti1Image(empty_data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-empty"},
+        )
+        subjects = [_cohort_subjects()[0], no_overlap, _cohort_subjects()[1]]
+
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
+        cohort = analysis.run_batch(subjects)
+
+        real_a, empty, real_b = (
+            r.results["Fingerprint"]["fingerprint_planted_functional"] for r in cohort
+        )
+        assert all(v == 0.0 for v in empty.data.values())
+        assert empty.metadata["n_subjects"] == N_SUBJECTS
+        for parcel, subject in ((real_a, subjects[0]), (real_b, subjects[2])):
+            expected = _reference_functional_stats(root, conn_dir, "planted", subject.mask_img)
+            for target in ("A", "B"):
+                assert parcel.data[target] == pytest.approx(
+                    expected["beta_mean"][target], abs=1e-12, rel=0
+                )
+
+    def test_cohort_key_mismatch_still_raises(self, tmp_path, planted_connectome):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        # Same data under different batch file names -> different subject keys.
+        other = tmp_path / "other_conn"
+        other.mkdir()
+        for batch_file in sorted(conn_dir.glob("*.h5")):
+            with h5py.File(batch_file, "r") as hf:
+                _write_connectome(other / f"renamed_{batch_file.name}", hf["timeseries"][:])
+
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=other)
+        with pytest.raises(RefmapError, match="subject key mismatch"):
+            analysis.run_batch(_cohort_subjects())
+
+    def test_focal_and_structural_unaffected_by_batching(
+        self, tmp_path, refmaps_dir, small_refset, fake_connectome, tiny_tck
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=refmaps_dir
+        )
+
+        subjects = _cohort_subjects()
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir,
+            connectome_path=fake_connectome,
+            tractogram_path=tiny_tck,
+        )
+        cohort = analysis.run_batch(subjects)
+        singles = [
+            Fingerprint(
+                refmaps_dir=refmaps_dir,
+                connectome_path=fake_connectome,
+                tractogram_path=tiny_tck,
+            ).run(s)
+            for s in subjects
+        ]
+
+        for single, batched in zip(singles, cohort, strict=True):
+            for lens in ("focal", "structural", "functional"):
+                key = f"fingerprint_small_{lens}"
+                assert batched.results["Fingerprint"][key].data == pytest.approx(
+                    single.results["Fingerprint"][key].data, nan_ok=True
+                )
+                assert (
+                    batched.results["Fingerprint"][key].metadata
+                    == single.results["Fingerprint"][key].metadata
+                )
+
+    def test_lesion_failing_preparation_is_dropped_not_fatal(self, refmaps_dir, monkeypatch):
+        """One bad subject must not take the whole cohort down.
+
+        The per-subject batch strategies warn and skip a failing subject;
+        the vectorized path has to reproduce that for the per-lesion stages
+        (preparation / validation) rather than aborting the batch.
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        subjects = _cohort_subjects()
+        bad_data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        bad_data[0, 0, 0] = 1.0
+        bad = SubjectData(
+            mask_img=nib.Nifti1Image(bad_data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-bad"},
+        )
+
+        analysis = Fingerprint(refmaps_dir=refmaps_dir, lenses=["focal"])
+        original_validate = analysis._validate_inputs
+
+        def failing_validate(mask_data):
+            if mask_data.metadata.get("subject_id") == "sub-bad":
+                raise ValueError("simulated per-subject preparation failure")
+            original_validate(mask_data)
+
+        monkeypatch.setattr(analysis, "_validate_inputs", failing_validate)
+
+        with pytest.warns(RuntimeWarning, match="sub-bad"):
+            results = analysis.run_batch([subjects[0], bad, subjects[1]])
+
+        assert [r.metadata["subject_id"] for r in results] == ["sub-01", "sub-02"]
+
+    def test_tractogram_loaded_once_for_whole_cohort(
+        self, refmaps_dir, small_refset, tiny_tck, monkeypatch
+    ):
+        import nibabel.streamlines as nib_streamlines
+
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=refmaps_dir)
+
+        original_load = nib_streamlines.load
+        calls = []
+
+        def counting_load(*args, **kwargs):
+            calls.append(args)
+            return original_load(*args, **kwargs)
+
+        monkeypatch.setattr(nib_streamlines, "load", counting_load)
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+        )
+        analysis.run_batch(_cohort_subjects())
+
+        # The vectorized batch must keep the sequential cache benefit.
+        assert len(calls) == 1
+
+
+# ----------------------------------------------------------------------
 # Lens auto-selection
 # ----------------------------------------------------------------------
 
