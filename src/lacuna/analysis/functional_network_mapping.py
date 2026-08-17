@@ -1226,10 +1226,14 @@ class FunctionalNetworkMapping(BaseAnalysis):
         # affine so outputs are restored to the input orientation.
         prepared_list = []
         original_affines = []
+        original_spaces: list[str | None] = []
+        original_resolutions: list[float | None] = []
         for mask_data in mask_data_list:
             prepared, original_affine = self._prepare_input(mask_data)
             prepared_list.append(prepared)
             original_affines.append(original_affine)
+            original_spaces.append(mask_data.space)
+            original_resolutions.append(mask_data.resolution)
 
         # Validate all lesions first (now in connectome space)
         for prepared in prepared_list:
@@ -1248,6 +1252,18 @@ class FunctionalNetworkMapping(BaseAnalysis):
             },
         )
 
+        # Finalize one subject through the shared tail of BaseAnalysis.run()
+        # (intermediates, orientation restoration, namespacing, provenance) so
+        # batch results are indistinguishable from per-subject results.
+        def _finalize(i: int, results_dict: dict) -> SubjectData:
+            return self._finalize_results(
+                prepared_list[i],
+                results_dict,
+                original_affines[i],
+                original_spaces[i],
+                original_resolutions[i],
+            )
+
         # Track empty masks — they get zero-valued results without batch processing
         empty_mask_indices: dict[int, dict] = {}
         for i, prepared in enumerate(prepared_list):
@@ -1256,10 +1272,7 @@ class FunctionalNetworkMapping(BaseAnalysis):
                 self.logger.warning(
                     f"Empty mask for {subject_id} — will produce zero-valued network maps"
                 )
-                _empty = self._empty_results_in_input_space(prepared)
-                empty_mask_indices[i] = self._reorient_results_to_orientation(
-                    _empty, original_affines[i]
-                )
+                empty_mask_indices[i] = self._empty_results_in_input_space(prepared)
 
         mask_batch = []
 
@@ -1276,10 +1289,7 @@ class FunctionalNetworkMapping(BaseAnalysis):
                     f"brain mask after resampling to {self.TARGET_SPACE} "
                     f"— will produce zero-valued network maps"
                 )
-                _empty = self._empty_results_in_input_space(prepared)
-                empty_mask_indices[i] = self._reorient_results_to_orientation(
-                    _empty, original_affines[i]
-                )
+                empty_mask_indices[i] = self._empty_results_in_input_space(prepared)
                 continue
 
             mask_batch.append(
@@ -1287,7 +1297,6 @@ class FunctionalNetworkMapping(BaseAnalysis):
                     "mask_data": prepared,
                     "voxel_indices": voxel_indices,
                     "index": i,
-                    "original_affine": original_affines[i],
                 }
             )
 
@@ -1295,11 +1304,10 @@ class FunctionalNetworkMapping(BaseAnalysis):
         if not mask_batch:
             # All masks were empty or had no overlap — skip batch processing
             self.logger.info("All masks empty or non-overlapping — skipping connectome processing")
-            results = [
-                mask_data_list[idx].add_result(self.__class__.__name__, empty_result)
+            return [
+                _finalize(idx, empty_result)
                 for idx, empty_result in sorted(empty_mask_indices.items())
             ]
-            return results
 
         self.logger.info("Processing connectome batches...")
 
@@ -1419,7 +1427,7 @@ class FunctionalNetworkMapping(BaseAnalysis):
 
             mask_copy = mask_info["mask_data"].copy()
 
-            result = self._aggregate_results_from_statistics(
+            results_dict = self._aggregate_results_from_statistics(
                 mask_copy,
                 mean_r,
                 mean_z,
@@ -1428,9 +1436,8 @@ class FunctionalNetworkMapping(BaseAnalysis):
                 mask_affine,
                 mask_shape,
                 total_subjects,
-                original_affine=mask_info["original_affine"],
             )
-            return mask_info["index"], result
+            return mask_info["index"], results_dict
 
         effective_n_jobs = self.n_jobs
         use_parallel = effective_n_jobs != 1 and len(mask_batch) > 1
@@ -1460,14 +1467,11 @@ class FunctionalNetworkMapping(BaseAnalysis):
                 processed_results[idx] = result
 
         # Merge empty-mask results back in at their original indices
-        # Wrap raw result dicts into SubjectData to match _aggregate_one output
-        for idx, empty_result in empty_mask_indices.items():
-            processed_results[idx] = mask_data_list[idx].add_result(
-                self.__class__.__name__, empty_result
-            )
+        processed_results.update(empty_mask_indices)
 
-        # Build final results list in original input order
-        results = [processed_results[k] for k in sorted(processed_results)]
+        # Build final results list in original input order, finalizing each
+        # subject exactly as the single-subject path does.
+        results = [_finalize(k, processed_results[k]) for k in sorted(processed_results)]
 
         self.logger.success(
             "Batch processing complete",
@@ -1623,8 +1627,7 @@ class FunctionalNetworkMapping(BaseAnalysis):
         mask_affine: np.ndarray,
         mask_shape: tuple,
         total_subjects: int,
-        original_affine: np.ndarray | None = None,
-    ) -> SubjectData:
+    ) -> dict[str, AnalysisResult]:
         """Aggregate results from pre-computed statistics (memory-optimized).
 
         This method is used by vectorized batch processing with streaming
@@ -1652,8 +1655,9 @@ class FunctionalNetworkMapping(BaseAnalysis):
 
         Returns
         -------
-        SubjectData
-            Lesion data with analysis results added
+        dict[str, AnalysisResult]
+            The same result dictionary ``_run_analysis`` returns, for the
+            caller to hand to :meth:`BaseAnalysis._finalize_results`.
         """
         # Compute t-statistics (always computed)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -1865,37 +1869,9 @@ class FunctionalNetworkMapping(BaseAnalysis):
         if self.return_in_input_space:
             results = self._transform_results_to_input_space(results, mask_data)
 
-        # Return maps in the caller's original storage orientation. The batch
-        # path bypasses BaseAnalysis.run() (which handles this for the
-        # single-mask path), so apply the same lossless reorientation here. Use
-        # the caller's original affine when provided (mask_data is now the
-        # RAS+/connectome-space prepared mask, not the raw input).
-        target_affine = (
-            original_affine if original_affine is not None else mask_data.mask_img.affine
-        )
-        results = self._reorient_results_to_orientation(results, target_affine)
-
-        # Add results to mask data (returns new instance with results)
-        batch_results = {
-            "rmap": results["rmap"],
-            "zmap": results["zmap"],
-            "summarystatistics": results["summarystatistics"],
-        }
-        # Add optional results if present
-        if "tmap" in results:
-            batch_results["tmap"] = results["tmap"]
-        if "tthresholdmap" in results:
-            batch_results["tthresholdmap"] = results["tthresholdmap"]
-        if "pmap" in results:
-            batch_results["pmap"] = results["pmap"]
-        if "pfdrmap" in results:
-            batch_results["pfdrmap"] = results["pfdrmap"]
-        if "pfdrthresholdmap" in results:
-            batch_results["pfdrthresholdmap"] = results["pfdrthresholdmap"]
-
-        mask_data_with_results = mask_data.add_result(self.__class__.__name__, batch_results)
-
-        return mask_data_with_results
+        # Orientation restoration, namespacing and provenance are the caller's
+        # job, via BaseAnalysis._finalize_results — the same tail run() uses.
+        return results
 
     def _get_parameters(self) -> dict:
         """Get analysis parameters for provenance and display.
