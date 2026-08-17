@@ -11,8 +11,15 @@ import pytest
 
 @pytest.mark.integration
 @pytest.mark.slow
+@pytest.mark.requires_network
 def test_transformation_logging_messages(synthetic_mask_img, capsys):
-    """T036: Test that transformations log informative messages."""
+    """T036: Test that transformations log informative messages.
+
+    NLin6Asym -> NLin2009cAsym needs the nonlinear warp, which is fetched from
+    OSF on first use, hence ``requires_network`` (opt-in). The bare ``except``
+    below meant an offline failure was silently swallowed, so the real download
+    was invisible -- it ran on every online CI job without ever being declared.
+    """
     from lacuna.core.spaces import CoordinateSpace
     from lacuna.core.subject_data import SubjectData
     from lacuna.spatial.transform import transform_image

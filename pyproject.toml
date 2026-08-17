@@ -125,7 +125,7 @@ markers = [
     "integration: marks tests as integration tests (multiple components)",
     "contract: marks tests as contract/API tests (interface validation)",
     "requires_mrtrix: requires MRtrix3 to be installed",
-    "requires_network: requires internet access (e.g. to download OSF-hosted assets)",
+    "requires_network: hits third-party hosts (OSF, GitHub) for real; opt-in via --run-network or LACUNA_TEST_NETWORK=1",
 ]
 filterwarnings = [
     "error",

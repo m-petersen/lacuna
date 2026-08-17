@@ -235,8 +235,22 @@ class TestDefaultBundledCacheDir:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 @pytest.mark.requires_network
 def test_ensure_nt_collection_real_download_single_map(tmp_path):
+    """Upstream-drift canary: the remote map still exists and still hashes right.
+
+    This is the *only* thing here that mocking cannot cover -- every download,
+    verify, atomic-write and error path above is already exercised against a
+    stubbed ``urlopen``, so a mocked twin of this test would just be a slower
+    copy of ``test_single_map_id_subset``. What it uniquely catches is the
+    remote side changing under us: a moved/deleted file, or content whose
+    SHA-256 no longer matches the checked-in manifest.
+
+    Because that makes it depend on raw.githubusercontent.com being up and not
+    rate-limiting us (it returned HTTP 429 in CI), it is opt-in: run with
+    ``--run-network`` / ``LACUNA_TEST_NETWORK=1`` (``make test-network``).
+    """
     coll = load_collection()
     # Histamine has a single, small representative map -- fetch just that one
     # rather than the whole ~24-map collection.

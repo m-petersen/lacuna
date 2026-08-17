@@ -1,4 +1,4 @@
-.PHONY: help setup test test-unit test-contract test-integration test-fast test-coverage lint format typecheck codemeta codemeta-check clean ci-native ci-act
+.PHONY: help setup test test-unit test-contract test-integration test-fast test-slow test-network test-coverage lint format typecheck codemeta codemeta-check clean ci-native ci-act
 
 help:  ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -25,6 +25,9 @@ test-fast:  ## Run fast tests only (unit + contract, not slow; ~3-4min)
 
 test-slow:  ## Run slow tests only (integration + marked slow)
 	pytest -v -n auto -m "slow or integration"
+
+test-network:  ## Run the opt-in network tests (real downloads; upstream-drift canaries)
+	pytest -v -m "requires_network" --run-network
 
 test-coverage:  ## Run tests with coverage report
 	pytest -v --cov=lacuna --cov-report=term-missing --cov-report=html -n auto

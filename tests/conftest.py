@@ -5,6 +5,7 @@ Provides common fixtures used across contract, integration, and unit tests.
 """
 
 import json
+import os
 
 import nibabel as nib
 import numpy as np
@@ -24,55 +25,69 @@ def _check_mrtrix_available():
         return False
 
 
-def _check_network_available():
-    """Check whether OSF is reachable for on-demand asset downloads.
+def _network_tests_enabled(config):
+    """Whether tests marked ``requires_network`` should actually run.
 
-    Some tests exercise the spatial-transform stack, which downloads the
-    nonlinear warps from OSF on first use. They are skipped when offline so
-    the suite still passes without network access.
+    They are **opt-in**: skipped unless explicitly enabled with ``--run-network``
+    or ``LACUNA_TEST_NETWORK=1``.
+
+    These tests hit third-party hosts (OSF, raw.githubusercontent.com) and are
+    therefore nondeterministic -- a rate limit or an outage upstream turns into
+    a red build that says nothing about lacuna. The behaviors they cover are
+    exercised network-free elsewhere with a mocked HTTP layer; what remains
+    when they run for real is an upstream-drift canary (does the remote asset
+    still exist, does its checksum still match?). That is worth running
+    deliberately, not on every commit.
     """
-    import socket
-
-    try:
-        socket.create_connection(("osf.io", 443), timeout=5).close()
+    if config.getoption("--run-network"):
         return True
-    except OSError:
-        return False
+    return os.environ.get("LACUNA_TEST_NETWORK", "") not in ("", "0", "false", "False")
 
 
-# Cache the availability checks to avoid repeated calls
+# Cache the availability check to avoid repeated calls
 _MRTRIX_AVAILABLE = None
-_NETWORK_AVAILABLE = None
+_NETWORK_ENABLED = False
+
+
+def pytest_addoption(parser):
+    """Register the opt-in switch for network-dependent tests."""
+    parser.addoption(
+        "--run-network",
+        action="store_true",
+        default=False,
+        help=(
+            "Run tests marked 'requires_network' (real downloads from OSF / "
+            "GitHub). Skipped by default so the suite is deterministic offline. "
+            "Equivalent to LACUNA_TEST_NETWORK=1."
+        ),
+    )
 
 
 def pytest_configure(config):
     """Cache the cheap availability checks at pytest startup."""
-    global _MRTRIX_AVAILABLE, _NETWORK_AVAILABLE
+    global _MRTRIX_AVAILABLE, _NETWORK_ENABLED
     _MRTRIX_AVAILABLE = _check_mrtrix_available()
-    _NETWORK_AVAILABLE = _check_network_available()
+    _NETWORK_ENABLED = _network_tests_enabled(config)
 
 
 def pytest_collection_modifyitems(config, items):
-    """Skip tests that require unavailable dependencies."""
+    """Skip tests that require unavailable dependencies or opt-in network access."""
     for item in items:
         # Skip tests marked with requires_mrtrix if MRtrix3 is not available
         if "requires_mrtrix" in [m.name for m in item.iter_markers()]:
             if not _MRTRIX_AVAILABLE:
                 item.add_marker(pytest.mark.skip(reason="MRtrix3 not available"))
 
-        # Skip tests marked with requires_network when offline (e.g. no OSF access)
+        # Network tests are opt-in: they depend on third-party hosts staying up
+        # and un-rate-limited, which makes them flaky in CI.
         if "requires_network" in [m.name for m in item.iter_markers()]:
-            if not _NETWORK_AVAILABLE:
-                item.add_marker(pytest.mark.skip(reason="network not available"))
-
-
-# Export helper functions for use in test files (for backward compatibility)
-requires_mrtrix_skipif = pytest.mark.skipif(
-    not _check_mrtrix_available(), reason="MRtrix3 not available"
-)
-requires_network_skipif = pytest.mark.skipif(
-    not _check_network_available(), reason="network not available"
-)
+            if not _NETWORK_ENABLED:
+                item.add_marker(
+                    pytest.mark.skip(
+                        reason="network tests are opt-in "
+                        "(use --run-network or LACUNA_TEST_NETWORK=1)"
+                    )
+                )
 
 
 # =============================================================================

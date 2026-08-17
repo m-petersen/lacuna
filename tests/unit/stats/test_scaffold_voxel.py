@@ -131,7 +131,21 @@ class TestBuildScaffoldVoxel:
         assert prov["options"]["nshuffles"] == 100
         assert "lacuna_version" in prov
 
-    def test_mask_required_for_voxel(self, voxel_setup):
+    def test_mask_required_for_voxel(self, voxel_setup, monkeypatch):
+        """With no bundled mask available either, voxel stats demand --mask.
+
+        The fixture inputs are ``space-MNI152NLin6Asym`` at 2mm, which IS a
+        registered brain mask -- so leaving ``load_brain_mask`` unpatched makes
+        this download the real asset from OSF. Stub it out (as
+        ``test_resolve_mask.py`` does) to keep the assertion about scaffold
+        validation rather than about the network.
+        """
+
+        def no_bundled_mask(space, resolution, **kwargs):
+            raise KeyError(space)
+
+        monkeypatch.setattr("lacuna.assets.masks.loader.load_brain_mask", no_bundled_mask)
+
         feature, design, inputs, contrasts, _, out = voxel_setup
         with pytest.raises(StatisticsError, match="mask"):
             build_scaffold(feature, design, inputs, contrasts, out, mask_path=None)
