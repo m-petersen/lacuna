@@ -62,6 +62,27 @@ def synth_derivatives(tmp_path):
 
 
 @pytest.fixture
+def two_atlas_derivatives(tmp_path):
+    """fd outputs for 2 atlases x 2 measures — the realistic fd layout.
+
+    Every measure exists in both atlases, so every measure is ambiguous
+    until an ``--atlas`` is named.
+    """
+    root = tmp_path / "derivatives"
+    for i, sub in enumerate(["sub-01", "sub-02"]):
+        for atlas in ["atlasA", "atlasB"]:
+            for desc in ["damagepct", "damagebin"]:
+                write_parcelstats(
+                    root
+                    / sub
+                    / "anat"
+                    / f"{sub}_atlas-{atlas}_method-fd_desc-{desc}_parcelstats.tsv",
+                    seed=i,
+                )
+    return root
+
+
+@pytest.fixture
 def design_tsv(tmp_path):
     path = tmp_path / "design.tsv"
     pd.DataFrame(

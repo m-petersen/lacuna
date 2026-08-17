@@ -1665,12 +1665,20 @@ def _build_statistics_parser(subparsers) -> None:
             "optional session_id column, remaining columns are numeric covariates\n"
             "used as-is (add an intercept column of ones yourself; MRtrix does\n"
             "not add one). The contrast file is a plain MRtrix numeric matrix.\n\n"
+            "<feature> is the MEASURE to test: a desc entity for voxel maps and\n"
+            "parcel tables (tmap, disconnectionpct, damagepct, ...) or a lens for\n"
+            "ntf (focal, functional, ...). For parcel data the atlas (--atlas) or\n"
+            "reference-map set (--refmap) says which elements the measure lives on,\n"
+            "and only has to be given when one measure exists in several of them.\n\n"
             "Run without <analysis> to list available features:\n"
             "  lacuna statistics /output\n\n"
             "Examples:\n"
             "  lacuna statistics /output fnm tmap /stats \\\n"
             "      --design design.tsv --contrasts contrasts.txt --nshuffles 5000\n"
-            "  lacuna statistics /output fd schaefer2018parcels400networks17 /stats \\\n"
+            "  lacuna statistics /output fd damagepct /stats \\\n"
+            "      --atlas schaefer2018parcels400networks17 \\\n"
+            "      --design design.tsv --contrasts contrasts.txt\n"
+            "  lacuna statistics /output ntf functional /stats --refmap nt \\\n"
             "      --design design.tsv --contrasts contrasts.txt\n"
             "  lacuna statistics /output snm disconnectionpct /stats \\\n"
             "      --design design.tsv --contrasts contrasts.txt --prepare-only"
@@ -1693,10 +1701,9 @@ def _build_statistics_parser(subparsers) -> None:
         "feature",
         nargs="?",
         help=(
-            "Feature to test: a desc token for voxel maps (e.g. tmap, "
-            "disconnectionpct), an atlas name for parcel data, or a "
-            "reference-map set name for ntf. Run without <analysis> to see "
-            "valid tokens."
+            "Measure to test: a desc token for voxel maps and parcel tables "
+            "(e.g. tmap, disconnectionpct, damagepct) or a lens for ntf "
+            "(e.g. functional). Run without <analysis> to see valid measures."
         ),
     )
     stats_parser.add_argument(
@@ -1732,10 +1739,22 @@ def _build_statistics_parser(subparsers) -> None:
         ),
     )
     g_model.add_argument(
-        "--desc",
+        "--atlas",
         type=str,
-        metavar="DESC",
-        help="Disambiguate parcel features when one atlas has multiple desc types",
+        metavar="ATLAS",
+        help=(
+            "Atlas the measure is defined on (parcel features: fd, afnm). "
+            "Only needed when the same measure exists for several atlases"
+        ),
+    )
+    g_model.add_argument(
+        "--refmap",
+        type=str,
+        metavar="SET",
+        help=(
+            "Reference-map set the measure is defined on (ntf features). "
+            "Only needed when the same lens exists for several sets"
+        ),
     )
 
     g_stat = stats_parser.add_argument_group("Statistics options")

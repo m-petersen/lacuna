@@ -58,23 +58,55 @@ def _run(args: argparse.Namespace) -> int:
         print("Error: --design and --contrasts are required.", file=sys.stderr)
         return 1
 
+    # the element space is selected by a different flag per analysis:
+    # --refmap names an ntf reference-map set, --atlas an atlas. Each is
+    # meaningless for the other, so using the wrong one is an error rather
+    # than a silently ignored argument.
+    is_ntf = args.analysis == "ntf"
+    if args.refmap is not None and not is_ntf:
+        print(
+            f"Error: --refmap applies to ntf (fingerprint) features only, "
+            f"not '{args.analysis}'; name an atlas with --atlas instead.",
+            file=sys.stderr,
+        )
+        return 1
+    if args.atlas is not None and is_ntf:
+        print(
+            "Error: --atlas does not apply to ntf features; select the "
+            "reference-map set with --refmap instead.",
+            file=sys.stderr,
+        )
+        return 1
+    qualifier_flag = "--refmap" if is_ntf else "--atlas"
+    qualifier = args.refmap if is_ntf else args.atlas
+
     matches = [f for f in features if f.analysis == args.analysis and f.token == args.feature]
-    if args.desc is not None:
-        matches = [f for f in matches if f.desc == args.desc]
+    if qualifier is not None:
+        if matches and all(f.kind == "voxel" for f in matches):
+            print(
+                f"Error: {qualifier_flag} applies to parcel features "
+                f"(vectorstats) only; '{args.analysis} {args.feature}' is a "
+                f"voxel feature.",
+                file=sys.stderr,
+            )
+            return 1
+        matches = [f for f in matches if f.atlas == qualifier]
     if not matches:
         print(
             f"Error: no feature '{args.feature}' found for analysis "
             f"'{args.analysis}' in {args.derivatives_dir}"
-            + (f" with desc '{args.desc}'" if args.desc else ""),
+            + (f" with {qualifier_flag} '{qualifier}'" if qualifier else ""),
             file=sys.stderr,
         )
         print(format_overview(features, args.derivatives_dir))
         return 1
     if len(matches) > 1:
-        descs = ", ".join(sorted(f.desc or "-" for f in matches))
+        available = ", ".join(sorted(f.atlas or "-" for f in matches))
         print(
-            f"Error: feature '{args.feature}' is ambiguous for analysis "
-            f"'{args.analysis}'; select one with --desc ({descs})",
+            f"Error: measure '{args.feature}' is ambiguous for analysis "
+            f"'{args.analysis}' — it exists for several "
+            f"{'reference-map sets' if is_ntf else 'atlases'}; "
+            f"select one with {qualifier_flag} ({available})",
             file=sys.stderr,
         )
         return 1

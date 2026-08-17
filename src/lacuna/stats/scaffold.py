@@ -92,7 +92,7 @@ def resolve_inputs(
 
 
 # provenance keys that must match for a scaffold to be reused without --overwrite
-CONSISTENCY_KEYS = ("analysis", "feature", "desc", "kind", "subjects", "source_files")
+CONSISTENCY_KEYS = ("analysis", "feature", "desc", "atlas", "kind", "subjects", "source_files")
 
 
 @dataclass
@@ -221,8 +221,9 @@ def build_scaffold(
     provenance = {
         "lacuna_version": __version__,
         "analysis": feature.analysis,
-        "feature": feature.token,
+        "feature": feature.token,  # the measure
         "desc": feature.desc,
+        "atlas": feature.atlas,  # element space: atlas, or refmap set for ntf
         "kind": feature.kind,
         "tool": tool,
         "subjects": [s for s, _ in inputs],

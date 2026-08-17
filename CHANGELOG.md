@@ -15,7 +15,11 @@ While Lacuna is in alpha, minor releases may include breaking changes.
   `vectorstats` for parcel data (FD/AFNM) — with feature discovery
   (`lacuna statistics <dir>`), design-TSV-driven subject selection,
   MRtrix-ready scaffold directories (`--prepare-only`), and parcel
-  results annotated with region names.
+  results annotated with region names. Features are addressed by the
+  *measure* being tested (`tmap`, `damagepct`, the ntf lens), with the
+  element space it lives on as a qualifier flag — `--atlas` for parcel
+  data, `--refmap` for fingerprints — needed only when one measure
+  exists in several of them.
 - **`lacuna report`**: HTML reports from lacuna outputs — per-subject
   pages, a cohort index, and group pages for statistics runs; static
   figures via nilearn (slice mosaics, matrix heatmaps) and HTML region

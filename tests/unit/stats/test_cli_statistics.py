@@ -1,5 +1,7 @@
 """End-to-end CLI tests for `lacuna statistics` (no MRtrix needed)."""
 
+import json
+
 import pandas as pd
 
 from lacuna.cli.main import main
@@ -57,16 +59,16 @@ class TestArgumentValidation:
         assert "nosuchmap" in captured.err
         assert "tmap" in captured.out
 
-    def test_ambiguous_desc_requires_flag(
-        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, capsys
+    def test_ambiguous_measure_requires_atlas_flag(
+        self, two_atlas_derivatives, design_tsv, contrasts_txt, tmp_path, capsys
     ):
-        # afnm testatlas exists with two descs: afnmstatistics and lesionweights
+        # damagepct exists for atlasA and atlasB -> needs --atlas
         exit_code = main(
             [
                 "statistics",
-                str(synth_derivatives),
-                "afnm",
-                "testatlas",
+                str(two_atlas_derivatives),
+                "fd",
+                "damagepct",
                 str(tmp_path / "out"),
                 "--design",
                 str(design_tsv),
@@ -76,7 +78,69 @@ class TestArgumentValidation:
             ]
         )
         assert exit_code == 1
-        assert "--desc" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "--atlas" in err
+        assert "atlasA" in err and "atlasB" in err
+
+    def test_atlas_rejected_for_ntf(self, synth_derivatives, design_tsv, contrasts_txt, tmp_path):
+        exit_code = main(
+            [
+                "statistics",
+                str(synth_derivatives),
+                "ntf",
+                "functional",
+                str(tmp_path / "out"),
+                "--design",
+                str(design_tsv),
+                "--contrasts",
+                str(contrasts_txt),
+                "--atlas",
+                "testatlas",
+            ]
+        )
+        assert exit_code == 1
+
+    def test_refmap_rejected_for_non_ntf(
+        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, capsys
+    ):
+        exit_code = main(
+            [
+                "statistics",
+                str(synth_derivatives),
+                "fd",
+                "testatlas",
+                str(tmp_path / "out"),
+                "--design",
+                str(design_tsv),
+                "--contrasts",
+                str(contrasts_txt),
+                "--refmap",
+                "gsp1000",
+            ]
+        )
+        assert exit_code == 1
+        assert "--refmap" in capsys.readouterr().err
+
+    def test_atlas_rejected_for_voxel_feature(
+        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, capsys
+    ):
+        exit_code = main(
+            [
+                "statistics",
+                str(synth_derivatives),
+                "fnm",
+                "tmap",
+                str(tmp_path / "out"),
+                "--design",
+                str(design_tsv),
+                "--contrasts",
+                str(contrasts_txt),
+                "--atlas",
+                "testatlas",
+            ]
+        )
+        assert exit_code == 1
+        assert "--atlas" in capsys.readouterr().err
 
 
 class TestPrepareOnly:
@@ -130,25 +194,55 @@ class TestPrepareOnly:
         script = (out / "command.sh").read_text()
         assert "mrclusterstats" in script
 
-    def test_desc_flag_disambiguates(self, synth_derivatives, design_tsv, contrasts_txt, tmp_path):
+    def test_measure_token_selects_afnm_feature(
+        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path
+    ):
+        # one atlas only, so the measure alone is enough — no qualifier
         out = tmp_path / "stats_out"
         exit_code = main(
             [
                 "statistics",
                 str(synth_derivatives),
                 "afnm",
-                "testatlas",
+                "afnmstatistics",
                 str(out),
                 "--design",
                 str(design_tsv),
                 "--contrasts",
                 str(contrasts_txt),
-                "--desc",
-                "afnmstatistics",
                 "--prepare-only",
             ]
         )
         assert exit_code == 0
+
+    def test_atlas_flag_disambiguates(self, two_atlas_derivatives, contrasts_txt, tmp_path):
+        design_path = tmp_path / "d.tsv"
+        pd.DataFrame(
+            {"participant_id": ["sub-01", "sub-02"], "intercept": [1, 1], "group": [0, 1]}
+        ).to_csv(design_path, sep="\t", index=False)
+
+        out = tmp_path / "stats_out"
+        exit_code = main(
+            [
+                "statistics",
+                str(two_atlas_derivatives),
+                "fd",
+                "damagepct",
+                str(out),
+                "--design",
+                str(design_path),
+                "--contrasts",
+                str(contrasts_txt),
+                "--atlas",
+                "atlasB",
+                "--prepare-only",
+            ]
+        )
+        assert exit_code == 0
+        prov = json.loads((out / "provenance.json").read_text())
+        assert prov["feature"] == "damagepct"
+        assert prov["atlas"] == "atlasB"
+        assert all("atlas-atlasB" in p for p in prov["source_files"].values())
 
     def test_mask_rejected_for_parcel(
         self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, capsys

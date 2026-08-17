@@ -17,6 +17,8 @@ sections), ``lacuna check ntf`` (completeness), and ``lacuna collect``
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import nibabel as nib
 import numpy as np
 import pandas as pd
@@ -81,12 +83,26 @@ class TestStatisticsDiscovery:
 
         features = discover_features(ntf_derivatives)
         ntf_features = [f for f in features if f.analysis == "ntf"]
-        assert {f.desc for f in ntf_features} == {"focal", "functional"}
+        # the LENS is the measure (the CLI token); the reference-map set is
+        # the element space, selected with --refmap
+        assert {f.token for f in ntf_features} == {"focal", "functional"}
         for f in ntf_features:
-            assert f.token == "gsp1000"
+            assert f.atlas == "gsp1000"
+            assert f.qualifier_flag == "--refmap"
             assert f.kind == "parcel"
             assert f.tool == "vectorstats"
             assert f.n_subjects == 2
+
+    def test_ntf_command_uses_refmap_flag_when_ambiguous(self, ntf_derivatives, tmp_path):
+        from lacuna.stats.discovery import discover_features, feature_command
+
+        features = discover_features(ntf_derivatives)
+        functional = next(f for f in features if f.token == "functional")
+        # only one set here, so no qualifier is needed
+        assert "--refmap" not in feature_command(functional, ntf_derivatives, features)
+        # with a second set the same lens becomes ambiguous
+        other = replace(functional, atlas="hcp")
+        assert "--refmap hcp" in feature_command(other, ntf_derivatives, [*features, other])
 
     def test_overview_lists_ntf_features(self, ntf_derivatives):
         from lacuna.stats.discovery import discover_features, format_overview
@@ -134,8 +150,8 @@ class TestReportBuild:
         build_reports(ntf_derivatives)
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
         assert '<details class="roi-fold">' in html
-        assert "<summary>gsp1000 — 3 regions (focal)</summary>" in html
-        assert "<summary>gsp1000 — 3 regions (functional)</summary>" in html
+        assert "<summary>gsp1000 — focal — 3 regions</summary>" in html
+        assert "<summary>gsp1000 — functional — 3 regions</summary>" in html
         assert 'class="parcel-table-wrap"' in html
 
     def test_ntf_table_uses_stat_semantic_signed_sort(self, tmp_path):

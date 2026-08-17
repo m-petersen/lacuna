@@ -57,8 +57,23 @@ def _analysis_sort_key(analysis: str) -> tuple:
 
 def _feature_sort_key(feature) -> tuple:
     # within one analysis: volume (voxel map) sections before tabular
-    # (parcel) sections, then alphabetically by token
-    return (0 if feature.kind == "voxel" else 1, feature.token)
+    # (parcel) sections, then by element space (so all measures of one
+    # atlas / reference-map set sit together, matching the "<space> —
+    # <measure>" heading), then by measure
+    return (0 if feature.kind == "voxel" else 1, feature.atlas or "", feature.token)
+
+
+def _feature_id(feature) -> str:
+    """Filename/label-safe id unique within one analysis.
+
+    The measure alone is not unique: the same measure (e.g. fd
+    ``damagepct``) can exist for several atlases, which would collide in
+    asset filenames and render-slot labels, so the element space is
+    folded in whenever there is one.
+    """
+    if feature.atlas and feature.atlas != feature.token:
+        return f"{feature.atlas}-{feature.token}"
+    return feature.token
 
 
 @dataclass
@@ -617,14 +632,16 @@ def _feature_section(
 ) -> tuple[dict, str | None]:
     path, entities = feature.files[subject_name][0]
     # the analysis name lives in the parent <h2>; the section heading is
-    # just the feature token. Fingerprint (ntf) features key sub-sections
-    # by refmap SET (token) × LENS (desc) — several lenses share one set
-    # name, so the lens must be in the heading or every ntf section under
-    # one set would read as an identical, unlabeled "<set>" header.
+    # the measure (feature.token), qualified by the element space it is
+    # defined on. Several measures share one atlas / reference-map set
+    # (fd writes damagepct AND damagebin per atlas; ntf writes one row
+    # per lens per set), so both parts are needed or sibling sections
+    # would read as identical, unlabeled headers — e.g.
+    # "gsp1000 — functional", "schaefer2018parcels400networks17 — damagepct".
     heading = feature.token
-    if feature.analysis == "ntf" and feature.desc:
-        heading = f"{feature.token} — {feature.desc}"
-    slot = f"{subject_name}: {feature.analysis}-{feature.token}"
+    if feature.atlas and feature.atlas != feature.token:
+        heading = f"{feature.atlas} — {feature.token}"
+    slot = f"{subject_name}: {feature.analysis}-{_feature_id(feature)}"
     thumb: str | None = None
 
     if feature.kind == "voxel":
@@ -711,8 +728,8 @@ def _feature_section(
             f"{slot} load",
             _load_parcel_data,
             path,
-            f"{feature.analysis}-{feature.token}",
-            feature.token,
+            f"{feature.analysis}-{_feature_id(feature)}",
+            feature.atlas or feature.token,
         )
         if not load_result["ok"]:
             return {"heading": heading, "body_html": _error_card(load_result["error"])}, None
@@ -736,9 +753,7 @@ def _feature_section(
             body = _error_card(table_result["error"])
         else:
             total = len(container.data)
-            summary = f"{feature.token} — {total} regions"
-            if feature.desc:
-                summary += f" ({feature.desc})"
+            summary = f"{heading} — {total} regions"
             note = ""
             if not bundle:
                 href = os.path.relpath(path, reports_dir).replace(os.sep, "/")
@@ -1417,7 +1432,11 @@ def _build_group_page(
         )
         return page_path
 
-    heading = f"{analysis} / {feature} ({tool})"
+    # the measure alone can be ambiguous across atlases, so name the
+    # element space too when the scaffold recorded one
+    atlas = prov.get("atlas")
+    measure = f"{atlas} — {feature}" if atlas and atlas != feature else feature
+    heading = f"{analysis} / {measure} ({tool})"
     provenance_items = []
     for key, value in prov.items():
         if key == "source_files":
