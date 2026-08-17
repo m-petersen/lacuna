@@ -31,6 +31,7 @@ import argparse
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import nibabel as nib
@@ -53,6 +54,7 @@ from lacuna.refmaps.products import (
 from lacuna.refmaps.roi import build_set_from_roi_table
 from lacuna.refmaps.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
 from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.utils.progress import format_duration, progress_bar
 
 _CAUGHT_ERRORS = (FileExistsError, RefmapError, FileNotFoundError, ValueError, KeyError)
 
@@ -286,6 +288,12 @@ def _build_product_filtered(
     build because ONE set's product already exists, the set list actually
     passed to *build_fn* is filtered down to only the sets missing that
     product (unless *overwrite*, which rebuilds everything).
+
+    Emits one line per product actually built, with the elapsed time of the
+    pass that produced it: these are the multi-minute-to-multi-hour steps of
+    ``lacuna prepare ntf``, and a user who came back to the terminal needs to
+    see what was built and what it cost without re-deriving it from
+    timestamps.
     """
     if overwrite:
         to_build = sets
@@ -308,7 +316,18 @@ def _build_product_filtered(
             print(f"[prepare ntf] all {label} products already exist; nothing to build.")
         return
 
+    names = ", ".join(f"'{s.name}'" for s in to_build)
+    print(f"[prepare ntf] building {label} product(s) for set(s) {names} ...")
+    started = time.perf_counter()
     build_fn(to_build)
+    elapsed = format_duration(time.perf_counter() - started)
+    for s in to_build:
+        path = output_dir / "sets" / s.name / product_filename
+        print(f"[prepare ntf] built {label} product for set '{s.name}' -> {path}")
+    # One shared pass produces every set's product (the connectome/tractogram
+    # is read once), so the elapsed time is reported for the pass, not split
+    # across sets it cannot be attributed to.
+    print(f"[prepare ntf] {label} product(s) built in {elapsed}.")
 
 
 # ----------------------------------------------------------------------
@@ -367,7 +386,14 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
             if parcellation_spec:
                 parcellation = _resolve_parcellation(parcellation_spec, work_dir=Path(tmp))
 
-            for (source, kind), name in zip(classified, names, strict=True):
+            source_iter = progress_bar(
+                list(zip(classified, names, strict=True)),
+                desc="Reference-map sets",
+                unit="set",
+                total=len(names),
+                enabled=len(names) > 1,
+            )
+            for (source, kind), name in source_iter:
                 set_dir = output_dir / "sets" / name
                 if (set_dir / PROVENANCE_FILENAME).exists() and not overwrite:
                     print(
@@ -379,6 +405,8 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                     sets.append(existing)
                     continue
 
+                print(f"[prepare ntf] building base product: set '{name}' from {source} ...")
+                started = time.perf_counter()
                 refset = _build_set(
                     source,
                     kind,
@@ -389,11 +417,11 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                     verbose=verbose,
                 )
                 save_set(refset, set_dir)
-                if verbose:
-                    print(
-                        f"[prepare ntf] built set '{name}' "
-                        f"({len(refset.targets)} targets) -> {set_dir}"
-                    )
+                elapsed = format_duration(time.perf_counter() - started)
+                print(
+                    f"[prepare ntf] built base product for set '{name}' "
+                    f"({len(refset.targets)} targets) in {elapsed} -> {set_dir}"
+                )
                 sets.append(refset)
 
         connectome_path = getattr(args, "connectome_path", None)

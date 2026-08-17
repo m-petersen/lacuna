@@ -33,7 +33,7 @@ class TestBuildScaffoldParcel:
             vec = np.loadtxt(out / "data" / f"{sub}.txt")
             assert vec.shape == (len(REGIONS),)
         elements = pd.read_csv(out / "elements.tsv", sep="\t")
-        assert list(elements["region"]) == REGIONS
+        assert list(elements["element"]) == REGIONS
         assert list(elements["index"]) == list(range(len(REGIONS)))
 
     def test_vector_values_match_source(self, parcel_setup):
@@ -64,10 +64,10 @@ class TestBuildScaffoldParcel:
         build_scaffold(feature, design, inputs, contrasts, out)
         assert "mrconvert" not in (out / "command.sh").read_text()
 
-    def test_region_mismatch_raises(self, parcel_setup):
+    def test_element_mismatch_raises(self, parcel_setup):
         feature, design, inputs, contrasts, out = parcel_setup
         write_parcelstats(inputs[1][1], regions=["regionA", "regionB", "OTHER"])
-        with pytest.raises(StatisticsError, match="[Pp]arcel"):
+        with pytest.raises(StatisticsError, match="[Ee]lement names/order"):
             build_scaffold(feature, design, inputs, contrasts, out)
 
     def test_threshold_rejected_for_parcel(self, parcel_setup):
@@ -83,7 +83,7 @@ class TestBuildScaffoldParcel:
 
     def test_non_numeric_values_raise(self, parcel_setup):
         feature, design, inputs, contrasts, out = parcel_setup
-        pd.DataFrame({"region": REGIONS, "value": ["a", "b", "c"]}).to_csv(
+        pd.DataFrame({"element": REGIONS, "value": ["a", "b", "c"]}).to_csv(
             inputs[1][1], sep="\t", index=False
         )
         with pytest.raises(StatisticsError, match="[Nn]on-numeric"):

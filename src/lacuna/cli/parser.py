@@ -795,14 +795,15 @@ def _build_ntf_parser(subparsers) -> None:
         aliases=["neurotransmitterfingerprinting"],
         help="Relate lesions to reference-map sets (focal/structural/functional lenses)",
         description=(
-            "Lesion Fingerprinting Analysis\n\n"
-            "Relates a lesion to named reference-map sets (bundled neurotransmitter\n"
-            "PET collection, custom NIfTI directories, or ROI tables painted onto a\n"
-            "parcellation) through up to three lenses: focal overlap, structural\n"
-            "streamline endpoints, and functional temporal regression against a\n"
-            "normative connectome.\n\n"
-            "Reference-map sets and their per-lens products must be prepared first\n"
-            "with 'lacuna prepare ntf'.\n\n"
+            "Neurotransmitter Fingerprinting Analysis\n\n"
+            "Relates a lesion to the neurotransmitter reference-map set prepared\n"
+            "under --refmaps-dir through up to three lenses: focal overlap,\n"
+            "structural streamline endpoints, and functional temporal regression\n"
+            "against a normative connectome.\n\n"
+            "The reference-map set and its per-lens products must be prepared first\n"
+            "with 'lacuna prepare ntf'. This command scores whatever set is present\n"
+            "under --refmaps-dir; prepare the neurotransmitter set into its own\n"
+            "directory (one set per --refmaps-dir).\n\n"
             "Note: the three lenses agree on fingerprint SHAPE (which targets rank\n"
             "high/low for a given lesion) but their MAGNITUDES are not comparable --\n"
             "structural shrinks as streamline count grows while functional grows with\n"
@@ -811,8 +812,7 @@ def _build_ntf_parser(subparsers) -> None:
             "lenses in downstream models.\n\n"
             "Examples:\n"
             "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps\n"
-            "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps \\\n"
-            "      --reference-maps nt --lenses focal\n"
+            "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps --lenses focal\n"
             "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps \\\n"
             "      --lenses structural --tractogram-path /path/to/tractogram.tck"
         ),
@@ -847,13 +847,6 @@ def _build_ntf_parser(subparsers) -> None:
         required=True,
         metavar="PATH",
         help="A 'lacuna prepare ntf' output directory (contains sets/<name>/).",
-    )
-    g_ntf.add_argument(
-        "--reference-maps",
-        nargs="+",
-        type=str,
-        metavar="SET",
-        help="Reference-map set names to score (default: all prepared sets).",
     )
     g_ntf.add_argument(
         "--lenses",

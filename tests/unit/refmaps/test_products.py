@@ -586,6 +586,48 @@ class TestStructuralProduct:
         )
 
 
+class TestProgressReporting:
+    """Both prepare-time passes are long enough that they must report
+    progress; the bars themselves are TTY-gated (see
+    tests/unit/test_progress_reporting.py), so the wiring is asserted by
+    spying on the shared helper."""
+
+    def _spy(self, monkeypatch):
+        import lacuna.refmaps.products as products_mod
+
+        seen: list[dict] = []
+        original = products_mod.progress_bar
+
+        def spy(iterable, **kwargs):
+            seen.append(kwargs)
+            return original(iterable, **kwargs)
+
+        monkeypatch.setattr(products_mod, "progress_bar", spy)
+        return seen
+
+    def test_functional_build_reports_over_connectome_batches(
+        self, fake_connectome, small_refset, tmp_path, monkeypatch
+    ):
+        seen = self._spy(monkeypatch)
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        batch_bars = [k for k in seen if k["unit"] == "batch"]
+        assert batch_bars, seen
+        assert batch_bars[0]["total"] == len(list_connectome_batch_files(fake_connectome))
+        assert small_refset.name in batch_bars[0]["desc"]
+
+    def test_structural_build_reports_over_targets(
+        self, small_refset, tiny_tck, tmp_path, monkeypatch
+    ):
+        seen = self._spy(monkeypatch)
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        target_bars = [k for k in seen if k["unit"] == "target"]
+        assert target_bars, seen
+        assert target_bars[0]["total"] == len(small_refset.targets)
+        assert small_refset.name in target_bars[0]["desc"]
+
+
 class TestListSets:
     def test_no_sets_dir_returns_empty(self, tmp_path):
         assert list_sets(tmp_path) == []

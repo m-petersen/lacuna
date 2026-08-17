@@ -996,6 +996,61 @@ class TestCohortFunctionalLens:
 # ----------------------------------------------------------------------
 
 
+class TestCohortProgressReporting:
+    """A cohort run is long enough (one connectome pass, one tractogram
+    intersection per lesion) that it must report progress. The bars are
+    TTY-gated, so the wiring is asserted by spying on the shared helper."""
+
+    def _spy(self, monkeypatch):
+        import lacuna.analysis.fingerprint as fingerprint_mod
+
+        seen: list[dict] = []
+        original = fingerprint_mod.progress_bar
+
+        def spy(iterable, **kwargs):
+            seen.append(kwargs)
+            return original(iterable, **kwargs)
+
+        monkeypatch.setattr(fingerprint_mod, "progress_bar", spy)
+        return seen
+
+    def test_reports_over_subjects_and_connectome_batches(
+        self, tmp_path, planted_connectome, monkeypatch
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        root = tmp_path / "refmaps"
+        save_set(refset, root / "sets" / refset.name)
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
+
+        subjects = _cohort_subjects()
+        seen = self._spy(monkeypatch)
+        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
+        analysis.run_batch(subjects)
+
+        units = [k["unit"] for k in seen]
+        assert "batch" in units, seen
+        assert "lesion" in units, seen
+        lesion_bars = [k for k in seen if k["unit"] == "lesion"]
+        assert all(k["total"] == len(subjects) for k in lesion_bars)
+
+    def test_reports_over_lesions_for_the_structural_lens(
+        self, refmaps_dir, small_refset, tiny_tck, monkeypatch
+    ):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        seen = self._spy(monkeypatch)
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+        )
+        analysis.run_batch([_lesion_subject()])
+
+        descs = [k["desc"] for k in seen if k["unit"] == "lesion"]
+        assert any("intersection" in d for d in descs), descs
+
+
 class TestLensAutoSelection:
     def test_focal_only_without_products(self, refmaps_dir):
         from lacuna.analysis.fingerprint import Fingerprint

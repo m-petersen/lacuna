@@ -425,7 +425,7 @@ class TestBuildReports:
         html = (root / "reports" / "sub-01_report.html").read_text()
         assert '<details class="roi-fold">' in html
         assert "<details open" not in html  # collapsed by default
-        assert "<summary>testatlas — 20 regions</summary>" in html
+        assert "<summary>testatlas — 20 elements</summary>" in html
         assert html.count("<tr><td>region") == 20  # ALL rows, no truncation
         assert "showing top" not in html
         assert 'class="parcel-table-wrap"' in html  # scroll container
@@ -448,7 +448,7 @@ class TestBuildReports:
         )
         build_reports(root, bundle=True)
         html = (root / "reports" / "sub-01_report.bundle.html").read_text()
-        assert "<summary>testatlas — 20 regions</summary>" in html
+        assert "<summary>testatlas — 20 elements</summary>" in html
         assert html.count("<tr><td>region") == 20
         assert 'href="../sub-01' not in html  # self-contained: no file link
 
@@ -741,7 +741,7 @@ class TestGroupReports:
         pd.DataFrame(
             {
                 "index": range(len(regions)),
-                "region": regions,
+                "element": regions,
                 "Zstat_t1": [1.0, float("nan")],
                 "fwe_pvalue_t1": [0.9, 0.5],
             }

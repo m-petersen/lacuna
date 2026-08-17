@@ -64,7 +64,7 @@ def write_parcelstats(path, seed=0, regions=None):
     rng = np.random.default_rng(seed)
     regions = REGIONS if regions is None else regions
     path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame({"region": regions, "value": rng.random(len(regions))}).to_csv(
+    pd.DataFrame({"element": regions, "value": rng.random(len(regions))}).to_csv(
         path, sep="\t", index=False
     )
     return path
@@ -117,7 +117,7 @@ def stats_scaffold(derivatives):
     pd.DataFrame(
         {
             "index": range(len(REGIONS)),
-            "region": REGIONS,
+            "element": REGIONS,
             "Zstat_t1": [1.0, 2.0, 3.0],
             "fwe_pvalue_t1": [0.9, 0.04, 0.5],
         }

@@ -257,7 +257,7 @@ class TestParcelDataExportContract:
         )
 
         df = pd.read_csv(output_path, sep="\t")
-        assert "region" in df.columns or "Region" in df.columns
+        assert "element" in df.columns
         assert "value" in df.columns or "Value" in df.columns
 
 

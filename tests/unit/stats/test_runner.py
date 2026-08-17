@@ -16,7 +16,7 @@ from lacuna.utils.mrtrix import MRtrixError
 def fake_scaffold(tmp_path):
     """Minimal vectorstats scaffold with provenance."""
     (tmp_path / "results").mkdir()
-    pd.DataFrame({"index": [0, 1, 2], "region": ["a", "b", "c"]}).to_csv(
+    pd.DataFrame({"index": [0, 1, 2], "element": ["a", "b", "c"]}).to_csv(
         tmp_path / "elements.tsv", sep="\t", index=False
     )
     (tmp_path / "provenance.json").write_text(
@@ -162,7 +162,7 @@ class TestAnnotateVectorstatsResults:
         self._write_result(fake_scaffold, "abs_effect_t1.csv", [0.1, 0.2, 0.3])
         out = annotate_vectorstats_results(fake_scaffold)
         df = pd.read_csv(out, sep="\t")
-        assert list(df["region"]) == ["a", "b", "c"]
+        assert list(df["element"]) == ["a", "b", "c"]
         assert "Zstat_t1" in df.columns
         assert "abs_effect_t1" in df.columns
 

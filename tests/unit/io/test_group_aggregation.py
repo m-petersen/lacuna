@@ -104,7 +104,7 @@ class TestAggregateParcelstats:
             )
             df = pd.DataFrame(
                 {
-                    "region": ["Region_A", "Region_B", "Region_C"],
+                    "element": ["Region_A", "Region_B", "Region_C"],
                     "value": [0.1 * int(sub_id), 0.2 * int(sub_id), 0.3 * int(sub_id)],
                 }
             )
@@ -135,7 +135,7 @@ class TestAggregateParcelstats:
         # Should have participant_id column
         assert "participant_id" in df.columns
 
-        # Should have region columns
+        # Should have element columns
         assert "Region_A" in df.columns
         assert "Region_B" in df.columns
         assert "Region_C" in df.columns
@@ -209,7 +209,7 @@ class TestAggregateParcelstats:
         # Create two different parcelstats types
         for output_type in ["method-fnm_desc-rmap", "method-snm_desc-disconnectionpct"]:
             tsv_path = sub_dir / f"sub-001_ses-01_label-lesion_{output_type}_parcelstats.tsv"
-            df = pd.DataFrame({"region": ["A", "B"], "value": [0.1, 0.2]})
+            df = pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]})
             df.to_csv(tsv_path, sep="\t", index=False)
 
         result = aggregate_parcelstats(derivatives_dir, progress=False)
@@ -249,7 +249,7 @@ class TestAggregateParcelstatsIntegration:
             )
             df = pd.DataFrame(
                 {
-                    "region": [f"Region_{i}" for i in range(10)],
+                    "element": [f"Region_{i}" for i in range(10)],
                     "value": [0.1 * (i + 1) for i in range(10)],
                 }
             )
@@ -262,7 +262,7 @@ class TestAggregateParcelstatsIntegration:
             )
             df = pd.DataFrame(
                 {
-                    "region": [f"Region_{i}" for i in range(10)],
+                    "element": [f"Region_{i}" for i in range(10)],
                     "value": [1.0 * (i + 1) for i in range(10)],
                 }
             )
@@ -331,7 +331,7 @@ class TestAggregateGroupingBehavior:
                 sub_dir
                 / f"sub-{sub_id}_ses-01_label-lesion_method-fd_atlas-jhu_desc-damagepct_parcelstats.tsv"
             )
-            df = pd.DataFrame({"region": ["A", "B"], "value": [0.1, 0.2]})
+            df = pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]})
             df.to_csv(tsv_path, sep="\t", index=False)
 
         result = aggregate_parcelstats(derivatives_dir, progress=False)
@@ -353,7 +353,7 @@ class TestAggregateGroupingBehavior:
             tsv_path = (
                 sub_dir / f"sub-{sub_id}_ses-01_label-{label}_method-fd_atlas-jhu_parcelstats.tsv"
             )
-            df = pd.DataFrame({"region": ["A"], "value": [0.5]})
+            df = pd.DataFrame({"element": ["A"], "value": [0.5]})
             df.to_csv(tsv_path, sep="\t", index=False)
 
         result = aggregate_parcelstats(derivatives_dir, progress=False)
@@ -376,7 +376,7 @@ class TestAggregateGroupingBehavior:
                 sub_dir
                 / f"sub-{sub_id}_ses-{ses_id}_label-lesion_method-fd_atlas-jhu_parcelstats.tsv"
             )
-            df = pd.DataFrame({"region": ["A"], "value": [0.5]})
+            df = pd.DataFrame({"element": ["A"], "value": [0.5]})
             df.to_csv(tsv_path, sep="\t", index=False)
 
         result = aggregate_parcelstats(derivatives_dir, progress=False)
@@ -394,7 +394,7 @@ class TestAggregateGroupingBehavior:
         sub_dir.mkdir(parents=True)
 
         tsv_path = sub_dir / "sub-001_ses-01_label-acuteinfarct_method-fd_atlas-jhu_parcelstats.tsv"
-        df = pd.DataFrame({"region": ["A"], "value": [0.5]})
+        df = pd.DataFrame({"element": ["A"], "value": [0.5]})
         df.to_csv(tsv_path, sep="\t", index=False)
 
         result = aggregate_parcelstats(derivatives_dir, progress=False)
@@ -412,7 +412,7 @@ class TestAggregateGroupingBehavior:
         sub_dir = derivatives_dir / "sub-001" / "ses-01" / "anat"
         sub_dir.mkdir(parents=True)
         tsv_path = sub_dir / "sub-001_ses-01_label-lesion_method-fd_parcelstats.tsv"
-        df = pd.DataFrame({"region": ["A"], "value": [0.1]})
+        df = pd.DataFrame({"element": ["A"], "value": [0.1]})
         df.to_csv(tsv_path, sep="\t", index=False)
 
         aggregate_parcelstats(derivatives_dir, progress=False)
@@ -433,7 +433,7 @@ class TestAggregateAnalysisFilter:
         for sub_id in ["001", "002"]:
             sub_dir = derivatives_dir / f"sub-{sub_id}" / "ses-01" / "anat"
             sub_dir.mkdir(parents=True)
-            df = pd.DataFrame({"region": ["A", "B"], "value": [0.1, 0.2]})
+            df = pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]})
 
             for fname in [
                 f"sub-{sub_id}_ses-01_label-lesion_method-fnm_atlas-schaefer_desc-rmap_parcelstats.tsv",

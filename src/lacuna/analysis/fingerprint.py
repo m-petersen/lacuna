@@ -67,6 +67,7 @@ from lacuna.refmaps.products import (
     subject_key,
 )
 from lacuna.refmaps.store import load_set
+from lacuna.utils.progress import progress_bar
 
 if TYPE_CHECKING:
     import nibabel as nib
@@ -414,7 +415,13 @@ class Fingerprint(BaseAnalysis):
             # Sequential, in this one process: the first lesion pays the
             # tractogram load + voxelization and the rest hit the cache.
             intersecting_ids = [
-                self._intersecting_streamline_ids(prepared.mask_img) for prepared in prepared_list
+                self._intersecting_streamline_ids(prepared.mask_img)
+                for prepared in progress_bar(
+                    prepared_list,
+                    desc="ntf: streamline intersection",
+                    unit="lesion",
+                    total=len(prepared_list),
+                )
             ]
 
         functional_sets = self._functional_sets
@@ -426,7 +433,13 @@ class Fingerprint(BaseAnalysis):
             functional_stats = [{} for _ in prepared_list]
 
         results: list[SubjectData] = []
-        for i, prepared in enumerate(prepared_list):
+        assembly_iter = progress_bar(
+            list(enumerate(prepared_list)),
+            desc="ntf: fingerprints",
+            unit="lesion",
+            total=len(prepared_list),
+        )
+        for i, prepared in assembly_iter:
             results_dict = self._assemble_results(
                 prepared, intersecting_ids[i], functional_stats[i]
             )
@@ -856,7 +869,13 @@ class Fingerprint(BaseAnalysis):
             from lacuna.refmaps.products import read_batch_timeseries
 
             position = 0
-            for batch_file in batch_files:
+            batch_iter = progress_bar(
+                batch_files,
+                desc=f"ntf: connectome batches ({n_lesions} lesion(s))",
+                unit="batch",
+                total=len(batch_files),
+            )
+            for batch_file in batch_iter:
                 batch_ts = read_batch_timeseries(batch_file)
                 n_in_batch = int(batch_ts.shape[0])
                 n_timepoints = int(batch_ts.shape[1])

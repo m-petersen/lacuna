@@ -280,7 +280,7 @@ class TestOutputsExist:
             p.name for p in (ntf_pipeline["output_dir"] / sub / "anat").iterdir()
         )
         df = pd.read_csv(path, sep="\t")
-        assert set(df["region"]) == set(TARGETS)
+        assert set(df["element"]) == set(TARGETS)
         assert np.isfinite(df["value"]).all()
         if lens == "functional":
             for col in ("t", "z", "p"):
@@ -298,14 +298,18 @@ class TestOutputsExist:
 class TestPlantedAssociation:
     def test_focal_lens_recovers_target_a_association(self, ntf_pipeline):
         output_dir = ntf_pipeline["output_dir"]
-        a = pd.read_csv(_tsv_path(output_dir, "sub-01", "focal"), sep="\t").set_index("region")
-        b = pd.read_csv(_tsv_path(output_dir, "sub-02", "focal"), sep="\t").set_index("region")
+        a = pd.read_csv(_tsv_path(output_dir, "sub-01", "focal"), sep="\t").set_index("element")
+        b = pd.read_csv(_tsv_path(output_dir, "sub-02", "focal"), sep="\t").set_index("element")
         assert a.loc["TA", "value"] > b.loc["TA", "value"]
 
     def test_functional_lens_recovers_target_a_association(self, ntf_pipeline):
         output_dir = ntf_pipeline["output_dir"]
-        a = pd.read_csv(_tsv_path(output_dir, "sub-01", "functional"), sep="\t").set_index("region")
-        b = pd.read_csv(_tsv_path(output_dir, "sub-02", "functional"), sep="\t").set_index("region")
+        a = pd.read_csv(_tsv_path(output_dir, "sub-01", "functional"), sep="\t").set_index(
+            "element"
+        )
+        b = pd.read_csv(_tsv_path(output_dir, "sub-02", "functional"), sep="\t").set_index(
+            "element"
+        )
         assert a.loc["TA", "value"] > b.loc["TA", "value"]
 
 

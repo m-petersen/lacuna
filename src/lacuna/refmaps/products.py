@@ -91,6 +91,7 @@ from lacuna.assets.connectomes.functional_io import (
 )
 from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.utils.progress import progress_bar
 
 logger = logging.getLogger(__name__)
 
@@ -702,7 +703,14 @@ def build_functional_product(
         )
 
     subject_keys: list[str] = []
-    for batch_idx, bf in enumerate(batch_files):
+    set_label = ", ".join(s.name for s in sets)
+    batch_iter = progress_bar(
+        batch_files,
+        desc=f"Stage-1 timeseries [{set_label}]",
+        unit="batch",
+        total=len(batch_files),
+    )
+    for batch_idx, bf in enumerate(batch_iter):
         if verbose:
             logger.info(
                 "Reading connectome batch %d/%d: %s", batch_idx + 1, len(batch_files), bf.name
@@ -902,7 +910,13 @@ def build_structural_product(
 
         n_targets = len(refset.targets)
         endpoint_values = np.zeros((n_streamlines, n_targets), dtype=np.float32)
-        for t_idx, target in enumerate(refset.targets):
+        target_iter = progress_bar(
+            list(enumerate(refset.targets)),
+            desc=f"Endpoint values [{refset.name}]",
+            unit="target",
+            total=n_targets,
+        )
+        for t_idx, target in target_iter:
             data = np.asarray(refset.get_map(target).dataobj)
             val_start = data[starts_vox[:, 0], starts_vox[:, 1], starts_vox[:, 2]]
             val_end = data[ends_vox[:, 0], ends_vox[:, 1], ends_vox[:, 2]]

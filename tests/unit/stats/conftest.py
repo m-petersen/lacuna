@@ -23,7 +23,7 @@ def write_parcelstats(path, seed=0, regions=None):
     rng = np.random.default_rng(seed)
     regions = REGIONS if regions is None else regions
     path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame({"region": regions, "value": rng.random(len(regions))}).to_csv(
+    pd.DataFrame({"element": regions, "value": rng.random(len(regions))}).to_csv(
         path, sep="\t", index=False
     )
     return path

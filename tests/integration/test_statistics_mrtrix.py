@@ -33,7 +33,7 @@ def _make_derivatives(root, rng):
         nib.save(img, anat / f"{sub}_space-MNI152NLin6Asym_method-fnm_desc-tmap_statmap.nii.gz")
         values = rng.random(6)
         values[2] = 5.0 * group + 0.1 * rng.random()
-        pd.DataFrame({"region": [f"r{j}" for j in range(6)], "value": values}).to_csv(
+        pd.DataFrame({"element": [f"r{j}" for j in range(6)], "value": values}).to_csv(
             anat / f"{sub}_atlas-testatlas_method-fd_parcelstats.tsv", sep="\t", index=False
         )
 
@@ -84,7 +84,7 @@ def test_vectorstats_end_to_end(stats_inputs):
     annotated = out / "results" / "annotated.tsv"
     assert annotated.is_file()
     df = pd.read_csv(annotated, sep="\t")
-    assert list(df["region"])[:2] == ["r0", "r1"]
+    assert list(df["element"])[:2] == ["r0", "r1"]
     pcols = [c for c in df.columns if "pvalue" in c]
     assert pcols
     for c in pcols:
@@ -95,10 +95,10 @@ def test_vectorstats_end_to_end(stats_inputs):
     # effect in r2 (contrast t1 = +group) must read significant, and
     # null elements must not sit near p ~ 0 en masse
     assert "uncorrected_pvalue_t1" in df.columns
-    r2 = df[df["region"] == "r2"].iloc[0]
+    r2 = df[df["element"] == "r2"].iloc[0]
     assert r2["uncorrected_pvalue_t1"] < 0.05
     assert r2["fwe_pvalue_t1"] < 0.05
-    null_p = df[df["region"] != "r2"]["uncorrected_pvalue_t1"]
+    null_p = df[df["element"] != "r2"]["uncorrected_pvalue_t1"]
     assert (null_p > 0.05).all()
 
 

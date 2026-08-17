@@ -573,19 +573,23 @@ def export_parcel_data(
     if tsv_path.exists() and not overwrite:
         raise FileExistsError(f"File exists: {tsv_path}. Use overwrite=True.")
 
-    # Create DataFrame
-    df = pd.DataFrame([{"region": k, "value": v} for k, v in parcel_data.data.items()])
+    # Create DataFrame. The label column is 'element', not 'region': the rows
+    # of a ParcelData are atlas parcels for fd/afnm/snm but reference-map
+    # targets (a receptor, a gene, a microstructural measure) for ntf, and
+    # 'element' is the name MRtrix's vectorstats -- the consumer of these
+    # files in `lacuna statistics` -- gives a row of a value vector.
+    df = pd.DataFrame([{"element": k, "value": v} for k, v in parcel_data.data.items()])
 
     # Fingerprint functional-lens extras: per-target t/z/p dicts, added as
-    # extra columns alongside the required region/value pair. Statistics
+    # extra columns alongside the required element/value pair. Statistics
     # (vectorstats) and the report's parcel-table loader only read
-    # region/value and tolerate/ignore extra columns.
+    # element/value and tolerate/ignore extra columns.
     metadata = parcel_data.metadata or {}
     if "set" in metadata and "lens" in metadata:
         for extra_col in ("t", "z", "p"):
             extra = metadata.get(extra_col)
             if isinstance(extra, dict) and set(extra) >= set(parcel_data.data):
-                df[extra_col] = df["region"].map(extra)
+                df[extra_col] = df["element"].map(extra)
 
     # Save TSV
     df.to_csv(tsv_path, sep="\t", index=False)
@@ -1337,7 +1341,8 @@ def aggregate_parcelstats(
 
     Scans a BIDS derivatives directory for parcelstats TSV files and combines
     them into single TSV files per output type, with each row representing a
-    subject and each column representing a brain region.
+    subject and each column representing one element of the subject vector
+    (a brain region for fd/fnm/snm/afnm, a reference-map target for ntf).
 
     This is the "group" analysis level, similar to fMRIprep's group analysis.
 
@@ -1384,7 +1389,7 @@ def aggregate_parcelstats(
     - First column: participant_id (e.g., sub-001)
     - Second column: session_id (if present, e.g., ses-01)
     - Third column: label (if present, e.g., acuteinfarct)
-    - Remaining columns: brain region names with their values
+    - Remaining columns: element names (parcels/targets) with their values
 
     This enables direct loading into statistical analysis tools.
     """
@@ -1524,9 +1529,9 @@ def aggregate_parcelstats(
             try:
                 df = pd.read_csv(tsv_file, sep="\t")
 
-                # Pivot the data: region -> value becomes columns
-                if "region" in df.columns and "value" in df.columns:
-                    # Create a row dict with metadata + region values
+                # Pivot the data: element -> value becomes columns
+                if "element" in df.columns and "value" in df.columns:
+                    # Create a row dict with metadata + per-element values
                     row_data = {
                         "participant_id": entities.get("sub", "unknown"),
                     }
@@ -1535,14 +1540,14 @@ def aggregate_parcelstats(
                     if "label" in entities:
                         row_data["label"] = entities["label"]
 
-                    # Add all region values as columns
-                    for _, region_row in df.iterrows():
-                        region_name = region_row["region"]
-                        row_data[region_name] = region_row["value"]
+                    # Add all element values as columns
+                    for _, element_row in df.iterrows():
+                        element_name = element_row["element"]
+                        row_data[element_name] = element_row["value"]
 
                     rows.append(row_data)
                 else:
-                    skipped_files.append(f"{tsv_file.name} (missing 'region'/'value' columns)")
+                    skipped_files.append(f"{tsv_file.name} (missing 'element'/'value' columns)")
             except Exception as e:
                 warnings.warn(f"Failed to read {tsv_file}: {e}", stacklevel=2)
                 continue
@@ -1553,7 +1558,7 @@ def aggregate_parcelstats(
                 warnings.warn(
                     f"No valid data for '{output_type}': "
                     f"{len(skipped_files)} file(s) skipped due to incompatible format. "
-                    f"Files need 'region' and 'value' columns.",
+                    f"Files need 'element' and 'value' columns.",
                     stacklevel=2,
                 )
             else:
@@ -1590,13 +1595,13 @@ def aggregate_parcelstats(
         if "label" in group_df.columns:
             sidecar["Columns"]["label"] = "Mask label (e.g., lesion type)"
 
-        # Add region columns description
-        region_cols = [
+        # Add element columns description
+        element_cols = [
             c for c in group_df.columns if c not in ["participant_id", "session_id", "label"]
         ]
-        if region_cols:
-            sidecar["Columns"]["<region_name>"] = "Value for each brain region"
-            sidecar["NumberOfRegions"] = len(region_cols)
+        if element_cols:
+            sidecar["Columns"]["<element_name>"] = "Value for each element (parcel/target)"
+            sidecar["NumberOfElements"] = len(element_cols)
 
         with open(sidecar_path, "w") as f:
             json.dump(sidecar, f, indent=2)

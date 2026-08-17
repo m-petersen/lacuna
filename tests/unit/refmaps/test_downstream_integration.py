@@ -36,7 +36,7 @@ def write_fingerprint(path, regions=None, values=None, seed=0, extra_cols=None):
     rng = np.random.default_rng(seed)
     values = rng.normal(size=len(regions)) if values is None else values
     path.parent.mkdir(parents=True, exist_ok=True)
-    df = pd.DataFrame({"region": regions, "value": values})
+    df = pd.DataFrame({"element": regions, "value": values})
     if extra_cols:
         for col, vals in extra_cols.items():
             df[col] = vals
@@ -150,8 +150,8 @@ class TestReportBuild:
         build_reports(ntf_derivatives)
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
         assert '<details class="roi-fold">' in html
-        assert "<summary>gsp1000 — focal — 3 regions</summary>" in html
-        assert "<summary>gsp1000 — functional — 3 regions</summary>" in html
+        assert "<summary>gsp1000 — focal — 3 elements</summary>" in html
+        assert "<summary>gsp1000 — functional — 3 elements</summary>" in html
         assert 'class="parcel-table-wrap"' in html
 
     def test_ntf_table_uses_stat_semantic_signed_sort(self, tmp_path):
@@ -259,7 +259,7 @@ class TestCollect:
             write_fingerprint(
                 anat / f"{sub}_label-lesion_method-ntf_refmap-gsp1000_lens-focal_fingerprint.tsv"
             )
-            pd.DataFrame({"region": ["A"], "value": [0.5]}).to_csv(
+            pd.DataFrame({"element": ["A"], "value": [0.5]}).to_csv(
                 anat / f"{sub}_label-lesion_method-fd_atlas-jhu_parcelstats.tsv",
                 sep="\t",
                 index=False,

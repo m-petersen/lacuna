@@ -84,9 +84,6 @@ class TestParser:
                 "/tmp/out",
                 "--refmaps-dir",
                 "/tmp/refmaps",
-                "--reference-maps",
-                "nt",
-                "custom",
                 "--lenses",
                 "focal",
                 "structural",
@@ -104,7 +101,6 @@ class TestParser:
         )
         assert args.analysis == "ntf"
         assert str(args.refmaps_dir) == "/tmp/refmaps"
-        assert args.reference_maps == ["nt", "custom"]
         assert args.lenses == ["focal", "structural"]
         assert str(args.connectome_path) == "/tmp/connectome.h5"
         assert str(args.tractogram_path) == "/tmp/tracto.tck"
@@ -147,6 +143,31 @@ class TestParser:
         )
         assert args.analysis == "neurotransmitterfingerprinting"
 
+    def test_reference_maps_is_not_a_run_option(self):
+        """`lacuna run ntf` is the neurotransmitter target: it scores whatever
+        set is under --refmaps-dir and exposes no set selection (the generic
+        engine still accepts `sets=[...]`; the CLI does not)."""
+        from lacuna.cli.parser import build_parser
+
+        parser = build_parser()
+        args = parser.parse_args(
+            ["run", "ntf", "/tmp/in", "/tmp/out", "--refmaps-dir", "/tmp/refmaps"]
+        )
+        assert not hasattr(args, "reference_maps")
+        with pytest.raises(SystemExit):
+            parser.parse_args(
+                [
+                    "run",
+                    "ntf",
+                    "/tmp/in",
+                    "/tmp/out",
+                    "--refmaps-dir",
+                    "/tmp/refmaps",
+                    "--reference-maps",
+                    "nt",
+                ]
+            )
+
     def test_optional_args_default_none(self):
         from lacuna.cli.parser import build_parser
 
@@ -154,7 +175,6 @@ class TestParser:
         args = parser.parse_args(
             ["run", "ntf", "/tmp/in", "/tmp/out", "--refmaps-dir", "/tmp/refmaps"]
         )
-        assert args.reference_maps is None
         assert args.lenses is None
         assert args.connectome_path is None
         assert args.tractogram_path is None
@@ -184,16 +204,15 @@ class TestRunConfigWiring:
                 str(tmp_path),
                 "--refmaps-dir",
                 str(refmaps),
-                "--reference-maps",
-                "nt",
                 "--lenses",
                 "focal",
             ]
         )
         config = RunConfig.from_args(args)
         assert config.analysis_options["refmaps_dir"] == refmaps
-        assert config.analysis_options["sets"] == ["nt"]
         assert config.analysis_options["lenses"] == ["focal"]
+        # No set selection is wired from this CLI target.
+        assert "sets" not in config.analysis_options
         # Must NOT be routed through the FNM/SNM connectome-registration path.
         assert "_connectome_path" not in config.analysis_options
 
@@ -225,6 +244,57 @@ class TestRunConfigWiring:
         assert "_connectome_path" not in config.analysis_options
         assert "sets" not in config.analysis_options
         assert "lenses" not in config.analysis_options
+
+
+class TestSingleSetRequirement:
+    """`lacuna run ntf` has no set selection, so an ambiguous --refmaps-dir
+    (more than one prepared set) must fail with the names listed rather than
+    silently fingerprinting whichever set happens to be there."""
+
+    def test_two_prepared_sets_error_lists_them(self, bids_root, refmaps_dir, tmp_path, caplog):
+        import logging
+
+        from lacuna.cli.main import main
+
+        save_set(_make_refset("expression"), refmaps_dir / "sets" / "expression")
+
+        with caplog.at_level(logging.ERROR):
+            result = main(
+                [
+                    "run",
+                    "ntf",
+                    str(bids_root),
+                    str(tmp_path / "output"),
+                    "--refmaps-dir",
+                    str(refmaps_dir),
+                    "--mask-space",
+                    SPACE,
+                    "--lenses",
+                    "focal",
+                ]
+            )
+        assert result != 0
+        assert "expression" in caplog.text and "testset" in caplog.text
+        assert "prepare ntf" in caplog.text
+
+    def test_single_prepared_set_runs(self, bids_root, refmaps_dir, tmp_path):
+        from lacuna.cli.main import main
+
+        result = main(
+            [
+                "run",
+                "ntf",
+                str(bids_root),
+                str(tmp_path / "output"),
+                "--refmaps-dir",
+                str(refmaps_dir),
+                "--mask-space",
+                SPACE,
+                "--lenses",
+                "focal",
+            ]
+        )
+        assert result == 0
 
 
 # ----------------------------------------------------------------------
@@ -263,8 +333,8 @@ class TestEndToEndExport:
         assert expected.exists(), sorted(p.name for p in output_dir.rglob("*"))
 
         df = pd.read_csv(expected, sep="\t")
-        assert list(df.columns[:2]) == ["region", "value"]
-        assert set(df["region"]) == {"A", "B"}
+        assert list(df.columns[:2]) == ["element", "value"]
+        assert set(df["element"]) == {"A", "B"}
         assert df["value"].map(lambda v: np.isfinite(v)).all()
 
         sidecar = expected.with_suffix(".json")
@@ -332,7 +402,7 @@ class TestFunctionalExtraColumns:
     def test_functional_extras_added_as_columns(self, tmp_path):
         """Each extra dict's key order is deliberately shuffled relative to
         `data` (and to each other), so a positional zip instead of a
-        region-keyed lookup would misalign values and fail this test."""
+        element-keyed lookup would misalign values and fail this test."""
         from lacuna.core.data_types import ParcelData
         from lacuna.io.bids import export_parcel_data
 
@@ -358,16 +428,16 @@ class TestFunctionalExtraColumns:
             desc="method-ntf_refmap-testset_lens-functional_desc-temporal_fingerprint",
         )
         df = pd.read_csv(tsv_path, sep="\t")
-        assert list(df.columns) == ["region", "value", "t", "z", "p"]
-        assert df.loc[df["region"] == "A", "t"].item() == pytest.approx(2.1)
-        assert df.loc[df["region"] == "A", "z"].item() == pytest.approx(2.0)
-        assert df.loc[df["region"] == "A", "p"].item() == pytest.approx(0.03)
-        assert df.loc[df["region"] == "B", "t"].item() == pytest.approx(-1.0)
-        assert df.loc[df["region"] == "B", "z"].item() == pytest.approx(-0.9)
-        assert df.loc[df["region"] == "B", "p"].item() == pytest.approx(0.4)
-        assert df.loc[df["region"] == "C", "t"].item() == pytest.approx(9.9)
-        assert df.loc[df["region"] == "C", "z"].item() == pytest.approx(8.8)
-        assert df.loc[df["region"] == "C", "p"].item() == pytest.approx(0.5)
+        assert list(df.columns) == ["element", "value", "t", "z", "p"]
+        assert df.loc[df["element"] == "A", "t"].item() == pytest.approx(2.1)
+        assert df.loc[df["element"] == "A", "z"].item() == pytest.approx(2.0)
+        assert df.loc[df["element"] == "A", "p"].item() == pytest.approx(0.03)
+        assert df.loc[df["element"] == "B", "t"].item() == pytest.approx(-1.0)
+        assert df.loc[df["element"] == "B", "z"].item() == pytest.approx(-0.9)
+        assert df.loc[df["element"] == "B", "p"].item() == pytest.approx(0.4)
+        assert df.loc[df["element"] == "C", "t"].item() == pytest.approx(9.9)
+        assert df.loc[df["element"] == "C", "z"].item() == pytest.approx(8.8)
+        assert df.loc[df["element"] == "C", "p"].item() == pytest.approx(0.5)
 
     def test_focal_result_has_no_extra_columns(self, tmp_path):
         from lacuna.core.data_types import ParcelData
@@ -382,7 +452,7 @@ class TestFunctionalExtraColumns:
         )
         tsv_path = export_parcel_data(result, tmp_path, subject_id="sub-01", desc="ntf-focal")
         df = pd.read_csv(tsv_path, sep="\t")
-        assert list(df.columns) == ["region", "value"]
+        assert list(df.columns) == ["element", "value"]
 
     def test_non_fingerprint_result_unaffected_by_extras_logic(self, tmp_path):
         """A ParcelData without set/lens metadata (e.g. FocalDamage output)
@@ -397,7 +467,7 @@ class TestFunctionalExtraColumns:
         )
         tsv_path = export_parcel_data(result, tmp_path, subject_id="sub-01", desc="fd-desc")
         df = pd.read_csv(tsv_path, sep="\t")
-        assert list(df.columns) == ["region", "value"]
+        assert list(df.columns) == ["element", "value"]
 
 
 # ----------------------------------------------------------------------

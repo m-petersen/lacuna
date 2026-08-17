@@ -212,14 +212,19 @@ lacuna run snm /bids /output \
 
 ---
 
-## `lacuna run ntf` — Lesion Fingerprinting
+## `lacuna run ntf` — Neurotransmitter Fingerprinting
 
-Relates a lesion to named reference-map sets (bundled neurotransmitter PET collection,
-custom NIfTI directories, or ROI tables painted onto a parcellation) through up to
+Relates a lesion to the reference-map set prepared under `--refmaps-dir` through up to
 three lenses: focal overlap, structural streamline endpoints, and functional temporal
-regression against a normative connectome. Reference-map sets and their per-lens
-products must be prepared first with
-[`lacuna prepare ntf`](04-prepare.md#lacuna-prepare-ntf).
+regression against a normative connectome. The set and its per-lens products must be
+prepared first with [`lacuna prepare ntf`](04-prepare.md#lacuna-prepare-ntf).
+
+!!! note "One set per `--refmaps-dir`"
+    This command is the neurotransmitter target and exposes no set selection: it scores
+    whatever set is present under `--refmaps-dir`. If that directory holds more than one
+    prepared set, the run stops and lists them — prepare the neurotransmitter set into
+    its own output directory (the underlying engine is generic and can score several
+    sets, but that is not exposed on this CLI target).
 
 !!! warning "Cross-lens magnitude is not comparable"
     The three lenses agree on fingerprint *shape* (which targets rank high/low for a
@@ -234,8 +239,7 @@ products must be prepared first with
 
 | Option | Description |
 |--------|-------------|
-| `--refmaps-dir PATH` | **(required)** A `lacuna prepare ntf` output directory (contains `sets/<name>/`). |
-| `--reference-maps SET [...]` | Reference-map set names to score (default: all prepared sets). |
+| `--refmaps-dir PATH` | **(required)** A `lacuna prepare ntf` output directory (contains `sets/<name>/`). Must hold exactly one prepared set. |
 | `--lenses LENS [...]` | Lenses to compute (`focal`, `structural`, `functional`). Default: auto-select per set from the products available under `--refmaps-dir`. |
 | `--connectome-path PATH` | HDF5 connectome (file or batch directory) for the functional lens. Must be the same connectome the functional product was prepared from. |
 | `--tractogram-path PATH` | Tractogram (`.tck`) for the structural lens. Must be the same tractogram the structural product was built from. |
@@ -250,12 +254,11 @@ products must be prepared first with
 ### Examples
 
 ```bash
-# Score every prepared set with its auto-selected lenses
+# Score the prepared set with its auto-selected lenses
 lacuna run ntf /bids /output --refmaps-dir /data/refmaps
 
-# Score only the 'nt' set, focal lens only
-lacuna run ntf /bids /output --refmaps-dir /data/refmaps \
-    --reference-maps nt --lenses focal
+# Focal lens only
+lacuna run ntf /bids /output --refmaps-dir /data/refmaps --lenses focal
 
 # Structural lens, explicit tractogram
 lacuna run ntf /bids /output --refmaps-dir /data/refmaps \

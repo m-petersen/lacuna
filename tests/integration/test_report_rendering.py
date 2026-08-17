@@ -25,7 +25,7 @@ def write_nifti(path, seed=0, shape=(20, 24, 20)):
 def write_parcelstats(path, seed=0):
     rng = np.random.default_rng(seed)
     path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame({"region": REGIONS, "value": rng.random(len(REGIONS))}).to_csv(
+    pd.DataFrame({"element": REGIONS, "value": rng.random(len(REGIONS))}).to_csv(
         path, sep="\t", index=False
     )
     return path
