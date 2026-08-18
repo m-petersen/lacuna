@@ -280,9 +280,9 @@ class TestRunConfigWiring:
 
 class TestAtlasDirValidation:
     """--ntatlas-dir must BE a prepared atlas (flat layout, provenance.json
-    at the top level); anything else fails with the prepare hint."""
+    at the top level); anything else fails with the fetch hint."""
 
-    def test_non_atlas_directory_fails_with_prepare_hint(self, bids_root, tmp_path, caplog):
+    def test_non_atlas_directory_fails_with_fetch_hint(self, bids_root, tmp_path, caplog):
         import logging
 
         from lacuna.cli.main import main
@@ -306,7 +306,7 @@ class TestAtlasDirValidation:
             )
         assert result != 0
         assert "provenance.json" in caplog.text
-        assert "prepare ntf" in caplog.text
+        assert "fetch ntatlas" in caplog.text
 
     def test_prepared_atlas_runs(self, bids_root, refmaps_dir, tmp_path, caplog):
         import logging

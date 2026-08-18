@@ -206,9 +206,9 @@ class Fingerprint(BaseAnalysis):
         self.ntatlas_dir = Path(ntatlas_dir)
         if not self.ntatlas_dir.exists():
             raise RefmapError(
-                f"--ntatlas-dir does not exist: {self.ntatlas_dir}. Build it first "
-                "with 'lacuna prepare ntf --reference-maps <name|dir|table> "
-                f"--ntatlas-dir {self.ntatlas_dir}'."
+                f"--ntatlas-dir does not exist: {self.ntatlas_dir}. Fetch the "
+                "bundled neurotransmitter atlas first: "
+                f"'lacuna fetch ntatlas --output-dir {self.ntatlas_dir}'."
             )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
         if self.connectome_path is not None and not self.connectome_path.exists():
@@ -240,7 +240,7 @@ class Fingerprint(BaseAnalysis):
     # ------------------------------------------------------------------
 
     def _prepare_hint(self, set_name: str, extra_flag: str = "") -> str:
-        hint = f"lacuna prepare ntf --reference-maps {set_name} --ntatlas-dir {self.ntatlas_dir}"
+        hint = f"lacuna prepare ntf --ntatlas-dir {self.ntatlas_dir}"
         return f"{hint} {extra_flag}".rstrip()
 
     def _load_sets(self) -> dict[str, ReferenceMapSet]:
@@ -253,9 +253,8 @@ class Fingerprint(BaseAnalysis):
         if not (self.ntatlas_dir / "provenance.json").exists():
             raise RefmapError(
                 f"{self.ntatlas_dir} is not a prepared atlas directory (no "
-                "provenance.json). Build it first with: "
-                "lacuna prepare ntf --reference-maps <name|dir|table> "
-                f"--ntatlas-dir {self.ntatlas_dir}"
+                "provenance.json). Fetch the bundled neurotransmitter atlas "
+                f"first: lacuna fetch ntatlas --output-dir {self.ntatlas_dir}"
             )
         refset = load_set(self.ntatlas_dir)
         return {refset.name: refset}

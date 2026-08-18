@@ -4,7 +4,7 @@
 from a directory of NIfTI maps -- the design spec's "directory of NIfTIs"
 source: every ``*.nii``/``*.nii.gz`` file becomes one target, named from its
 filename. Files matching the bundled NiSpace-data NT PET collection's naming
-convention (downloaded via `lacuna prepare ntf --reference-maps nt`,
+convention (downloaded via `lacuna fetch ntatlas`,
 :func:`lacuna.refmaps.bundled.ensure_nt_collection`) additionally get their
 map_id-based target name (e.g. "D1") plus system-grouping metadata -- the
 bundled ``nt`` set is this generic path applied to that one directory shape,
@@ -147,7 +147,7 @@ def build_reference_set(
     convention (``<map_id>_space-MNI152NLin6Asym_desc-proc.nii.gz``) get the
     collection's map_id-based target name (e.g. "D1") plus system-grouping
     and target -> map_id traceability metadata; this is how the bundled
-    ``nt`` set (downloaded via ``lacuna prepare ntf --reference-maps nt``,
+    ``nt`` set (downloaded via ``lacuna fetch ntatlas``,
     :func:`lacuna.refmaps.bundled.ensure_nt_collection`) is built, and it
     composes with arbitrary other files in the same directory.
 
@@ -199,8 +199,8 @@ def build_reference_set(
         raise RefmapError(
             f"No PET maps found in {source_dir} (directory contains no "
             "*.nii/*.nii.gz files).\n"
-            "Run 'lacuna prepare ntf --reference-maps nt --ntatlas-dir <dir>' to download "
-            "and build the bundled NT collection, or point --reference-maps at a "
+            "Run 'lacuna fetch ntatlas --output-dir <dir>' to download and "
+            "build the bundled NT atlas, or point build_reference_set at a "
             "directory of NIfTI maps."
         )
 

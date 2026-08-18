@@ -876,8 +876,9 @@ def _normalization_params(refset: ReferenceMapSet) -> dict[str, tuple[float, flo
         f"Reference-map set '{refset.name}' was normalized (normalize={normalize!r}) "
         "but its provenance does not record the per-target normalization parameters, "
         "so the raw map values the structural product stores cannot be recovered. "
-        "Rebuild the set with: lacuna prepare ntf --reference-maps <source> "
-        "--ntatlas-dir <dir> --overwrite"
+        "Rebuild the atlas (lacuna fetch ntatlas --output-dir <dir> --force "
+        "for the bundled collection, or re-save a custom one via the Python "
+        "API) and rerun prepare ntf."
     )
 
 
@@ -1182,7 +1183,7 @@ def load_structural_product(output_dir: str | Path) -> StructuralProduct:
                 "endpoints plus the set's normalization parameters, so any endpoint "
                 "combination rule can be applied at run time; an older product kept "
                 "only their combined, already-normalized mean and cannot be migrated. "
-                "Rebuild it with: lacuna prepare ntf --reference-maps <source> "
+                "Rebuild it with: lacuna prepare ntf "
                 f"--ntatlas-dir {Path(output_dir)} --struct-connectome-path <tractogram.tck> "
                 "--overwrite"
             )

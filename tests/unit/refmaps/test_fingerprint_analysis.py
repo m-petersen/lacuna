@@ -1257,10 +1257,10 @@ class TestLensAutoSelection:
         result = analysis.run(_lesion_subject())
         assert set(result.results["Fingerprint"]) == {"fingerprint_small_focal"}
 
-    def test_empty_refmaps_dir_raises(self, tmp_path):
+    def test_empty_ntatlas_dir_raises(self, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        with pytest.raises(RefmapError, match="lacuna prepare ntf"):
+        with pytest.raises(RefmapError, match="lacuna fetch ntatlas"):
             Fingerprint(ntatlas_dir=tmp_path / "empty")
 
     def test_missing_ntatlas_dir_fails_fast_naming_the_path(self, tmp_path):
