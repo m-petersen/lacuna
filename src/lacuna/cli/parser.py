@@ -798,18 +798,18 @@ def _build_ntf_parser(subparsers) -> None:
             "Neurotransmitter Fingerprinting Analysis\n\n"
             "Relates a lesion to the neurotransmitter reference-map set prepared\n"
             "under --refmaps-dir through up to three lenses: focal overlap,\n"
-            "structural streamline endpoints, and functional temporal regression\n"
-            "against a normative connectome.\n\n"
+            "structural streamline endpoint-product weights, and per-target\n"
+            "temporal correlation against a normative connectome. Every target is\n"
+            "scored independently at every stage (univariate; Lawn et al. 2026).\n\n"
             "The reference-map set and its per-lens products must be prepared first\n"
             "with 'lacuna prepare ntf'. This command scores whatever set is present\n"
             "under --refmaps-dir; prepare the neurotransmitter set into its own\n"
             "directory (one set per --refmaps-dir).\n\n"
             "Note: the three lenses agree on fingerprint SHAPE (which targets rank\n"
             "high/low for a given lesion) but their MAGNITUDES are not comparable --\n"
-            "structural shrinks as streamline count grows while functional grows with\n"
-            "seed SNR, so the two are anti-correlated across lesions (rho -0.36 to\n"
-            "-0.56). Standardize each lens's fingerprint within lesion before combining\n"
-            "lenses in downstream models.\n\n"
+            "each lens's scale is set by a different mechanism. Standardize each\n"
+            "lens's fingerprint within lesion before combining lenses in downstream\n"
+            "models.\n\n"
             "Examples:\n"
             "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps\n"
             "  lacuna run ntf /bids /output --refmaps-dir /data/refmaps --lenses focal\n"
@@ -856,6 +856,21 @@ def _build_ntf_parser(subparsers) -> None:
         help=(
             "Lenses to compute (default: auto-select per set from the products "
             "available under --refmaps-dir)."
+        ),
+    )
+    g_ntf.add_argument(
+        "--structural-score",
+        choices=["mean", "share"],
+        default="mean",
+        help=(
+            "Which structural aggregate becomes the primary 'value' (the column "
+            "downstream statistics consume). 'mean': per-streamline mean weight "
+            "over the interrupted streamlines (size-independent -- what kind of "
+            "streamlines were cut). 'share': disconnected-weight share, the "
+            "fraction of the tractogram's total weight for the target carried "
+            "by the interrupted streamlines (size-coupled -- how much of the "
+            "target's connectivity was cut). Both always appear as their own "
+            "TSV columns regardless of this choice. Default: mean."
         ),
     )
     g_ntf.add_argument(

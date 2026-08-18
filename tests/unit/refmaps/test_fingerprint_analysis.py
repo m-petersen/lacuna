@@ -321,6 +321,62 @@ class TestStructuralLens:
                 prod.combined_values("product")[ids, t_idx].mean(), rel=1e-5
             )
 
+    def test_structural_score_flag_selects_the_primary_readout(self, refmaps_dir, tmp_path):
+        """structural_score chooses which aggregate lands in `value`; both
+        aggregates are always present in the metadata under their own names."""
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        rng = np.random.default_rng(37)
+        refset = _make_refset("pos2", {"P1": rng.uniform(1.0, 5.0, len(VOXEL_COORDS))})
+        save_set(refset, refmaps_dir / "sets" / "pos2")
+
+        streams = []
+        for start_vox, end_vox in [
+            ((0, 0, 0), (1, 0, 0)),
+            ((0, 1, 1), (1, 1, 1)),
+            ((1, 0, 1), (1, 1, 0)),
+        ]:
+            start = np.asarray(start_vox, dtype=np.float64) * 2.0
+            end = np.asarray(end_vox, dtype=np.float64) * 2.0
+            streams.append(np.linspace(start, end, num=3).astype(np.float32))
+        tck = tmp_path / "flag.tck"
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
+        build_structural_product([refset], tractogram_path=tck, output_dir=refmaps_dir)
+
+        results = {}
+        for score in ("mean", "share"):
+            analysis = Fingerprint(
+                refmaps_dir=refmaps_dir,
+                sets=["pos2"],
+                lenses=["structural"],
+                tractogram_path=tck,
+                structural_score=score,
+            )
+            parcel = analysis.run(_lesion_subject()).results["Fingerprint"][
+                "fingerprint_pos2_structural"
+            ]
+            assert parcel.metadata["structural_score"] == score
+            assert set(parcel.metadata["mean"]) == {"P1"}
+            assert set(parcel.metadata["share"]) == {"P1"}
+            results[score] = parcel
+
+        # value follows the flag; the two aggregates are genuinely different.
+        assert results["mean"].data["P1"] == pytest.approx(results["mean"].metadata["mean"]["P1"])
+        assert results["share"].data["P1"] == pytest.approx(
+            results["share"].metadata["share"]["P1"]
+        )
+        assert results["mean"].data["P1"] != pytest.approx(results["share"].data["P1"])
+        # The metadata aggregates are identical across the two runs.
+        assert results["mean"].metadata["share"]["P1"] == pytest.approx(
+            results["share"].metadata["share"]["P1"]
+        )
+
+    def test_invalid_structural_score_raises(self, refmaps_dir):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        with pytest.raises(ValueError, match="structural_score"):
+            Fingerprint(refmaps_dir=refmaps_dir, structural_score="median")
+
     def test_structural_share_is_nan_when_nothing_intersects(self, refmaps_dir, small_refset):
         """Same NaN convention as value: no data is not a share of 0."""
         from nibabel.streamlines import Tractogram as _Tractogram

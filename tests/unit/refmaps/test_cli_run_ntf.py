@@ -108,6 +108,38 @@ class TestParser:
         assert args.mask_space == "MNI152NLin6Asym"
         assert args.overwrite is True
         assert args.verbose_count == 1
+        assert args.structural_score == "mean"  # default
+
+    def test_parses_structural_score(self):
+        from lacuna.cli.parser import build_parser
+
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "run",
+                "ntf",
+                "/tmp/in",
+                "/tmp/out",
+                "--refmaps-dir",
+                "/tmp/refmaps",
+                "--structural-score",
+                "share",
+            ]
+        )
+        assert args.structural_score == "share"
+        with pytest.raises(SystemExit):
+            parser.parse_args(
+                [
+                    "run",
+                    "ntf",
+                    "/tmp/in",
+                    "/tmp/out",
+                    "--refmaps-dir",
+                    "/tmp/refmaps",
+                    "--structural-score",
+                    "median",
+                ]
+            )
 
     def test_lenses_choices_validated(self):
         from lacuna.cli.parser import build_parser
@@ -435,9 +467,10 @@ class TestFunctionalExtraColumns:
         assert df.loc[df["element"] == "C", "t"].item() == pytest.approx(9.9)
         assert df.loc[df["element"] == "C", "sd"].item() == pytest.approx(8.8)
 
-    def test_structural_share_added_as_column(self, tmp_path):
-        """The structural lens exports both readouts: value (per-streamline
-        mean) and share (disconnected-weight share)."""
+    def test_structural_mean_and_share_added_as_columns(self, tmp_path):
+        """The structural lens exports both aggregates as named columns next
+        to value (which duplicates whichever one --structural-score chose),
+        so downstream readers never have to know the flag to find either."""
         from lacuna.core.data_types import ParcelData
         from lacuna.io.bids import export_parcel_data
 
@@ -450,6 +483,8 @@ class TestFunctionalExtraColumns:
                 "set": "testset",
                 "lens": "structural",
                 "method": "mean",
+                "structural_score": "mean",
+                "mean": {"A": 0.5, "B": -0.2},
                 "share": {"A": 0.012, "B": 0.003},
                 "n_streamlines": 42,
             },
@@ -461,7 +496,8 @@ class TestFunctionalExtraColumns:
             desc="method-ntf_refmap-testset_lens-structural_fingerprint",
         )
         df = pd.read_csv(tsv_path, sep="\t")
-        assert list(df.columns) == ["element", "value", "share"]
+        assert list(df.columns) == ["element", "value", "mean", "share"]
+        assert df.loc[df["element"] == "A", "mean"].item() == pytest.approx(0.5)
         assert df.loc[df["element"] == "A", "share"].item() == pytest.approx(0.012)
         assert df.loc[df["element"] == "B", "share"].item() == pytest.approx(0.003)
 

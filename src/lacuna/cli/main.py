@@ -168,6 +168,8 @@ class RunConfig:
                 analysis_options["connectome_path"] = args.connectome_path
             if getattr(args, "tractogram_path", None) is not None:
                 analysis_options["tractogram_path"] = args.tractogram_path
+            if getattr(args, "structural_score", None) is not None:
+                analysis_options["structural_score"] = args.structural_score
 
         return cls(
             bids_dir=args.bids_dir,

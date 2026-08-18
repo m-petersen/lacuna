@@ -124,6 +124,16 @@ class Fingerprint(BaseAnalysis):
         Tractogram (``.tck``) for the structural lens. Must be the same
         tractogram the structural product was built from (validated via
         streamline count).
+    structural_score : {"mean", "share"}, default "mean"
+        Which structural aggregate becomes the lens's primary ``value``
+        (the column downstream statistics consume). ``mean`` is the
+        per-streamline mean weight over the interrupted streamlines
+        (size-independent: what kind of streamlines were cut); ``share`` is
+        the disconnected-weight share, the fraction of the tractogram's
+        total weight for the target carried by the interrupted streamlines
+        (size-coupled: how much of the target's connectivity was cut).
+        Both aggregates are always reported under their own names in the
+        result metadata and TSV regardless of this choice.
     verbose : bool, default False
         Print progress messages.
     keep_intermediate : bool, default False
@@ -171,6 +181,9 @@ class Fingerprint(BaseAnalysis):
     #: other connectome analysis (FNM, also "vectorized").
     batch_strategy: str = "vectorized"
 
+    #: Structural aggregates the lens can report as its primary ``value``.
+    STRUCTURAL_SCORES = ("mean", "share")
+
     def __init__(
         self,
         refmaps_dir: str | Path,
@@ -178,10 +191,17 @@ class Fingerprint(BaseAnalysis):
         lenses: list[str] | None = None,
         connectome_path: str | Path | None = None,
         tractogram_path: str | Path | None = None,
+        structural_score: str = "mean",
         verbose: bool = False,
         keep_intermediate: bool = False,
     ) -> None:
         super().__init__(verbose=verbose, keep_intermediate=keep_intermediate)
+        if structural_score not in self.STRUCTURAL_SCORES:
+            raise ValueError(
+                f"structural_score must be one of {self.STRUCTURAL_SCORES}, "
+                f"got {structural_score!r}."
+            )
+        self.structural_score = structural_score
         self.refmaps_dir = Path(refmaps_dir)
         if not self.refmaps_dir.exists():
             raise RefmapError(
@@ -693,24 +713,30 @@ class Fingerprint(BaseAnalysis):
     def _structural_result(
         self, set_name: str, intersecting_ids: np.ndarray, mask_data: SubjectData
     ) -> ParcelData:
-        """Score the mean per-streamline weight over the intersecting streamlines.
+        """Aggregate per-streamline weights over the intersecting streamlines.
 
-        Two readouts are reported per target, answering different questions:
+        Two aggregates are reported per target, answering different
+        questions; ``structural_score`` chooses which one is the primary
+        ``value`` (what downstream statistics consume), and both always
+        appear under their own names in the metadata and as TSV columns:
 
-        ``value`` -- the **per-streamline mean**: the mean weight per
+        ``mean`` -- the **per-streamline mean**: the mean weight per
         disconnected streamline (under the default ``product`` rule, the
         mean z-scored endpoint-product weight). Deliberately insensitive to
         lesion size: it characterizes *what kind* of streamlines were cut.
 
-        ``share`` (sidecar and TSV column) -- the **disconnected-weight
-        share**: the fraction of the tractogram's total raw weight for that
-        target carried by the disconnected streamlines (Koch's
-        ``Percent``-style readout). It answers *how much* of the target's
-        connectivity was cut and grows with lesion size -- measured across
-        1,654 simulated lesions it correlates with lesion size at a median
-        r of 0.93, so read it as a size-coupled quantity, not a profile.
-        Computed from the whole-tractogram weight statistics as
-        ``n_streamlines * (value * sd_w + mean_w) / sum_w``, which is exact.
+        ``share`` -- the **disconnected-weight share**: the fraction of the
+        tractogram's total raw weight for that target carried by the
+        disconnected streamlines (Koch's ``Percent``-style readout) -- the
+        normalized per-streamline *sum*, normalization being what makes a
+        sum comparable across targets (raw sums carry each tracer's own
+        density units; a sum of z-scored weights is just ``n * mean``). It
+        answers *how much* of the target's connectivity was cut and grows
+        with lesion size -- measured across 1,654 simulated lesions it
+        correlates with lesion size at a median r of 0.93, so read it as a
+        size-coupled quantity, not a profile. Computed from the
+        whole-tractogram weight statistics as
+        ``n_streamlines * (mean * sd_w + mean_w) / sum_w``, which is exact.
 
         Alongside those, emits a per-target standard error
         (``std / sqrt(n)`` across the intersecting streamlines, float64) so
@@ -778,15 +804,18 @@ class Fingerprint(BaseAnalysis):
             "set": set_name,
             "lens": "structural",
             "method": "mean",
+            "structural_score": self.structural_score,
             "n_streamlines": n_intersecting,
             "se": se,
             "endpoint_combine": _ENDPOINT_COMBINE,
+            "mean": scores,
             "tractogram_path": str(self.tractogram_path),
             "refmaps_dir": str(self.refmaps_dir),
         }
+        primary = scores
         if _ENDPOINT_COMBINE == "product":
             # The disconnected-weight share (see the docstring), exact via
-            # the whole-tractogram raw-weight statistics. NaN mirrors value:
+            # the whole-tractogram raw-weight statistics. NaN mirrors mean:
             # no intersecting streamline (or a target with zero total
             # weight) is "no data", not a share of 0.
             stats = prod.product_weight_stats()
@@ -800,11 +829,19 @@ class Fingerprint(BaseAnalysis):
                     sd_w = stats["sd"][target]
                     share[target] = float(n_intersecting * (scores[target] * sd_w + mean_w) / sum_w)
             metadata["share"] = share
+            if self.structural_score == "share":
+                primary = share
+        elif self.structural_score == "share":
+            raise RefmapError(
+                "structural_score='share' requires the 'product' endpoint "
+                f"combination rule (got {_ENDPOINT_COMBINE!r}): the share is "
+                "defined on raw product weights."
+            )
         return ParcelData(
             name=f"fingerprint_{set_name}_structural",
-            data=scores,
+            data=dict(primary),
             region_labels=list(prod.targets),
-            aggregation_method="mean",
+            aggregation_method=self.structural_score,
             metadata=metadata,
         )
 
@@ -1106,6 +1143,7 @@ class Fingerprint(BaseAnalysis):
                 "tractogram_path": (
                     str(self.tractogram_path) if self.tractogram_path is not None else None
                 ),
+                "structural_score": self.structural_score,
             }
         )
         return params

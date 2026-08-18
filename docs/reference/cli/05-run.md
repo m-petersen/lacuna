@@ -246,6 +246,7 @@ its per-lens products must be prepared first with
 |--------|-------------|
 | `--refmaps-dir PATH` | **(required)** A `lacuna prepare ntf` output directory (contains `sets/<name>/`). Must hold exactly one prepared set. |
 | `--lenses LENS [...]` | Lenses to compute (`focal`, `structural`, `functional`). Default: auto-select per set from the products available under `--refmaps-dir`. |
+| `--structural-score {mean,share}` | Which structural aggregate becomes the primary `value` column (what `lacuna statistics` consumes). `mean`: per-streamline mean weight over the interrupted streamlines — size-independent, *what kind* of streamlines were cut. `share`: disconnected-weight share — the fraction of the tractogram's total weight for the target carried by the interrupted streamlines (Koch's `Percent` analogue) — size-coupled, *how much* of the target's connectivity was cut. Both always appear as their own TSV columns regardless of this choice. Default: `mean`. |
 | `--connectome-path PATH` | HDF5 connectome (file or batch directory) for the functional lens. Must be the same connectome the functional product was prepared from. |
 | `--tractogram-path PATH` | Tractogram (`.tck`) for the structural lens. Must be the same tractogram the structural product was built from. |
 
