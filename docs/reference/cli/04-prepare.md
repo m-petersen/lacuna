@@ -68,67 +68,51 @@ records the source connectome, atlas, and shape. `lacuna run afnm` consumes the
 
 ## `lacuna prepare ntf`
 
-Builds a named reference-map atlas — a bundled collection (e.g. the neurotransmitter
-PET collection), a directory of NIfTI maps, or a ROI table painted onto a
-parcellation — normalizes it, and optionally precomputes the per-lens products
-[`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) consumes: a
-functional stage-1 reference-timeseries product (`--func-connectome-path`) and a
-structural per-streamline endpoint-value product (`--struct-connectome-path`). The `--ntatlas-dir` directory
-**is** the atlas (flat layout, one atlas per invocation); `lacuna run ntf` consumes it
-via `--ntatlas-dir`.
+The **compute** step of the ntf pipeline: precomputes the per-lens products
+[`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) consumes,
+into a prepared neurotransmitter atlas (from [`lacuna fetch ntatlas`](03-fetch.md), the
+**network** step): a functional stage-1 reference-timeseries product
+(`--func-connectome-path`) and a structural per-streamline endpoint-value product
+(`--struct-connectome-path`). The `--ntatlas-dir` directory **is** the atlas (flat
+layout); `lacuna run ntf` consumes the same directory via the same flag.
+
+This command is deliberately NT-specific and has no atlas-building mode. A custom
+reference-map atlas (your own NIfTI maps, or a ROI table painted onto a parcellation)
+is built through the Python API instead — `lacuna.refmaps.store.build_reference_set`
+or `lacuna.refmaps.roi.build_set_from_roi_table`, then
+`lacuna.refmaps.store.save_set(refset, atlas_dir)` — after which the same
+`prepare ntf` / `run ntf` commands work on it unchanged.
 
 ### Required arguments
 
 | Argument | Description |
 |----------|-------------|
-| `--reference-maps SOURCE` | The atlas source: a bundled collection name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). **Optional when `--ntatlas-dir` already holds a prepared atlas** (e.g. from [`lacuna fetch ntatlas`](03-fetch.md)) — the invocation then just adds products to it. The atlas name (bundled name / directory basename / table stem, or `--atlas-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
-| `--ntatlas-dir DIR` | The atlas directory — the same one `lacuna run ntf` consumes. Written flat: provenance, target maps, products, and network maps at the top level. Created when building from `--reference-maps`; must already be a prepared atlas when only adding products. |
+| `--ntatlas-dir DIR` | A prepared atlas directory (from `lacuna fetch ntatlas`). Products and network maps are written flat into it, next to the atlas's `provenance.json` and target maps. |
 
 ### Optional inputs
 
+At least one is required — with neither, there is nothing to prepare.
+
 | Option | Description |
 |--------|-------------|
-| `--atlas-name NAME` | Explicit name for the atlas built from `--reference-maps` (build mode only). Overrides the default name — required when that default isn't a plain alphanumeric slug. |
 | `--func-connectome-path PATH` | Whole-brain functional connectome (voxelwise HDF5 file or directory, from `lacuna fetch gsp1000`). When given, builds the stage-1 reference timeseries product. |
 | `--struct-connectome-path PATH` | Structural connectome tractogram (`.tck`, from `lacuna fetch dtor985`). When given, builds the per-streamline endpoint-value product. |
-
-### Parcellation selection
-
-Required if the `--reference-maps` source is a `*.tsv` table.
-
-| Option | Description |
-|--------|-------------|
-| `--parcellation NAME` \| `NIFTI LABELS SPACE [...]` | A single bundled atlas name (e.g. `schaefer2018parcels400networks17`), or three values `NIFTI LABELS SPACE` for a custom parcellation. |
-| `--space SPACE` | Coordinate space of a directory reference-map source. Required when it cannot be detected from a shared `space-<X>` filename entity across every map in the directory. |
 
 ### Other options
 
 | Option | Description |
 |--------|-------------|
-| `--normalize DOMAIN` | Normalization domain of the atlas (default: `common-support`). `common-support` z-scores each map over the intersection of all maps' nonzero supports (the domain the stage-1 correlation operates on); `own-support` z-scores each map over its own nonzero voxels; `none` leaves values as provided. Pass `none` for a ROI table whose values were already summarized from normalized maps — re-normalizing those over the parcellation footprint re-references every target. See [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#4-normalization-domain-and-why-common-support-is-the-default) for why `common-support` is the default. |
-| `--overwrite` | Overwrite an existing atlas/products instead of skipping them. |
+| `--overwrite` | Overwrite existing products instead of skipping them. |
 | `-v`, `--verbose` | Increase verbosity (`-v`=INFO, `-vv`=DEBUG). |
 
 ### Examples
 
 ```bash
-# Add products to an atlas fetched with `lacuna fetch ntatlas`
-lacuna prepare ntf --ntatlas-dir /data/ntatlas_nt/ \
+lacuna fetch ntatlas --output-dir /data/ntatlas/
+
+lacuna prepare ntf --ntatlas-dir /data/ntatlas/ \
     --func-connectome-path ~/.cache/lacuna/gsp1000/ \
     --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck
-
-# Build the bundled atlas AND its products in one call
-lacuna prepare ntf \
-    --reference-maps nt \
-    --func-connectome-path ~/.cache/lacuna/gsp1000/ \
-    --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck \
-    --ntatlas-dir /data/ntatlas_nt/
-
-# A custom ROI-table atlas goes into its own directory
-lacuna prepare ntf \
-    --reference-maps expression.tsv \
-    --parcellation schaefer2018parcels400networks17 \
-    --ntatlas-dir /data/ntatlas_expression/
 ```
 
 ### Output

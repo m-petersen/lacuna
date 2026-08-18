@@ -186,7 +186,7 @@ def ntf_pipeline(tmp_path_factory):
     root = tmp_path_factory.mktemp("ntf_e2e")
 
     # 1. Reference-map source: a directory of 3 NIfTI maps, no 'space-'
-    #    filename entity -> requires --space on 'lacuna prepare ntf'.
+    #    filename entity -> space passed explicitly to build_reference_set.
     refmap_source = root / REFSET_NAME
     refmap_source.mkdir()
     for name in TARGETS:
@@ -209,16 +209,19 @@ def ntf_pipeline(tmp_path_factory):
     bids_root = root / "bids"
     _make_bids_dataset(bids_root)
 
-    # 5. `lacuna prepare ntf`: builds the set + BOTH per-lens products in one pass.
+    # 5. Build the atlas via the library (`prepare ntf` is products-only;
+    #    custom atlases are a Python-API concern), then `lacuna prepare ntf`
+    #    adds BOTH per-lens products.
+    from lacuna.refmaps.store import build_reference_set, save_set
+
     refmaps_dir = root / "ntatlas"
+    refset = build_reference_set(refmap_source, name=REFSET_NAME, domain="custom", space=SPACE)
+    save_set(refset, refmaps_dir)
+
     result = main(
         [
             "prepare",
             "ntf",
-            "--reference-maps",
-            str(refmap_source),
-            "--space",
-            SPACE,
             "--ntatlas-dir",
             str(refmaps_dir),
             "--func-connectome-path",

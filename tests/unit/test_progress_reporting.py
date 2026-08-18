@@ -134,12 +134,16 @@ class TestNtfPassesReportProgress:
     """The two long ntf passes must actually route their loops through the
     helper; monkeypatching it proves the wiring without needing a TTY."""
 
-    def test_prepare_reports_a_line_per_product_with_elapsed_time(self, tmp_path, capsys):
+    def test_prepare_reports_a_line_per_product_with_elapsed_time(
+        self, tmp_path, capsys, monkeypatch
+    ):
         import nibabel as nib
         import numpy as np
 
+        import lacuna.prepare.fingerprint as fp_mod
         from lacuna.cli.parser import build_parser
         from lacuna.prepare.fingerprint import run_prepare_fingerprint_cli
+        from lacuna.refmaps.store import build_reference_set, save_set
 
         maps_dir = tmp_path / "maps"
         maps_dir.mkdir()
@@ -150,21 +154,23 @@ class TestNtfPassesReportProgress:
                 nib.Nifti1Image(data, np.diag([2.0, 2.0, 2.0, 1.0])),
                 maps_dir / f"{target}_space-MNI152NLin6Asym.nii.gz",
             )
+        atlas = tmp_path / "atlas"
+        save_set(build_reference_set(maps_dir, name="maps"), atlas)
+
+        monkeypatch.setattr(fp_mod, "build_functional_product", lambda refset, **kw: None)
 
         parser = build_parser()
         args = parser.parse_args(
             [
                 "prepare",
                 "ntf",
-                "--reference-maps",
-                str(maps_dir),
                 "--ntatlas-dir",
-                str(tmp_path / "refmaps"),
-                "--atlas-name",
-                "maps",
+                str(atlas),
+                "--func-connectome-path",
+                str(tmp_path / "conn"),
             ]
         )
         assert run_prepare_fingerprint_cli(args) == 0
         out = capsys.readouterr().out
-        assert "built atlas 'maps'" in out
+        assert "built functional product" in out
         assert " in " in out  # elapsed time on the line

@@ -176,9 +176,9 @@ class TestParser:
         assert args.analysis == "neurotransmitterfingerprinting"
 
     def test_reference_maps_is_not_a_run_option(self):
-        """`lacuna run ntf` is the neurotransmitter target: it scores the
-        atlas under --ntatlas-dir and exposes no source selection
-        (--reference-maps belongs to `lacuna prepare ntf`)."""
+        """`lacuna run ntf` scores the atlas under --ntatlas-dir; atlas
+        sources are not a run concern (--reference-maps exists nowhere on
+        the ntf CLI any more)."""
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()

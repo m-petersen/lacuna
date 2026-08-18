@@ -21,8 +21,6 @@ import os
 from argparse import ArgumentParser, RawDescriptionHelpFormatter
 from pathlib import Path
 
-from lacuna.refmaps.normalization import DEFAULT_NORMALIZE, NORMALIZE_CHOICES
-
 
 def _drop_sub(value: str) -> str:
     """Remove 'sub-' prefix from subject ID if present."""
@@ -1118,44 +1116,18 @@ def _add_prepare_afnm_args(p) -> None:
 
 
 def _add_prepare_ntf_args(p) -> None:
-    """Add the inputs/parcellation/options arguments for the ntf target."""
+    """Add the inputs/options arguments for the ntf target."""
     g_io = p.add_argument_group("Inputs / outputs")
-    g_io.add_argument(
-        "--reference-maps",
-        dest="reference_maps",
-        metavar="SOURCE",
-        help=(
-            "The atlas source: a bundled collection name (e.g. 'nt'), a "
-            "directory of NIfTI maps, or a ROI-table *.tsv (requires "
-            "--parcellation). The atlas name (bundled name / directory "
-            "basename / table stem, or --atlas-name if given) becomes the "
-            "'refmap-<name>' entity in 'lacuna run ntf' output filenames and "
-            "must be a plain alphanumeric slug (no '_', '-', '.'); use "
-            "--atlas-name to override a source whose default name isn't."
-        ),
-    )
-    g_io.add_argument(
-        "--atlas-name",
-        dest="atlas_name",
-        metavar="NAME",
-        help=(
-            "Explicit name for the atlas built from --reference-maps "
-            "(build mode only). Overrides the default name (bundled name / "
-            "directory basename / table stem) -- required when that default "
-            "is not a plain alphanumeric slug."
-        ),
-    )
     g_io.add_argument(
         "--ntatlas-dir",
         type=Path,
         required=True,
         metavar="DIR",
         help=(
-            "The atlas directory -- the same one 'lacuna run ntf' consumes. "
-            "Written flat: provenance.json, one normalized NIfTI per target, "
-            "per-lens products, and network maps all at the top level. "
-            "Created when building from --reference-maps; must already be a "
-            "prepared atlas when only adding products."
+            "A prepared neurotransmitter atlas directory (from "
+            "'lacuna fetch ntatlas') -- the same one 'lacuna run ntf' "
+            "consumes. Products and network maps are written flat into it, "
+            "next to the atlas's provenance.json and target maps."
         ),
     )
     g_io.add_argument(
@@ -1181,52 +1153,11 @@ def _add_prepare_ntf_args(p) -> None:
         ),
     )
 
-    g_parc = p.add_argument_group("Parcellation selection")
-    g_parc.add_argument(
-        "--parcellation",
-        nargs="+",
-        metavar="NAME | NIFTI LABELS SPACE",
-        help=(
-            "Parcellation for ROI-table (*.tsv) sources: either a single bundled "
-            "atlas name (e.g. schaefer2018parcels400networks17), or three values "
-            "NIFTI LABELS SPACE for a custom parcellation. Required if the "
-            "--reference-maps source is a *.tsv table."
-        ),
-    )
-    g_parc.add_argument(
-        "--space",
-        type=str,
-        choices=["MNI152NLin6Asym", "MNI152NLin2009cAsym"],
-        metavar="SPACE",
-        help=(
-            "Coordinate space of a directory reference-map source. Required "
-            "when it cannot be detected from a shared 'space-<X>' filename "
-            "entity across every map in the directory."
-        ),
-    )
-
     g_other = p.add_argument_group("Other options")
-    g_other.add_argument(
-        "--normalize",
-        type=str,
-        choices=list(NORMALIZE_CHOICES),
-        default=DEFAULT_NORMALIZE,
-        metavar="DOMAIN",
-        help=(
-            "Normalization domain of the atlas "
-            f"(default: {DEFAULT_NORMALIZE}). 'common-support' z-scores each "
-            "map over the intersection of all maps' nonzero supports (the "
-            "domain the stage-1 correlation operates on); 'own-support' z-scores each "
-            "map over its own nonzero voxels; 'none' leaves values as "
-            "provided. Pass 'none' for an ROI table (*.tsv) whose values were "
-            "already summarized from normalized maps -- re-normalizing those "
-            "over the parcellation footprint re-references every target."
-        ),
-    )
     g_other.add_argument(
         "--overwrite",
         action="store_true",
-        help="Overwrite existing sets/products instead of skipping them.",
+        help="Overwrite existing products instead of skipping them.",
     )
     g_other.add_argument(
         "-v",
@@ -1254,13 +1185,13 @@ def _build_prepare_parser(subparsers) -> None:
             "Targets:\n"
             "  afnm - Reduce a functional connectome to a parcel-level N×N\n"
             "         ConnectivityMatrix (the --matrix-path input to 'lacuna run afnm').\n"
-            "  ntf  - Build a neurotransmitter atlas and its per-lens products\n"
+            "  ntf  - Add per-lens products to a neurotransmitter atlas\n"
             "         (the --ntatlas-dir input to 'lacuna run ntf').\n\n"
             "Examples:\n"
             "  lacuna prepare afnm --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17 \\\n"
             "      --output /data/parcellated/\n"
-            "  lacuna prepare ntf --reference-maps nt --ntatlas-dir /data/ntatlas_nt/"
+            "  lacuna prepare ntf --ntatlas-dir /data/ntatlas/ --func-connectome-path ..."
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -1293,23 +1224,19 @@ def _build_prepare_parser(subparsers) -> None:
 
     prepare_ntf = prepare_subparsers.add_parser(
         "ntf",
-        help="Build a neurotransmitter atlas and its per-lens products",
+        help="Add per-lens products to a neurotransmitter atlas",
         description=(
-            "Build a named reference-map atlas (a bundled collection, a "
-            "directory of NIfTI maps, or a ROI table painted onto a "
-            "parcellation), normalize it, and optionally precompute the "
-            "per-lens products 'lacuna run ntf' consumes: a functional stage-1 "
-            "reference-timeseries product (--func-connectome-path) and a structural "
-            "per-streamline endpoint-value product (--struct-connectome-path). The "
-            "--ntatlas-dir directory IS the atlas (flat layout); one atlas per "
-            "invocation.\n\n"
+            "Precompute the per-lens products 'lacuna run ntf' consumes, into "
+            "a prepared neurotransmitter atlas (from 'lacuna fetch ntatlas'): "
+            "a functional stage-1 reference-timeseries product "
+            "(--func-connectome-path) and a structural per-streamline "
+            "endpoint-value product (--struct-connectome-path). Fetch is the "
+            "network step; this is the compute step.\n\n"
             "Examples:\n"
-            "  lacuna fetch ntatlas --output-dir /data/ntatlas_nt/   # maps-only atlas\n"
-            "  lacuna prepare ntf --ntatlas-dir /data/ntatlas_nt/ \\\n"
-            "      --func-connectome-path ~/.cache/lacuna/gsp1000/  # add products\n"
-            "  lacuna prepare ntf --reference-maps expression.tsv \\\n"
-            "      --parcellation schaefer2018parcels400networks17 \\\n"
-            "      --ntatlas-dir /data/ntatlas_expression/"
+            "  lacuna fetch ntatlas --output-dir /data/ntatlas/\n"
+            "  lacuna prepare ntf --ntatlas-dir /data/ntatlas/ \\\n"
+            "      --func-connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
+            "      --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
