@@ -27,7 +27,6 @@ from lacuna.refmaps.products import (
     build_functional_product,
     build_structural_product,
     iter_connectome_subject_keys,
-    list_sets,
     load_functional_product,
     load_structural_product,
     subject_key,
@@ -119,10 +118,8 @@ def tiny_tck(tmp_path):
 
 class TestFunctionalProduct:
     def test_stage1_timeseries_shape_and_keys(self, fake_connectome, small_refset, tmp_path):
-        build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
-        prod = load_functional_product(tmp_path, small_refset.name)
+        build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=tmp_path)
+        prod = load_functional_product(tmp_path)
         assert prod.timeseries.shape == (N_FAKE_SUBJECTS, T_FAKE, len(small_refset.targets))
         assert list(prod.targets) == list(small_refset.targets)
         assert len(prod.subject_keys) == N_FAKE_SUBJECTS
@@ -130,28 +127,6 @@ class TestFunctionalProduct:
         # Positional identity spans both batch files.
         assert prod.subject_keys[0] == "batch0.h5::0"
         assert prod.subject_keys[3] == "batch1.h5::0"
-
-    def test_multiple_sets_one_pass(
-        self, fake_connectome, small_refset, second_refset, tmp_path, monkeypatch
-    ):
-        import lacuna.refmaps.products as products_mod
-
-        original = products_mod.read_batch_timeseries
-        calls = []
-
-        def counting_read(path):
-            calls.append(path)
-            return original(path)
-
-        monkeypatch.setattr(products_mod, "read_batch_timeseries", counting_read)
-
-        build_functional_product(
-            [small_refset, second_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
-
-        n_batches = len(list_connectome_batch_files(fake_connectome))
-        # One read per batch file, regardless of the number of sets.
-        assert len(calls) == n_batches
 
     def test_networkmaps_written_per_target_in_the_same_pass(
         self, fake_connectome, small_refset, tmp_path, monkeypatch
@@ -173,18 +148,11 @@ class TestFunctionalProduct:
 
         monkeypatch.setattr(products_mod, "read_batch_timeseries", counting_read)
 
-        build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
+        build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=tmp_path)
         assert len(calls) == len(list_connectome_batch_files(fake_connectome))
 
         for target in small_refset.targets:
-            path = (
-                tmp_path
-                / "sets"
-                / small_refset.name
-                / f"target-{target}_lens-functional_networkmap.nii.gz"
-            )
+            path = tmp_path / f"target-{target}_lens-functional_networkmap.nii.gz"
             assert path.exists()
             img = nib.load(path)
             assert img.shape == MASK_SHAPE
@@ -202,8 +170,8 @@ class TestFunctionalProduct:
     ):
         """Each voxel's value = mean over subjects of corr(voxel BOLD, stage-1 ts)."""
         prod = build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )[small_refset.name]
+            small_refset, connectome_path=fake_connectome, output_dir=tmp_path
+        )
 
         bolds = []
         for batch in ("batch0.h5", "batch1.h5"):
@@ -211,12 +179,7 @@ class TestFunctionalProduct:
                 bolds.extend(hf["timeseries"][:])
 
         for j, target in enumerate(small_refset.targets):
-            img = nib.load(
-                tmp_path
-                / "sets"
-                / small_refset.name
-                / f"target-{target}_lens-functional_networkmap.nii.gz"
-            )
+            img = nib.load(tmp_path / f"target-{target}_lens-functional_networkmap.nii.gz")
             data = img.get_fdata()
             for v, (x, y, z) in enumerate(VOXEL_COORDS):
                 expected = np.mean(
@@ -253,27 +216,13 @@ class TestFunctionalProduct:
         _write_connectome(conn_dir / "batch0.h5", full_bold, mask_indices, MASK_AFFINE, MASK_SHAPE)
 
         out = tmp_path / "out"
-        build_functional_product([refset], connectome_path=conn_dir, output_dir=out)
+        build_functional_product(refset, connectome_path=conn_dir, output_dir=out)
 
-        img = nib.load(out / "sets" / "net" / "target-T1_lens-functional_networkmap.nii.gz")
+        img = nib.load(out / "target-T1_lens-functional_networkmap.nii.gz")
         data = img.get_fdata()
         values = np.array([data[x, y, z] for x, y, z in VOXEL_COORDS])
         assert values[planted].min() > values[~planted].max()
         assert values[planted].min() > 0.8  # strongly coupled where planted
-
-    def test_set_independence(self, fake_connectome, small_refset, second_refset, tmp_path):
-        # Spec model-boundary rule: preparing set A alone vs. together with
-        # set B must yield IDENTICAL timeseries for A (sets are separate
-        # models).
-        out_a = tmp_path / "alone"
-        out_ab = tmp_path / "together"
-        build_functional_product([small_refset], connectome_path=fake_connectome, output_dir=out_a)
-        build_functional_product(
-            [small_refset, second_refset], connectome_path=fake_connectome, output_dir=out_ab
-        )
-        a1 = load_functional_product(out_a, small_refset.name).timeseries
-        a2 = load_functional_product(out_ab, small_refset.name).timeseries
-        np.testing.assert_allclose(a1, a2)
 
     def test_planted_pattern_recovered(self, tmp_path):
         rng = np.random.default_rng(7)
@@ -297,8 +246,8 @@ class TestFunctionalProduct:
         _write_connectome(conn_dir / "batch0.h5", full_bold, mask_indices, MASK_AFFINE, MASK_SHAPE)
 
         out = tmp_path / "out"
-        build_functional_product([refset], connectome_path=conn_dir, output_dir=out)
-        prod = load_functional_product(out, "planted")
+        build_functional_product(refset, connectome_path=conn_dir, output_dir=out)
+        prod = load_functional_product(out)
         stage1_ts = prod.timeseries[0, :, 0]
 
         # A correlation-valued stage 1 recovers the planted timecourse
@@ -331,33 +280,20 @@ class TestFunctionalProduct:
             domain="custom",
         )
         out = tmp_path / "out"
-        build_functional_product([refset], connectome_path=fake_connectome, output_dir=out)
-        prod = load_functional_product(out, "fine")
+        build_functional_product(refset, connectome_path=fake_connectome, output_dir=out)
+        prod = load_functional_product(out)
         assert prod.timeseries.shape == (N_FAKE_SUBJECTS, T_FAKE, 1)
         assert np.isfinite(prod.timeseries).all()
 
-    def test_empty_sets_raises(self, fake_connectome, tmp_path):
-        with pytest.raises(RefmapError):
-            build_functional_product([], connectome_path=fake_connectome, output_dir=tmp_path)
-
-    def test_duplicate_set_names_raises(self, fake_connectome, small_refset, tmp_path):
-        dup = _make_refset("small", {"T1": np.ones(len(VOXEL_COORDS))})
-        with pytest.raises(RefmapError):
-            build_functional_product(
-                [small_refset, dup], connectome_path=fake_connectome, output_dir=tmp_path
-            )
-
     def test_overwrite_protection(self, fake_connectome, small_refset, tmp_path):
-        build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
+        build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=tmp_path)
         with pytest.raises(FileExistsError):
             build_functional_product(
-                [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+                small_refset, connectome_path=fake_connectome, output_dir=tmp_path
             )
         # overwrite=True succeeds
         build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path, overwrite=True
+            small_refset, connectome_path=fake_connectome, output_dir=tmp_path, overwrite=True
         )
 
     def test_empty_stage1_mask_raises(self, fake_connectome, tmp_path):
@@ -365,7 +301,7 @@ class TestFunctionalProduct:
         # stage-1 mask is empty.
         refset = _make_refset("allzero", {"Z": np.zeros(len(VOXEL_COORDS))})
         with pytest.raises(RefmapError):
-            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+            build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
 
     def test_each_target_is_correlated_independently(self, fake_connectome, tmp_path):
         """Stage 1 must equal a naive per-frame, per-target correlation loop.
@@ -379,8 +315,8 @@ class TestFunctionalProduct:
         a, b = rng.standard_normal(n_vox), rng.standard_normal(n_vox)
         refset = _make_refset("uni", {"A": a, "B": b})
         prod = build_functional_product(
-            [refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )[refset.name]
+            refset, connectome_path=fake_connectome, output_dir=tmp_path
+        )
 
         bolds = []
         for batch in ("batch0.h5", "batch1.h5"):
@@ -412,8 +348,8 @@ class TestFunctionalProduct:
         }
         refset = _make_refset("painted", painted)
         prod = build_functional_product(
-            [refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )[refset.name]
+            refset, connectome_path=fake_connectome, output_dir=tmp_path
+        )
         assert prod.timeseries.shape == (N_FAKE_SUBJECTS, T_FAKE, 3)
         assert np.isfinite(prod.timeseries).all()
 
@@ -440,21 +376,21 @@ class TestFunctionalProduct:
         near_duplicate = a + 0.01 * rng.standard_normal(len(VOXEL_COORDS))
 
         alone = build_functional_product(
-            [_make_refset("one", {"A": a})],
+            _make_refset("one", {"A": a}),
             connectome_path=fake_connectome,
             output_dir=tmp_path / "a",
-        )["one"]
+        )
         with_b = build_functional_product(
-            [_make_refset("two", {"A": a, "B": near_duplicate})],
+            _make_refset("two", {"A": a, "B": near_duplicate}),
             connectome_path=fake_connectome,
             output_dir=tmp_path / "b",
-        )["two"]
+        )
         np.testing.assert_array_equal(alone.timeseries[:, :, 0], with_b.timeseries[:, :, 0])
 
     def test_values_are_bounded_correlations(self, fake_connectome, small_refset, tmp_path):
         prod = build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )[small_refset.name]
+            small_refset, connectome_path=fake_connectome, output_dir=tmp_path
+        )
         assert np.all(np.abs(prod.timeseries) <= 1.0 + 1e-6)
 
     def test_constant_target_raises(self, fake_connectome, tmp_path, monkeypatch):
@@ -482,7 +418,7 @@ class TestFunctionalProduct:
             },
         )
         with pytest.raises(RefmapError, match="constant") as excinfo:
-            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+            build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
         message = str(excinfo.value)
         assert "flat" in message  # the set
         assert "FLATTGT" in message  # the offending target, by name
@@ -491,8 +427,8 @@ class TestFunctionalProduct:
     def test_no_collinearity_diagnostics_in_metadata(self, fake_connectome, small_refset, tmp_path):
         """VIF/condition number described a joint fit that no longer exists."""
         prod = build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )[small_refset.name]
+            small_refset, connectome_path=fake_connectome, output_dir=tmp_path
+        )
         for gone in ("vif", "max_vif", "condition_number"):
             assert gone not in prod.metadata
         assert prod.metadata["method"] == "stage1_univariate_spatial_correlation"
@@ -505,7 +441,7 @@ class TestFunctionalProduct:
             "corr", {"A": a, "B": a + 0.01 * rng.standard_normal(len(VOXEL_COORDS))}
         )
         with caplog.at_level(logging.INFO, logger="lacuna.refmaps.products"):
-            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+            build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
         assert "target pair(s) with |r| >=" in caplog.text
         assert "A vs B" in caplog.text
 
@@ -523,14 +459,12 @@ class TestFunctionalProduct:
         b_orth = b_c - (b_c @ a_c) / (a_c @ a_c) * a_c + b.mean()
         refset = _make_refset("indep", {"A": a, "B": b_orth})
         with caplog.at_level(logging.INFO, logger="lacuna.refmaps.products"):
-            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+            build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
         assert "target pair(s) with |r| >=" not in caplog.text
 
     def test_subject_keys_match_shared_helper(self, fake_connectome, small_refset, tmp_path):
-        build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
-        prod = load_functional_product(tmp_path, small_refset.name)
+        build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=tmp_path)
+        prod = load_functional_product(tmp_path)
         assert list(iter_connectome_subject_keys(fake_connectome)) == prod.subject_keys
 
     def test_subject_key_helper_format(self, tmp_path):
@@ -539,8 +473,8 @@ class TestFunctionalProduct:
 
 class TestStructuralProduct:
     def test_endpoint_values_shape(self, small_refset, tiny_tck, tmp_path):
-        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
-        prod = load_structural_product(tmp_path, small_refset.name)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path)
         # (n_streamlines, 2 endpoints, n_targets): both endpoints kept apart.
         assert prod.endpoint_values_raw.shape == (
             N_FAKE_STREAMLINES,
@@ -559,8 +493,8 @@ class TestStructuralProduct:
     ):
         """An un-normalized set's maps ARE the raw values, so each stored
         endpoint must equal the map sampled at that endpoint's voxel."""
-        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
-        prod = load_structural_product(tmp_path, small_refset.name)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path)
 
         t_idx = prod.targets.index("T1")
         data = np.asarray(small_refset.get_map("T1").dataobj)
@@ -578,8 +512,8 @@ class TestStructuralProduct:
         )
 
     def test_mean_combination_matches_the_endpoint_mean(self, small_refset, tiny_tck, tmp_path):
-        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
-        prod = load_structural_product(tmp_path, small_refset.name)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path)
 
         t_idx = prod.targets.index("T1")
         data = np.asarray(small_refset.get_map("T1").dataobj)
@@ -594,8 +528,8 @@ class TestStructuralProduct:
         )
 
     def test_unknown_combination_rule_raises(self, small_refset, tiny_tck, tmp_path):
-        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
-        prod = load_structural_product(tmp_path, small_refset.name)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path)
         with pytest.raises(RefmapError, match="endpoint_combine"):
             prod.combined_values("median")
 
@@ -631,10 +565,8 @@ class TestStructuralProduct:
     ):
         """Koch-style rule: multiply the two RAW endpoint values, then z-score
         the per-streamline weights across the whole tractogram."""
-        build_structural_product(
-            [small_refset], tractogram_path=in_support_tck, output_dir=tmp_path
-        )
-        prod = load_structural_product(tmp_path, small_refset.name)
+        build_structural_product(small_refset, tractogram_path=in_support_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path)
 
         values = prod.combined_values("product")
         assert values.shape == (12, len(prod.targets))
@@ -675,8 +607,8 @@ class TestStructuralProduct:
         ]
         tck = self._voxel_center_tck(tmp_path / "mixed.tck", pairs)
 
-        build_structural_product([refset], tractogram_path=tck, output_dir=tmp_path)
-        prod = load_structural_product(tmp_path, "half")
+        build_structural_product(refset, tractogram_path=tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path)
 
         t_idx = prod.targets.index("HALF")
         raw = prod.endpoint_values_raw[:, :, t_idx].astype(np.float64)
@@ -699,10 +631,8 @@ class TestStructuralProduct:
         mean and the whole-tractogram weight stats:
         ``share = n_disc * (mean_z * sd + mean) / sum`` -- the identity the
         structural lens uses to report ``share`` without re-touching raw rows."""
-        build_structural_product(
-            [small_refset], tractogram_path=in_support_tck, output_dir=tmp_path
-        )
-        prod = load_structural_product(tmp_path, small_refset.name)
+        build_structural_product(small_refset, tractogram_path=in_support_tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path)
 
         stats = prod.product_weight_stats()
         assert set(stats) == {"sum", "mean", "sd"}
@@ -750,8 +680,8 @@ class TestStructuralProduct:
         assert not np.allclose(np.asarray(refset.get_map(target_a).dataobj), raw[target_a])
 
         out = tmp_path / "out"
-        build_structural_product([refset], tractogram_path=tiny_tck, output_dir=out)
-        prod = load_structural_product(out, "normed")
+        build_structural_product(refset, tractogram_path=tiny_tck, output_dir=out)
+        prod = load_structural_product(out)
 
         t_idx = prod.targets.index(target_a)
         starts = prod.endpoints_start
@@ -784,8 +714,8 @@ class TestStructuralProduct:
         refset = build_reference_set(source, name="normed", normalize="common-support")
 
         out = tmp_path / "out"
-        build_structural_product([refset], tractogram_path=tiny_tck, output_dir=out)
-        prod = load_structural_product(out, "normed")
+        build_structural_product(refset, tractogram_path=tiny_tck, output_dir=out)
+        prod = load_structural_product(out)
 
         for t_idx, target in enumerate(prod.targets):
             normalized = np.asarray(refset.get_map(target).dataobj)
@@ -816,21 +746,14 @@ class TestStructuralProduct:
         monkeypatch.setattr(mrtrix_mod, "check_mrtrix_available", lambda: True)
         monkeypatch.setattr(mrtrix_mod, "run_mrtrix_command", fake_run)
 
-        prod = build_structural_product(
-            [small_refset], tractogram_path=tiny_tck, output_dir=tmp_path
-        )[small_refset.name]
+        prod = build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
 
         assert len(captured) == len(small_refset.targets)
         expected = prod.combined_values("product")
         for j, (target, call) in enumerate(zip(small_refset.targets, captured, strict=True)):
             assert call["cmd"][0] == "tckmap"
             assert str(tiny_tck) in call["cmd"]
-            out = (
-                tmp_path
-                / "sets"
-                / small_refset.name
-                / f"target-{target}_lens-structural_networkmap.nii.gz"
-            )
+            out = tmp_path / f"target-{target}_lens-structural_networkmap.nii.gz"
             assert str(out) in call["cmd"]
             np.testing.assert_allclose(call["weights"], expected[:, j], rtol=1e-5, atol=1e-6)
 
@@ -838,16 +761,9 @@ class TestStructuralProduct:
     def test_structural_networkmaps_written(self, small_refset, in_support_tck, tmp_path):
         """With MRtrix present, one weighted track-density map per target is
         written on the set's grid."""
-        build_structural_product(
-            [small_refset], tractogram_path=in_support_tck, output_dir=tmp_path
-        )
+        build_structural_product(small_refset, tractogram_path=in_support_tck, output_dir=tmp_path)
         for target in small_refset.targets:
-            path = (
-                tmp_path
-                / "sets"
-                / small_refset.name
-                / f"target-{target}_lens-structural_networkmap.nii.gz"
-            )
+            path = tmp_path / f"target-{target}_lens-structural_networkmap.nii.gz"
             assert path.exists()
             img = nib.load(path)
             assert img.shape == MASK_SHAPE
@@ -870,9 +786,9 @@ class TestStructuralProduct:
         monkeypatch.setattr(mrtrix_mod, "check_mrtrix_available", unavailable)
 
         with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
-            build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+            build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
         assert "network map" in caplog.text.lower()
-        prod = load_structural_product(tmp_path, small_refset.name)
+        prod = load_structural_product(tmp_path)
         assert prod.endpoint_values_raw.shape[0] == N_FAKE_STREAMLINES
 
     def test_set_without_recorded_normalization_params_is_rejected(
@@ -882,44 +798,34 @@ class TestStructuralProduct:
         with what has no recoverable raw values."""
         small_refset.metadata["normalize"] = "common-support"
         with pytest.raises(RefmapError, match="normalization parameters"):
-            build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+            build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
 
     def test_old_schema_product_is_rejected_with_an_actionable_error(
         self, small_refset, tiny_tck, tmp_path
     ):
-        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
-        path = tmp_path / "sets" / small_refset.name / "structural_endpoints.h5"
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
+        path = tmp_path / "structural_endpoints.h5"
         with h5py.File(path, "r+") as hf:
             hf.attrs["schema_version"] = 1
         with pytest.raises(RefmapError, match="--overwrite"):
-            load_structural_product(tmp_path, small_refset.name)
-
-    def test_multiple_sets(self, small_refset, second_refset, tiny_tck, tmp_path):
-        build_structural_product(
-            [small_refset, second_refset], tractogram_path=tiny_tck, output_dir=tmp_path
-        )
-        assert sorted(list_sets(tmp_path)) == ["second", "small"]
-        prod_small = load_structural_product(tmp_path, "small")
-        prod_second = load_structural_product(tmp_path, "second")
-        assert prod_small.endpoint_values_raw.shape[2] == 2
-        assert prod_second.endpoint_values_raw.shape[2] == 1
+            load_structural_product(tmp_path)
 
     def test_empty_tractogram(self, small_refset, tmp_path):
         empty_path = tmp_path / "empty.tck"
         nib.streamlines.save(Tractogram([], affine_to_rasmm=np.eye(4)), str(empty_path))
         build_structural_product(
-            [small_refset], tractogram_path=empty_path, output_dir=tmp_path / "out"
+            small_refset, tractogram_path=empty_path, output_dir=tmp_path / "out"
         )
-        prod = load_structural_product(tmp_path / "out", small_refset.name)
+        prod = load_structural_product(tmp_path / "out")
         assert prod.endpoint_values_raw.shape == (0, 2, len(small_refset.targets))
         assert prod.combined_values("mean").shape == (0, len(small_refset.targets))
 
     def test_overwrite_protection(self, small_refset, tiny_tck, tmp_path):
-        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
         with pytest.raises(FileExistsError):
-            build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+            build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
         build_structural_product(
-            [small_refset], tractogram_path=tiny_tck, output_dir=tmp_path, overwrite=True
+            small_refset, tractogram_path=tiny_tck, output_dir=tmp_path, overwrite=True
         )
 
 
@@ -946,9 +852,7 @@ class TestProgressReporting:
         self, fake_connectome, small_refset, tmp_path, monkeypatch
     ):
         seen = self._spy(monkeypatch)
-        build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
+        build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=tmp_path)
         batch_bars = [k for k in seen if k["unit"] == "batch"]
         assert batch_bars, seen
         assert batch_bars[0]["total"] == len(list_connectome_batch_files(fake_connectome))
@@ -958,25 +862,11 @@ class TestProgressReporting:
         self, small_refset, tiny_tck, tmp_path, monkeypatch
     ):
         seen = self._spy(monkeypatch)
-        build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
         target_bars = [k for k in seen if k["unit"] == "target"]
         assert target_bars, seen
         assert target_bars[0]["total"] == len(small_refset.targets)
         assert small_refset.name in target_bars[0]["desc"]
-
-
-class TestListSets:
-    def test_no_sets_dir_returns_empty(self, tmp_path):
-        assert list_sets(tmp_path) == []
-
-    def test_lists_functional_and_structural_sets(
-        self, fake_connectome, small_refset, second_refset, tiny_tck, tmp_path
-    ):
-        build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
-        build_structural_product([second_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
-        assert sorted(list_sets(tmp_path)) == ["second", "small"]
 
 
 class TestStreamEndpoints:

@@ -390,10 +390,8 @@ def _voxel_target_correlations(
     return (yz.T @ xz) / n_t  # (n_voxels, n_targets)
 
 
-def _networkmap_path(output_dir: str | Path, set_name: str, target: str) -> Path:
-    return (
-        Path(output_dir) / "sets" / set_name / f"target-{target}_lens-functional_networkmap.nii.gz"
-    )
+def _networkmap_path(output_dir: str | Path, target: str) -> Path:
+    return Path(output_dir) / f"target-{target}_lens-functional_networkmap.nii.gz"
 
 
 def _write_functional_networkmaps(
@@ -415,7 +413,7 @@ def _write_functional_networkmaps(
     for j, target in enumerate(refset.targets):
         volume = np.zeros(tuple(mask_shape), dtype=np.float32)
         volume[mask_indices[0], mask_indices[1], mask_indices[2]] = mean_correlations[:, j]
-        path = _networkmap_path(output_dir, refset.name, target)
+        path = _networkmap_path(output_dir, target)
         path.parent.mkdir(parents=True, exist_ok=True)
         nib.save(nib.Nifti1Image(volume, np.asarray(mask_affine)), path)
         paths.append(path)
@@ -637,82 +635,60 @@ def read_batch_timeseries(path: Path) -> np.ndarray:
 # ----------------------------------------------------------------------
 
 
-def _validate_sets(sets: list[ReferenceMapSet]) -> None:
-    if not sets:
-        raise RefmapError("At least one reference-map set is required.")
-    names = [s.name for s in sets]
-    if len(set(names)) != len(names):
-        raise RefmapError(f"Duplicate reference-map set names: {sorted(names)}")
-
-
 def build_functional_product(
-    sets: list[ReferenceMapSet],
+    refset: ReferenceMapSet,
     connectome_path: str | Path,
     output_dir: str | Path,
     *,
     overwrite: bool = False,
     verbose: bool = False,
-) -> dict[str, FunctionalProduct]:
-    """Build stage-1 reference timeseries for every set in ONE connectome pass.
+) -> FunctionalProduct:
+    """Build the atlas's stage-1 reference timeseries in one connectome pass.
 
-    Iterates connectome batches exactly once regardless of how many *sets*
-    are given: for each subject, every set's stage-1 timeseries is computed
-    from that subject's already-in-memory BOLD before moving to the next
-    subject (``for subject: for set:``). Per-set outputs are independent --
-    preparing set A alone or alongside other sets yields identical A output
-    (each target is univariate, so nothing outside a target's own map enters
-    its computation).
+    Every target is univariate: nothing outside a target's own map enters
+    its computation, so adding or removing targets cannot change another
+    target's timeseries.
 
     The same pass also accumulates one functional **network map** per target
-    (``target-<t>_lens-functional_networkmap.nii.gz`` in the set directory):
-    the mean across connectome subjects of each voxel's temporal correlation
-    with that target's stage-1 timeseries, on the connectome grid. These are
-    prepare-only, interpretive outputs -- the run-time lens never reads them.
+    (``target-<t>_lens-functional_networkmap.nii.gz`` in the atlas
+    directory): the mean across connectome subjects of each voxel's temporal
+    correlation with that target's stage-1 timeseries, on the connectome
+    grid. These are prepare-only, interpretive outputs -- the run-time lens
+    never reads them.
 
     Parameters
     ----------
-    sets : list[ReferenceMapSet]
-        Sets to build products for. Names must be unique.
+    refset : ReferenceMapSet
+        The atlas's reference-map set.
     connectome_path : str or Path
         A single HDF5 batch file or a directory of them (see
         :func:`~lacuna.assets.connectomes.functional_io.list_connectome_batch_files`).
     output_dir : str or Path
-        Product root; each set's product is written to
-        ``<output_dir>/sets/<name>/functional_timeseries.h5``.
+        The atlas directory; the product is written to
+        ``<output_dir>/functional_timeseries.h5``.
     overwrite : bool
-        If False (default), raise ``FileExistsError`` when a product file
-        already exists for any set (checked up front, before the
-        connectome pass).
+        If False (default), raise ``FileExistsError`` when the product file
+        already exists (checked up front, before the connectome pass).
     verbose : bool
         Log per-batch progress.
-
-    Returns
-    -------
-    dict[str, FunctionalProduct]
-        Keyed by set name.
 
     Raises
     ------
     RefmapError
-        If *sets* is empty, has duplicate names, a set's stage-1 mask
-        (intersection of nonzero voxels across its target maps, within the
-        connectome mask) is empty, or a target map is constant over that
-        mask (see :func:`_stage1_timeseries`).
+        If the stage-1 mask (intersection of nonzero voxels across the
+        target maps, within the connectome mask) is empty, or a target map
+        is constant over that mask (see :func:`_stage1_timeseries`).
     FileExistsError
         If an output file exists and *overwrite* is False.
     """
-    _validate_sets(sets)
     connectome_path = Path(connectome_path)
     output_dir = Path(output_dir)
 
-    output_paths = {s.name: _functional_product_path(output_dir, s.name) for s in sets}
-    if not overwrite:
-        for name, path in output_paths.items():
-            if path.exists():
-                raise FileExistsError(
-                    f"Functional product already exists for set '{name}': {path}. "
-                    "Pass overwrite=True to replace."
-                )
+    output_path = _functional_product_path(output_dir)
+    if not overwrite and output_path.exists():
+        raise FileExistsError(
+            f"Functional product already exists: {output_path}. " "Pass overwrite=True to replace."
+        )
 
     batch_files = list_connectome_batch_files(connectome_path)
     mask_info = read_mask_info(batch_files[0])
@@ -720,48 +696,38 @@ def build_functional_product(
     mask_affine = mask_info["mask_affine"]
     mask_shape = mask_info["mask_shape"]
 
-    prepared: list[dict[str, Any]] = []
-    for refset in sets:
-        matrix = _refset_matrix_on_grid(refset, mask_indices, mask_affine, mask_shape)
-        mask1 = _stage1_mask(matrix)
-        if not mask1.any():
-            raise RefmapError(
-                f"Set '{refset.name}': stage-1 mask is empty (no voxel is nonzero across "
-                "all target maps within the connectome mask)."
-            )
-        # Constant maps are rejected HERE, before any connectome batch is
-        # read: the same condition raised from inside the per-subject loop
-        # (see the backstop in _stage1_timeseries) would surface an hour
-        # into a GSP1000 pass, and with only column indices instead of the
-        # set and target names a CLI user can actually act on.
-        flat = np.flatnonzero(matrix[:, mask1].std(axis=1) == 0)
-        if flat.size:
-            flat_names = ", ".join(f"'{refset.targets[i]}'" for i in flat)
-            raise RefmapError(
-                f"Set '{refset.name}': target map(s) {flat_names} are constant "
-                "over the stage-1 mask, so their spatial correlation with the "
-                "BOLD signal is undefined. This usually means a map is empty "
-                "or near-empty on the connectome's voxel grid."
-            )
-        _log_target_correlations(refset.name, refset.targets, matrix, mask1)
-        prepared.append(
-            {
-                "refset": refset,
-                "matrix": matrix,
-                "mask1": mask1,
-                "rows": [],
-                # Running sum of per-subject voxel-target correlations for
-                # the network maps -- accumulated during the same pass, so
-                # the maps cost no extra connectome read.
-                "netmap_sum": np.zeros((len(mask_indices[0]), len(refset.targets))),
-            }
+    matrix = _refset_matrix_on_grid(refset, mask_indices, mask_affine, mask_shape)
+    mask1 = _stage1_mask(matrix)
+    if not mask1.any():
+        raise RefmapError(
+            f"Set '{refset.name}': stage-1 mask is empty (no voxel is nonzero across "
+            "all target maps within the connectome mask)."
         )
+    # Constant maps are rejected HERE, before any connectome batch is
+    # read: the same condition raised from inside the per-subject loop
+    # (see the backstop in _stage1_timeseries) would surface an hour
+    # into a GSP1000 pass, and with only column indices instead of the
+    # set and target names a CLI user can actually act on.
+    flat = np.flatnonzero(matrix[:, mask1].std(axis=1) == 0)
+    if flat.size:
+        flat_names = ", ".join(f"'{refset.targets[i]}'" for i in flat)
+        raise RefmapError(
+            f"Set '{refset.name}': target map(s) {flat_names} are constant "
+            "over the stage-1 mask, so their spatial correlation with the "
+            "BOLD signal is undefined. This usually means a map is empty "
+            "or near-empty on the connectome's voxel grid."
+        )
+    _log_target_correlations(refset.name, refset.targets, matrix, mask1)
+    rows_per_subject: list[np.ndarray] = []
+    # Running sum of per-subject voxel-target correlations for the network
+    # maps -- accumulated during the same pass, so the maps cost no extra
+    # connectome read.
+    netmap_sum = np.zeros((len(mask_indices[0]), len(refset.targets)))
 
     subject_keys: list[str] = []
-    set_label = ", ".join(s.name for s in sets)
     batch_iter = progress_bar(
         batch_files,
-        desc=f"Stage-1 timeseries [{set_label}]",
+        desc=f"Stage-1 timeseries [{refset.name}]",
         unit="batch",
         total=len(batch_files),
     )
@@ -775,52 +741,46 @@ def build_functional_product(
         for i in range(n_subjects):
             subject_keys.append(subject_key(bf, i))
             bold = batch_ts[i]  # (n_timepoints, n_voxels)
-            for item in prepared:
-                rows = _stage1_timeseries(bold, item["matrix"], item["mask1"])
-                item["rows"].append(rows)
-                item["netmap_sum"] += _voxel_target_correlations(bold, rows)
+            rows = _stage1_timeseries(bold, matrix, mask1)
+            rows_per_subject.append(rows)
+            netmap_sum += _voxel_target_correlations(bold, rows)
         del batch_ts
 
     if not subject_keys:
         raise RefmapError(f"Connectome at {connectome_path} yielded zero subjects.")
 
     created_at = datetime.now(timezone.utc).isoformat()
-    products: dict[str, FunctionalProduct] = {}
-    for item in prepared:
-        refset: ReferenceMapSet = item["refset"]
-        stacked = np.stack(item["rows"], axis=0).astype(np.float32)  # (n_sub, T, k)
-        netmap_paths = _write_functional_networkmaps(
-            refset,
-            item["netmap_sum"] / len(subject_keys),
-            mask_indices,
-            mask_affine,
-            mask_shape,
-            output_dir,
-        )
-        prod = FunctionalProduct(
-            set_name=refset.name,
-            targets=list(refset.targets),
-            subject_keys=list(subject_keys),
-            timeseries=stacked,
-            metadata={
-                "connectome_path": str(connectome_path),
-                "batch_files": [bf.name for bf in batch_files],
-                "n_subjects": len(subject_keys),
-                "n_timepoints": int(stacked.shape[1]),
-                "method": "stage1_univariate_spatial_correlation",
-                "networkmap_files": [p.name for p in netmap_paths],
-                "created_at": created_at,
-                "lacuna_version": __version__,
-            },
-        )
-        save_functional_product(prod, output_dir, overwrite=True)
-        products[refset.name] = prod
-
-    return products
+    stacked = np.stack(rows_per_subject, axis=0).astype(np.float32)  # (n_sub, T, k)
+    netmap_paths = _write_functional_networkmaps(
+        refset,
+        netmap_sum / len(subject_keys),
+        mask_indices,
+        mask_affine,
+        mask_shape,
+        output_dir,
+    )
+    prod = FunctionalProduct(
+        set_name=refset.name,
+        targets=list(refset.targets),
+        subject_keys=list(subject_keys),
+        timeseries=stacked,
+        metadata={
+            "connectome_path": str(connectome_path),
+            "batch_files": [bf.name for bf in batch_files],
+            "n_subjects": len(subject_keys),
+            "n_timepoints": int(stacked.shape[1]),
+            "method": "stage1_univariate_spatial_correlation",
+            "networkmap_files": [p.name for p in netmap_paths],
+            "created_at": created_at,
+            "lacuna_version": __version__,
+        },
+    )
+    save_functional_product(prod, output_dir, overwrite=True)
+    return prod
 
 
-def _functional_product_path(output_dir: str | Path, set_name: str) -> Path:
-    return Path(output_dir) / "sets" / set_name / FUNCTIONAL_PRODUCT_FILENAME
+def _functional_product_path(output_dir: str | Path) -> Path:
+    return Path(output_dir) / FUNCTIONAL_PRODUCT_FILENAME
 
 
 def save_functional_product(
@@ -829,8 +789,8 @@ def save_functional_product(
     *,
     overwrite: bool = False,
 ) -> Path:
-    """Save a :class:`FunctionalProduct` under ``<output_dir>/sets/<name>/``."""
-    path = _functional_product_path(output_dir, prod.set_name)
+    """Save a :class:`FunctionalProduct` into the atlas directory."""
+    path = _functional_product_path(output_dir)
     if path.exists() and not overwrite:
         raise FileExistsError(f"Output exists: {path}. Pass overwrite=True to replace.")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -854,11 +814,11 @@ def save_functional_product(
     return path
 
 
-def load_functional_product(output_dir: str | Path, set_name: str) -> FunctionalProduct:
-    """Load a :class:`FunctionalProduct` from ``<output_dir>/sets/<name>/``."""
-    path = _functional_product_path(output_dir, set_name)
+def load_functional_product(output_dir: str | Path) -> FunctionalProduct:
+    """Load the :class:`FunctionalProduct` from an atlas directory."""
+    path = _functional_product_path(output_dir)
     if not path.exists():
-        raise RefmapError(f"No functional product found for set '{set_name}' at {path}.")
+        raise RefmapError(f"No functional product found at {path}.")
 
     with h5py.File(path, "r") as hf:
         schema_version = int(hf.attrs.get("schema_version", -1))
@@ -871,6 +831,7 @@ def load_functional_product(output_dir: str | Path, set_name: str) -> Functional
         targets = _decode_strings(hf["targets"][:])
         subject_keys = _decode_strings(hf["subject_keys"][:])
         metadata = json.loads(hf.attrs.get("metadata", "{}"))
+        set_name = str(hf.attrs.get("set_name", ""))
 
     return FunctionalProduct(
         set_name=set_name,
@@ -984,133 +945,116 @@ def _mm_to_voxel(
 
 
 def build_structural_product(
-    sets: list[ReferenceMapSet],
+    refset: ReferenceMapSet,
     tractogram_path: str | Path,
     output_dir: str | Path,
     *,
     overwrite: bool = False,
-) -> dict[str, StructuralProduct]:
-    """Build per-streamline RAW reference-map endpoint values for every set.
+) -> StructuralProduct:
+    """Build the atlas's per-streamline RAW reference-map endpoint values.
 
-    Loads *tractogram_path* once; for each set, endpoint mm-coordinates are
-    mapped to that set's own voxel grid (sets may differ in resolution),
-    and each target map is sampled at both endpoints. Both endpoints are
-    stored separately and in RAW (pre-normalization) units, alongside the
-    set's per-target normalization parameters and the endpoint voxel
-    coordinates, so a run-time lesion-streamline intersection can select
-    rows by streamline index without re-reading the tractogram and apply
-    ANY endpoint combination rule -- see :class:`StructuralProduct` for why
-    a stored ``mean`` was not enough.
+    Endpoint mm-coordinates are mapped to the atlas's voxel grid, and each
+    target map is sampled at both endpoints. Both endpoints are stored
+    separately and in RAW (pre-normalization) units, alongside the atlas's
+    per-target normalization parameters and the endpoint voxel coordinates,
+    so a run-time lesion-streamline intersection can select rows by
+    streamline index without re-reading the tractogram and apply ANY
+    endpoint combination rule -- see :class:`StructuralProduct` for why a
+    stored ``mean`` was not enough.
 
-    The set's maps are normalized, so the raw values are recovered by
-    inverting the set's own per-target transform (its
-    ``normalize_params`` provenance); this is exact, the transform being a
-    per-target affine map.
+    The atlas's maps are normalized, so the raw values are recovered by
+    inverting its own per-target transform (its ``normalize_params``
+    provenance); this is exact, the transform being a per-target affine map.
 
     Parameters
     ----------
-    sets : list[ReferenceMapSet]
-        Sets to build products for. Names must be unique. Each must carry
-        ``normalize_params`` in its metadata (every set built by
-        ``lacuna prepare ntf`` does), unless it was never normalized.
+    refset : ReferenceMapSet
+        The atlas's reference-map set. Must carry ``normalize_params`` in
+        its metadata (every atlas built by ``lacuna prepare ntf`` does),
+        unless it was never normalized.
     tractogram_path : str or Path
         Path to a ``.tck`` (or other nibabel-readable) tractogram.
     output_dir : str or Path
-        Product root; each set's product is written to
-        ``<output_dir>/sets/<name>/structural_endpoints.h5``.
+        The atlas directory; the product is written to
+        ``<output_dir>/structural_endpoints.h5``.
     overwrite : bool
-        If False (default), raise ``FileExistsError`` when a product file
-        already exists for any set.
-
-    Returns
-    -------
-    dict[str, StructuralProduct]
-        Keyed by set name.
+        If False (default), raise ``FileExistsError`` when the product file
+        already exists.
 
     Raises
     ------
     RefmapError
-        If a set was normalized but its provenance does not record the
+        If the atlas was normalized but its provenance does not record the
         per-target parameters that normalization applied.
     """
-    _validate_sets(sets)
     tractogram_path = Path(tractogram_path)
     output_dir = Path(output_dir)
 
-    output_paths = {s.name: _structural_product_path(output_dir, s.name) for s in sets}
-    if not overwrite:
-        for name, path in output_paths.items():
-            if path.exists():
-                raise FileExistsError(
-                    f"Structural product already exists for set '{name}': {path}. "
-                    "Pass overwrite=True to replace."
-                )
+    output_path = _structural_product_path(output_dir)
+    if not overwrite and output_path.exists():
+        raise FileExistsError(
+            f"Structural product already exists: {output_path}. " "Pass overwrite=True to replace."
+        )
 
     starts_mm, ends_mm, n_streamlines = _stream_endpoints(tractogram_path)
 
     created_at = datetime.now(timezone.utc).isoformat()
-    products: dict[str, StructuralProduct] = {}
-    for refset in sets:
-        reference_img = refset.get_map(refset.targets[0])
-        affine = reference_img.affine
-        shape = reference_img.shape
+    reference_img = refset.get_map(refset.targets[0])
+    affine = reference_img.affine
+    shape = reference_img.shape
 
-        starts_vox = _mm_to_voxel(starts_mm, affine, shape)
-        ends_vox = _mm_to_voxel(ends_mm, affine, shape)
+    starts_vox = _mm_to_voxel(starts_mm, affine, shape)
+    ends_vox = _mm_to_voxel(ends_mm, affine, shape)
 
-        n_targets = len(refset.targets)
-        params = _normalization_params(refset)
-        endpoint_values_raw = np.zeros((n_streamlines, 2, n_targets), dtype=np.float32)
-        norm_mean = np.zeros(n_targets, dtype=np.float64)
-        norm_sd = np.zeros(n_targets, dtype=np.float64)
-        target_iter = progress_bar(
-            list(enumerate(refset.targets)),
-            desc=f"Endpoint values [{refset.name}]",
-            unit="target",
-            total=n_targets,
-        )
-        for t_idx, target in target_iter:
-            mean, sd = params[target]
-            norm_mean[t_idx] = mean
-            norm_sd[t_idx] = sd
-            data = np.asarray(refset.get_map(target).dataobj)
-            val_start = data[starts_vox[:, 0], starts_vox[:, 1], starts_vox[:, 2]]
-            val_end = data[ends_vox[:, 0], ends_vox[:, 1], ends_vox[:, 2]]
-            endpoint_values_raw[:, 0, t_idx] = raw_from_normalized(val_start, mean, sd)
-            endpoint_values_raw[:, 1, t_idx] = raw_from_normalized(val_end, mean, sd)
-
-        prod = StructuralProduct(
-            set_name=refset.name,
-            targets=list(refset.targets),
-            endpoint_values_raw=endpoint_values_raw,
-            normalization_mean=norm_mean,
-            normalization_sd=norm_sd,
-            endpoints_start=starts_vox,
-            endpoints_end=ends_vox,
-            metadata={
-                "tractogram_path": str(tractogram_path),
-                "n_streamlines": n_streamlines,
-                # What is STORED (raw, both endpoints); the combination rule
-                # is a run-time choice, not a property of the product.
-                "endpoint_values": "raw_per_endpoint",
-                "normalize": str(refset.metadata.get("normalize", "none")),
-                "created_at": created_at,
-                "lacuna_version": __version__,
-            },
-        )
-        netmap_paths = _write_structural_networkmaps(refset, prod, tractogram_path, output_dir)
-        if netmap_paths:
-            prod.metadata["networkmap_files"] = [p.name for p in netmap_paths]
-        save_structural_product(prod, output_dir, overwrite=True)
-        products[refset.name] = prod
-
-    return products
-
-
-def _structural_networkmap_path(output_dir: str | Path, set_name: str, target: str) -> Path:
-    return (
-        Path(output_dir) / "sets" / set_name / f"target-{target}_lens-structural_networkmap.nii.gz"
+    n_targets = len(refset.targets)
+    params = _normalization_params(refset)
+    endpoint_values_raw = np.zeros((n_streamlines, 2, n_targets), dtype=np.float32)
+    norm_mean = np.zeros(n_targets, dtype=np.float64)
+    norm_sd = np.zeros(n_targets, dtype=np.float64)
+    target_iter = progress_bar(
+        list(enumerate(refset.targets)),
+        desc=f"Endpoint values [{refset.name}]",
+        unit="target",
+        total=n_targets,
     )
+    for t_idx, target in target_iter:
+        mean, sd = params[target]
+        norm_mean[t_idx] = mean
+        norm_sd[t_idx] = sd
+        data = np.asarray(refset.get_map(target).dataobj)
+        val_start = data[starts_vox[:, 0], starts_vox[:, 1], starts_vox[:, 2]]
+        val_end = data[ends_vox[:, 0], ends_vox[:, 1], ends_vox[:, 2]]
+        endpoint_values_raw[:, 0, t_idx] = raw_from_normalized(val_start, mean, sd)
+        endpoint_values_raw[:, 1, t_idx] = raw_from_normalized(val_end, mean, sd)
+
+    prod = StructuralProduct(
+        set_name=refset.name,
+        targets=list(refset.targets),
+        endpoint_values_raw=endpoint_values_raw,
+        normalization_mean=norm_mean,
+        normalization_sd=norm_sd,
+        endpoints_start=starts_vox,
+        endpoints_end=ends_vox,
+        metadata={
+            "tractogram_path": str(tractogram_path),
+            "n_streamlines": n_streamlines,
+            # What is STORED (raw, both endpoints); the combination rule
+            # is a run-time choice, not a property of the product.
+            "endpoint_values": "raw_per_endpoint",
+            "normalize": str(refset.metadata.get("normalize", "none")),
+            "created_at": created_at,
+            "lacuna_version": __version__,
+        },
+    )
+    netmap_paths = _write_structural_networkmaps(refset, prod, tractogram_path, output_dir)
+    if netmap_paths:
+        prod.metadata["networkmap_files"] = [p.name for p in netmap_paths]
+    save_structural_product(prod, output_dir, overwrite=True)
+    return prod
+
+
+def _structural_networkmap_path(output_dir: str | Path, target: str) -> Path:
+    return Path(output_dir) / f"target-{target}_lens-structural_networkmap.nii.gz"
 
 
 def _write_structural_networkmaps(
@@ -1163,7 +1107,7 @@ def _write_structural_networkmaps(
         for j, target in target_iter:
             weights_path = Path(tmp) / f"{target}.txt"
             np.savetxt(weights_path, weights[:, j].astype(np.float64), fmt="%.9g")
-            out_path = _structural_networkmap_path(output_dir, refset.name, target)
+            out_path = _structural_networkmap_path(output_dir, target)
             out_path.parent.mkdir(parents=True, exist_ok=True)
             mrtrix_mod.compute_weighted_tdi_map(
                 tractogram_path,
@@ -1176,8 +1120,8 @@ def _write_structural_networkmaps(
     return paths
 
 
-def _structural_product_path(output_dir: str | Path, set_name: str) -> Path:
-    return Path(output_dir) / "sets" / set_name / STRUCTURAL_PRODUCT_FILENAME
+def _structural_product_path(output_dir: str | Path) -> Path:
+    return Path(output_dir) / STRUCTURAL_PRODUCT_FILENAME
 
 
 def save_structural_product(
@@ -1186,8 +1130,8 @@ def save_structural_product(
     *,
     overwrite: bool = False,
 ) -> Path:
-    """Save a :class:`StructuralProduct` under ``<output_dir>/sets/<name>/``."""
-    path = _structural_product_path(output_dir, prod.set_name)
+    """Save a :class:`StructuralProduct` into the atlas directory."""
+    path = _structural_product_path(output_dir)
     if path.exists() and not overwrite:
         raise FileExistsError(f"Output exists: {path}. Pass overwrite=True to replace.")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1216,17 +1160,17 @@ def save_structural_product(
     return path
 
 
-def load_structural_product(output_dir: str | Path, set_name: str) -> StructuralProduct:
-    """Load a :class:`StructuralProduct` from ``<output_dir>/sets/<name>/``.
+def load_structural_product(output_dir: str | Path) -> StructuralProduct:
+    """Load the :class:`StructuralProduct` from an atlas directory.
 
     A product written by an older lacuna is rejected outright rather than
     migrated: schema v1 stored only the MEAN of the two already-normalized
     endpoint values, so the raw per-endpoint values v2 is built around
     cannot be reconstructed from it.
     """
-    path = _structural_product_path(output_dir, set_name)
+    path = _structural_product_path(output_dir)
     if not path.exists():
-        raise RefmapError(f"No structural product found for set '{set_name}' at {path}.")
+        raise RefmapError(f"No structural product found at {path}.")
 
     with h5py.File(path, "r") as hf:
         schema_version = int(hf.attrs.get("schema_version", -1))
@@ -1249,6 +1193,7 @@ def load_structural_product(output_dir: str | Path, set_name: str) -> Structural
         endpoints_end = hf["endpoints_end"][:]
         targets = _decode_strings(hf["targets"][:])
         metadata = json.loads(hf.attrs.get("metadata", "{}"))
+        set_name = str(hf.attrs.get("set_name", ""))
 
     return StructuralProduct(
         set_name=set_name,
@@ -1269,11 +1214,3 @@ def load_structural_product(output_dir: str | Path, set_name: str) -> Structural
 
 def _decode_strings(arr: np.ndarray) -> list[str]:
     return [v.decode("utf-8") if isinstance(v, bytes) else str(v) for v in arr]
-
-
-def list_sets(output_dir: str | Path) -> list[str]:
-    """List reference-map set names present under ``<output_dir>/sets/``."""
-    sets_dir = Path(output_dir) / "sets"
-    if not sets_dir.exists():
-        return []
-    return sorted(p.name for p in sets_dir.iterdir() if p.is_dir())

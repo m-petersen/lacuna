@@ -7,7 +7,7 @@ given analysis consumes. Targets are named after the analysis they prepare for
 | Target | Produces | Consumed by |
 |--------|----------|-------------|
 | `afnm` | A parcel-level N×N connectivity matrix | `--matrix-path` in [`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping) |
-| `ntf` | Normalized reference-map sets and their per-lens products | `--refmaps-dir` in [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) |
+| `ntf` | A normalized neurotransmitter atlas and its per-lens products | `--ntatlas-dir` in [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) |
 
 ## Synopsis
 
@@ -68,65 +68,71 @@ records the source connectome, atlas, and shape. `lacuna run afnm` consumes the
 
 ## `lacuna prepare ntf`
 
-Builds one or more named reference-map sets — bundled collections (e.g. the
-neurotransmitter PET collection), directories of NIfTI maps, or ROI tables painted onto
-a parcellation — normalizes them, and optionally precomputes the per-lens products
+Builds a named reference-map atlas — a bundled collection (e.g. the neurotransmitter
+PET collection), a directory of NIfTI maps, or a ROI table painted onto a
+parcellation — normalizes it, and optionally precomputes the per-lens products
 [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) consumes: a
 functional stage-1 reference-timeseries product (`--connectome-path`) and a structural
-per-streamline endpoint-value product (`--tractogram-path`).
+per-streamline endpoint-value product (`--tractogram-path`). The `--output` directory
+**is** the atlas (flat layout, one atlas per invocation); `lacuna run ntf` consumes it
+via `--ntatlas-dir`.
 
 ### Required arguments
 
 | Argument | Description |
 |----------|-------------|
-| `--reference-maps SOURCE` | A reference-map source: a bundled set name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). Repeatable to build several sets in one pass. The set name (bundled name / directory basename / table stem, or `--set-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
-| `--output DIR`, `-o DIR` | Output directory. Sets are written under `DIR/sets/<name>/`. |
+| `--reference-maps SOURCE` | The atlas source: a bundled collection name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). The atlas name (bundled name / directory basename / table stem, or `--set-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
+| `--output DIR`, `-o DIR` | The atlas directory. Written flat: provenance, target maps, products, and network maps at the top level. |
 
 ### Optional inputs
 
 | Option | Description |
 |--------|-------------|
-| `--set-name NAME` | Explicit name for the reference-map set built from the corresponding `--reference-maps` source, matched by position (one `--set-name` per `--reference-maps`, same order). Overrides the default name — required when that default isn't a plain alphanumeric slug. |
-| `--connectome-path PATH` | Whole-brain functional connectome (voxelwise HDF5 file or directory, from `lacuna fetch gsp1000`). When given, builds the stage-1 reference timeseries product for every set. |
-| `--tractogram-path PATH` | `.tck` tractogram (from `lacuna fetch dtor985`). When given, builds the per-streamline endpoint-value product for every set. |
+| `--set-name NAME` | Explicit name for the atlas. Overrides the default name — required when that default isn't a plain alphanumeric slug. |
+| `--connectome-path PATH` | Whole-brain functional connectome (voxelwise HDF5 file or directory, from `lacuna fetch gsp1000`). When given, builds the stage-1 reference timeseries product. |
+| `--tractogram-path PATH` | `.tck` tractogram (from `lacuna fetch dtor985`). When given, builds the per-streamline endpoint-value product. |
 
 ### Parcellation selection
 
-Required if any `--reference-maps` source is a `*.tsv` table.
+Required if the `--reference-maps` source is a `*.tsv` table.
 
 | Option | Description |
 |--------|-------------|
 | `--parcellation NAME` \| `NIFTI LABELS SPACE [...]` | A single bundled atlas name (e.g. `schaefer2018parcels400networks17`), or three values `NIFTI LABELS SPACE` for a custom parcellation. |
-| `--space SPACE` | Coordinate space of directory reference-map sources. Required when it cannot be detected from a shared `space-<X>` filename entity across every map in the directory. |
+| `--space SPACE` | Coordinate space of a directory reference-map source. Required when it cannot be detected from a shared `space-<X>` filename entity across every map in the directory. |
 
 ### Other options
 
 | Option | Description |
 |--------|-------------|
-| `--normalize DOMAIN` | Normalization domain for every set built by this call (default: `common-support`). `common-support` z-scores each map over the intersection of all maps' nonzero supports (the domain the stage-1 correlation operates on); `own-support` z-scores each map over its own nonzero voxels; `none` leaves values as provided. Pass `none` for a ROI table whose values were already summarized from normalized maps — re-normalizing those over the parcellation footprint re-references every target. See [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#4-normalization-domain-and-why-common-support-is-the-default) for why `common-support` is the default. |
-| `--overwrite` | Overwrite existing sets/products instead of skipping them. |
+| `--normalize DOMAIN` | Normalization domain of the atlas (default: `common-support`). `common-support` z-scores each map over the intersection of all maps' nonzero supports (the domain the stage-1 correlation operates on); `own-support` z-scores each map over its own nonzero voxels; `none` leaves values as provided. Pass `none` for a ROI table whose values were already summarized from normalized maps — re-normalizing those over the parcellation footprint re-references every target. See [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#4-normalization-domain-and-why-common-support-is-the-default) for why `common-support` is the default. |
+| `--overwrite` | Overwrite an existing atlas/products instead of skipping them. |
 | `-v`, `--verbose` | Increase verbosity (`-v`=INFO, `-vv`=DEBUG). |
 
 ### Examples
 
 ```bash
-# Build the bundled neurotransmitter set, normalized set only
-lacuna prepare ntf --reference-maps nt --output /data/refmaps/
+# Build the bundled neurotransmitter atlas, maps only
+lacuna prepare ntf --reference-maps nt --output /data/ntatlas_nt/
 
-# Build the bundled set plus a custom ROI-table set, with both per-lens products
+# Build the atlas with both per-lens products
 lacuna prepare ntf \
     --reference-maps nt \
-    --reference-maps expression.tsv \
-    --parcellation schaefer2018parcels400networks17 \
     --connectome-path ~/.cache/lacuna/gsp1000/ \
     --tractogram-path ~/.cache/lacuna/dtor985/dtor985.tck \
-    --output /data/refmaps/
+    --output /data/ntatlas_nt/
+
+# A custom ROI-table atlas goes into its own directory
+lacuna prepare ntf \
+    --reference-maps expression.tsv \
+    --parcellation schaefer2018parcels400networks17 \
+    --output /data/ntatlas_expression/
 ```
 
 ### Output
 
 ```
-/data/refmaps/sets/<name>/
+/data/ntatlas_nt/
 ├── provenance.json           # schema version, domain, space, targets, normalize (+ its
 │                             #   per-target mean/SD), source
 ├── <target>.nii.gz           # one normalized NIfTI per target
@@ -140,27 +146,27 @@ The **network maps** are prepare-only, interpretive volumes — `lacuna run ntf`
 reads them. The functional one is each voxel's temporal correlation with the target's
 stage-1 reference timeseries, averaged across connectome subjects, on the connectome
 grid. The structural one is a weighted track-density map (`tckmap -tck_weights_in`)
-using the target's per-streamline endpoint-product weights, on the set's grid; it
+using the target's per-streamline endpoint-product weights, on the atlas's grid; it
 requires MRtrix3 and is skipped with a warning when MRtrix3 is not installed.
 
 **Measured cost** (bundled 22-target `nt` set; full GSP1000, 1000 subjects / 96 GB;
-full dTOR985, 11.8M streamlines / 12.5 GB): base set ~2 s; functional product +
+full dTOR985, 11.8M streamlines / 12.5 GB): atlas build ~2 s; functional product +
 network maps ~23 min; structural product + network maps ~23 min (`tckmap` re-reads
 the tractogram once per target); **~47 min total, ~11.3 GB peak RAM**. This runs once
 per reference set × connectome/tractogram — never per subject.
 
 The structural product stores the **raw** (pre-normalization) reference value at *each* of a
-streamline's two endpoints, together with the set's per-target normalization parameters, so
+streamline's two endpoints, together with the atlas's per-target normalization parameters, so
 the endpoint combination rule is a run-time choice rather than something baked in at prepare
 time (multiplying two z-scores, for instance, would rank a streamline between two
 receptor-poor regions like one between two rich regions). It is therefore about twice the
 size of a product storing one combined number per streamline.
 
-`lacuna run ntf` consumes the whole `sets/` directory via `--refmaps-dir` (one set per
+`lacuna run ntf` consumes the atlas directory via `--ntatlas-dir` (one atlas per
 directory, see [`lacuna run ntf`](05-run.md)).
 
 ## See also
 
 - [`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping) — consumes the matrix via `--matrix-path`
-- [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) — consumes the reference-map sets via `--refmaps-dir`
+- [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) — consumes the atlas via `--ntatlas-dir`
 - [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md) — the experiments behind the `ntf` defaults

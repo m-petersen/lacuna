@@ -214,7 +214,7 @@ lacuna run snm /bids /output \
 
 ## `lacuna run ntf` — Neurotransmitter Fingerprinting
 
-Relates a lesion to the reference-map set prepared under `--refmaps-dir` through up to
+Relates a lesion to the neurotransmitter atlas prepared under `--ntatlas-dir` through up to
 three lenses: focal overlap, structural streamline endpoint-product weights, and
 per-target temporal correlation against a normative connectome. Every target is scored
 independently at every stage — no joint fit anywhere — following the univariate
@@ -222,12 +222,11 @@ recommendation of Lawn et al. (2026, bioRxiv 10.64898/2026.06.10.731385). The se
 its per-lens products must be prepared first with
 [`lacuna prepare ntf`](04-prepare.md#lacuna-prepare-ntf).
 
-!!! note "One set per `--refmaps-dir`"
-    This command is the neurotransmitter target and exposes no set selection: it scores
-    whatever set is present under `--refmaps-dir`. If that directory holds more than one
-    prepared set, the run stops and lists them — prepare the neurotransmitter set into
-    its own output directory (the underlying engine is generic and can score several
-    sets, but that is not exposed on this CLI target).
+!!! note "One atlas per `--ntatlas-dir`"
+    This command is the neurotransmitter target: the directory it points at IS the
+    prepared atlas (flat layout — provenance, target maps, and per-lens products at
+    the top level), so there is nothing to select. A directory that is not a prepared
+    atlas fails with the `lacuna prepare ntf` hint.
 
 !!! warning "Cross-lens magnitude is not comparable"
     The three lenses agree on fingerprint *shape* (which targets rank high/low for a
@@ -244,8 +243,8 @@ its per-lens products must be prepared first with
 
 | Option | Description |
 |--------|-------------|
-| `--refmaps-dir PATH` | **(required)** A `lacuna prepare ntf` output directory (contains `sets/<name>/`). Must hold exactly one prepared set. |
-| `--lenses LENS [...]` | Lenses to compute (`focal`, `structural`, `functional`). Default: auto-select per set from the products available under `--refmaps-dir`. |
+| `--ntatlas-dir PATH` | **(required)** A `lacuna prepare ntf` output directory: the prepared atlas itself. |
+| `--lenses LENS [...]` | Lenses to compute (`focal`, `structural`, `functional`). Default: auto-select from the products available under `--ntatlas-dir`. |
 | `--structural-score {mean,share}` | Which structural aggregate becomes the primary `value` column (what `lacuna statistics` consumes). `mean`: per-streamline mean weight over the interrupted streamlines — size-independent, *what kind* of streamlines were cut. `share`: disconnected-weight share — the fraction of the tractogram's total weight for the target carried by the interrupted streamlines (Koch's `Percent` analogue) — size-coupled, *how much* of the target's connectivity was cut. Both always appear as their own TSV columns regardless of this choice. Default: `mean`. |
 | `--connectome-path PATH` | HDF5 connectome (file or batch directory) for the functional lens. Must be the same connectome the functional product was prepared from. |
 | `--tractogram-path PATH` | Tractogram (`.tck`) for the structural lens. Must be the same tractogram the structural product was built from. |
@@ -261,17 +260,17 @@ its per-lens products must be prepared first with
 
 ```bash
 # Score the prepared set with its auto-selected lenses
-lacuna run ntf /bids /output --refmaps-dir /data/refmaps
+lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt
 
 # Focal lens only
-lacuna run ntf /bids /output --refmaps-dir /data/refmaps --lenses focal
+lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt --lenses focal
 
 # Structural lens, explicit tractogram
-lacuna run ntf /bids /output --refmaps-dir /data/refmaps \
+lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \
     --lenses structural --tractogram-path /path/to/tractogram.tck
 
 # All three lenses, both connectome and tractogram supplied
-lacuna run ntf /bids /output --refmaps-dir /data/refmaps \
+lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \
     --connectome-path ~/.cache/lacuna/gsp1000/ \
     --tractogram-path ~/.cache/lacuna/dtor985/dtor985.tck \
     --lenses focal structural functional

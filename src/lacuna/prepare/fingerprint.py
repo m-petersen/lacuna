@@ -1,28 +1,30 @@
 """Build reference-map sets and per-lens products for lesion fingerprinting.
 
-Exposed via the ``lacuna prepare ntf`` CLI target. For each ``--reference-maps``
-source, resolves a :class:`~lacuna.refmaps.types.ReferenceMapSet` (downloading
-the bundled NiSpace-data neurotransmitter collection on first use, building
-from a directory of NIfTI maps, or painting a ROI table onto a parcellation),
-saves it under ``<output>/sets/<name>/``, then optionally builds the
-functional (``--connectome-path``) and/or structural (``--tractogram-path``)
-per-lens products consumed by ``lacuna run ntf``.
+Exposed via the ``lacuna prepare ntf`` CLI target. Resolves the
+``--reference-maps`` source into a
+:class:`~lacuna.refmaps.types.ReferenceMapSet` (downloading the bundled
+NiSpace-data neurotransmitter collection on first use, building from a
+directory of NIfTI maps, or painting a ROI table onto a parcellation), saves
+it flat into ``--output`` (the atlas directory ``lacuna run ntf`` consumes
+via ``--ntatlas-dir``), then optionally builds the functional
+(``--connectome-path``) and/or structural (``--tractogram-path``) per-lens
+products alongside it.
 
-Normalization: ``--normalize`` sets the domain every set built by one call
+Normalization: ``--normalize`` sets the domain the atlas
 is standardized over (``common-support`` by default, see
-:mod:`lacuna.refmaps.normalization`) and it is recorded in each set's
+:mod:`lacuna.refmaps.normalization`) and it is recorded in the atlas's
 ``provenance.json``. Pass ``--normalize none`` for an ROI table whose values
 were already summarized from normalized maps -- re-standardizing them over
 the parcellation footprint re-references every target and measurably
 reorders the focal and structural fingerprints.
 
-Overwrite semantics: without ``--overwrite``, a set or product that already
-exists on disk is left untouched and reported with a note rather than
-failing the whole build (sets are still loaded from disk so later steps --
-e.g. products -- see the complete requested set list). ``--overwrite``
-rebuilds everything requested. A reused set keeps the ``--normalize`` domain
-it was built with; when that differs from the domain this run asked for, a
-warning says so rather than letting the mismatch pass silently.
+Overwrite semantics: without ``--overwrite``, an atlas or product that
+already exists on disk is left untouched and reported with a note rather
+than failing the whole build (the atlas is still loaded from disk so later
+steps -- e.g. products -- can use it). ``--overwrite`` rebuilds everything
+requested. A reused atlas keeps the ``--normalize`` domain it was built
+with; when that differs from the domain this run asked for, a warning says
+so rather than letting the mismatch pass silently.
 """
 
 from __future__ import annotations
@@ -54,7 +56,7 @@ from lacuna.refmaps.products import (
 from lacuna.refmaps.roi import build_set_from_roi_table
 from lacuna.refmaps.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
 from lacuna.refmaps.types import ReferenceMapSet
-from lacuna.utils.progress import format_duration, progress_bar
+from lacuna.utils.progress import format_duration
 
 _CAUGHT_ERRORS = (FileExistsError, RefmapError, FileNotFoundError, ValueError, KeyError)
 
@@ -108,25 +110,9 @@ def _validate_set_name(name: str, source: str) -> None:
             "is not a valid BIDS entity value: only letters and digits are "
             "allowed (no '_', '-', '.', or other punctuation), because it "
             "becomes the 'refmap-<name>' entity in 'lacuna run ntf' output "
-            "filenames. Pass an explicit --set-name <NAME> (one per "
-            "--reference-maps source, matched by position) to override the "
+            "filenames. Pass an explicit --set-name <NAME> to override the "
             "name derived from the source, or rename the source directory/"
             "table so its default name is already a plain slug."
-        )
-
-
-def _check_name_collisions(names: list[str]) -> None:
-    seen: set[str] = set()
-    dupes: set[str] = set()
-    for name in names:
-        if name in seen:
-            dupes.add(name)
-        seen.add(name)
-    if dupes:
-        raise RefmapError(
-            f"Duplicate reference-map set names: {sorted(dupes)}. Sources default "
-            "to a name derived from the source (bundled name, directory basename, "
-            "or table stem); rename or rearrange sources to disambiguate."
         )
 
 
@@ -273,8 +259,8 @@ def _warn_on_normalize_mismatch(
 # ----------------------------------------------------------------------
 
 
-def _build_product_filtered(
-    sets: list[ReferenceMapSet],
+def _build_product_if_missing(
+    refset: ReferenceMapSet,
     output_dir: Path,
     overwrite: bool,
     *,
@@ -282,52 +268,26 @@ def _build_product_filtered(
     build_fn,
     label: str,
 ) -> None:
-    """Build a product for *sets*, skipping (with a note) any already built.
+    """Build a product unless it already exists (then note the skip).
 
-    Per the all-or-nothing note in the design: rather than failing the whole
-    build because ONE set's product already exists, the set list actually
-    passed to *build_fn* is filtered down to only the sets missing that
-    product (unless *overwrite*, which rebuilds everything).
-
-    Emits one line per product actually built, with the elapsed time of the
-    pass that produced it: these are the multi-minute-to-multi-hour steps of
-    ``lacuna prepare ntf``, and a user who came back to the terminal needs to
-    see what was built and what it cost without re-deriving it from
-    timestamps.
+    Emits a line with the elapsed time of the build: these are the
+    multi-minute-to-multi-hour steps of ``lacuna prepare ntf``, and a user
+    who came back to the terminal needs to see what was built and what it
+    cost without re-deriving it from timestamps.
     """
-    if overwrite:
-        to_build = sets
-        skipped: list[ReferenceMapSet] = []
-    else:
-        to_build = []
-        skipped = []
-        for s in sets:
-            path = output_dir / "sets" / s.name / product_filename
-            (skipped if path.exists() else to_build).append(s)
-
-    for s in skipped:
+    path = output_dir / product_filename
+    if path.exists() and not overwrite:
         print(
-            f"[prepare ntf] {label} product for set '{s.name}' already exists; "
+            f"[prepare ntf] {label} product already exists at {path}; "
             "skipping (use --overwrite to rebuild)."
         )
-
-    if not to_build:
-        if skipped:
-            print(f"[prepare ntf] all {label} products already exist; nothing to build.")
         return
 
-    names = ", ".join(f"'{s.name}'" for s in to_build)
-    print(f"[prepare ntf] building {label} product(s) for set(s) {names} ...")
+    print(f"[prepare ntf] building {label} product for atlas '{refset.name}' ...")
     started = time.perf_counter()
-    build_fn(to_build)
+    build_fn(refset)
     elapsed = format_duration(time.perf_counter() - started)
-    for s in to_build:
-        path = output_dir / "sets" / s.name / product_filename
-        print(f"[prepare ntf] built {label} product for set '{s.name}' -> {path}")
-    # One shared pass produces every set's product (the connectome/tractogram
-    # is read once), so the elapsed time is reported for the pass, not split
-    # across sets it cannot be attributed to.
-    print(f"[prepare ntf] {label} product(s) built in {elapsed}.")
+    print(f"[prepare ntf] built {label} product -> {path} in {elapsed}.")
 
 
 # ----------------------------------------------------------------------
@@ -336,30 +296,21 @@ def _build_product_filtered(
 
 
 def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
-    """Entry point for ``lacuna prepare ntf``."""
+    """Entry point for ``lacuna prepare ntf``.
+
+    One atlas per invocation: ``--output`` IS the atlas directory
+    (provenance.json, one normalized NIfTI per target, and the optional
+    per-lens products, all at the top level).
+    """
     verbose = getattr(args, "verbose_count", 0) > 0
     try:
-        sources = list(getattr(args, "reference_maps", None) or [])
-        if not sources:
-            raise RefmapError("--reference-maps is required (at least one source).")
+        source = getattr(args, "reference_maps", None)
+        if not source:
+            raise RefmapError("--reference-maps is required (the atlas source).")
 
-        classified = [(src, _classify_source(src)) for src in sources]
-
-        set_name_overrides = getattr(args, "set_name", None)
-        if set_name_overrides:
-            if len(set_name_overrides) != len(sources):
-                raise RefmapError(
-                    f"--set-name given {len(set_name_overrides)} time(s) but "
-                    f"--reference-maps has {len(sources)} source(s); pass exactly "
-                    "one --set-name per --reference-maps source, in the same order."
-                )
-            names = list(set_name_overrides)
-        else:
-            names = [_default_name(src, kind) for src, kind in classified]
-
-        for name, (source, _kind) in zip(names, classified, strict=True):
-            _validate_set_name(name, source)
-        _check_name_collisions(names)
+        kind = _classify_source(source)
+        name = getattr(args, "set_name", None) or _default_name(source, kind)
+        _validate_set_name(name, source)
 
         normalize = getattr(args, "normalize", None) or DEFAULT_NORMALIZE
         overwrite = getattr(args, "overwrite", False)
@@ -367,45 +318,31 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
         output_dir = Path(args.output)
 
         parcellation_spec = getattr(args, "parcellation", None)
-        table_present = any(kind == "table" for _, kind in classified)
-        if table_present and not parcellation_spec:
+        if kind == "table" and not parcellation_spec:
             raise RefmapError(
-                "--parcellation is required when a --reference-maps source is a "
-                "ROI table (*.tsv)."
+                "--parcellation is required when the --reference-maps source is "
+                "a ROI table (*.tsv)."
             )
-        if space_override and all(kind == "table" for _, kind in classified):
+        if space_override and kind == "table":
             raise RefmapError(
-                "--space is unused for table sources (their space comes from "
-                "--parcellation); remove --space, or add a directory/bundled "
-                "--reference-maps source."
+                "--space is unused for a table source (its space comes from "
+                "--parcellation); remove --space."
             )
 
-        sets: list[ReferenceMapSet] = []
         with tempfile.TemporaryDirectory(prefix="lacuna_ntf_parcellation_") as tmp:
             parcellation = None
             if parcellation_spec:
                 parcellation = _resolve_parcellation(parcellation_spec, work_dir=Path(tmp))
 
-            source_iter = progress_bar(
-                list(zip(classified, names, strict=True)),
-                desc="Reference-map sets",
-                unit="set",
-                total=len(names),
-                enabled=len(names) > 1,
-            )
-            for (source, kind), name in source_iter:
-                set_dir = output_dir / "sets" / name
-                if (set_dir / PROVENANCE_FILENAME).exists() and not overwrite:
-                    print(
-                        f"[prepare ntf] set '{name}' already exists at {set_dir}; "
-                        "skipping build (use --overwrite to rebuild)."
-                    )
-                    existing = load_set(set_dir)
-                    _warn_on_normalize_mismatch(name, set_dir, existing, normalize)
-                    sets.append(existing)
-                    continue
-
-                print(f"[prepare ntf] building base product: set '{name}' from {source} ...")
+            if (output_dir / PROVENANCE_FILENAME).exists() and not overwrite:
+                print(
+                    f"[prepare ntf] atlas '{name}' already exists at {output_dir}; "
+                    "skipping build (use --overwrite to rebuild)."
+                )
+                refset = load_set(output_dir)
+                _warn_on_normalize_mismatch(refset.name, output_dir, refset, normalize)
+            else:
+                print(f"[prepare ntf] building atlas '{name}' from {source} ...")
                 started = time.perf_counter()
                 refset = _build_set(
                     source,
@@ -416,23 +353,22 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                     space_override=space_override,
                     verbose=verbose,
                 )
-                save_set(refset, set_dir)
+                save_set(refset, output_dir)
                 elapsed = format_duration(time.perf_counter() - started)
                 print(
-                    f"[prepare ntf] built base product for set '{name}' "
-                    f"({len(refset.targets)} targets) in {elapsed} -> {set_dir}"
+                    f"[prepare ntf] built atlas '{name}' "
+                    f"({len(refset.targets)} targets) in {elapsed} -> {output_dir}"
                 )
-                sets.append(refset)
 
         connectome_path = getattr(args, "connectome_path", None)
         if connectome_path:
-            _build_product_filtered(
-                sets,
+            _build_product_if_missing(
+                refset,
                 output_dir,
                 overwrite,
                 product_filename=FUNCTIONAL_PRODUCT_FILENAME,
-                build_fn=lambda subset: build_functional_product(
-                    subset,
+                build_fn=lambda rs: build_functional_product(
+                    rs,
                     connectome_path=connectome_path,
                     output_dir=output_dir,
                     overwrite=overwrite,
@@ -443,13 +379,13 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
 
         tractogram_path = getattr(args, "tractogram_path", None)
         if tractogram_path:
-            _build_product_filtered(
-                sets,
+            _build_product_if_missing(
+                refset,
                 output_dir,
                 overwrite,
                 product_filename=STRUCTURAL_PRODUCT_FILENAME,
-                build_fn=lambda subset: build_structural_product(
-                    subset,
+                build_fn=lambda rs: build_structural_product(
+                    rs,
                     tractogram_path=tractogram_path,
                     output_dir=output_dir,
                     overwrite=overwrite,

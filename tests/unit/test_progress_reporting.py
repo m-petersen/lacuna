@@ -166,5 +166,5 @@ class TestNtfPassesReportProgress:
         )
         assert run_prepare_fingerprint_cli(args) == 0
         out = capsys.readouterr().out
-        assert "built base product for set 'maps'" in out
+        assert "built atlas 'maps'" in out
         assert " in " in out  # elapsed time on the line

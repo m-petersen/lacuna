@@ -3,7 +3,7 @@
 Adapted from the CLI-shape ideas in the 010-nt-mapping branch's
 ``tests/unit/cli/test_prepare_ace.py`` (``Namespace``-driven handler calls,
 synthetic fixtures written directly to disk) -- the CLI shape itself differs
-substantially (multi-source ``--reference-maps``, ROI-table + parcellation
+substantially (single-source ``--reference-maps``, ROI-table + parcellation
 support, bundled-name download) since this branch's ``lacuna prepare ntf``
 has no ``ace``-style positional ``ntatlas_dir``/two-stage cache.
 """
@@ -133,10 +133,12 @@ class TestParser:
             ["prepare", "ntf", "--reference-maps", str(d), "--output", str(out)]
         )
         assert args.prepare_target == "ntf"
-        assert args.reference_maps == [str(d)]
+        assert args.reference_maps == str(d)
         assert args.output == out
 
-    def test_reference_maps_repeatable(self, tmp_path):
+    def test_reference_maps_is_single_valued(self, tmp_path):
+        """One atlas per invocation: a repeated flag follows argparse's
+        last-wins convention rather than accumulating sources."""
         parser = build_parser()
         args = parser.parse_args(
             [
@@ -150,7 +152,7 @@ class TestParser:
                 str(tmp_path / "out"),
             ]
         )
-        assert args.reference_maps == ["nt", "expr.tsv"]
+        assert args.reference_maps == "expr.tsv"
 
     def test_reference_maps_required(self):
         parser = build_parser()
@@ -193,7 +195,7 @@ class TestParser:
         assert args.overwrite is True
         assert args.verbose_count == 1
 
-    def test_set_name_repeatable_and_matched_by_position(self, tmp_path):
+    def test_set_name_is_single_valued(self, tmp_path):
         parser = build_parser()
         args = parser.parse_args(
             [
@@ -201,17 +203,13 @@ class TestParser:
                 "ntf",
                 "--reference-maps",
                 "nt",
-                "--reference-maps",
-                "expr.tsv",
                 "--set-name",
                 "ntset",
-                "--set-name",
-                "exprset",
                 "--output",
                 str(tmp_path / "out"),
             ]
         )
-        assert args.set_name == ["ntset", "exprset"]
+        assert args.set_name == "ntset"
 
 
 # ---------------------------------------------------------------------------
@@ -294,9 +292,9 @@ class TestResolveParcellationBundled:
 class TestBaseSets:
     def test_dir_source_builds_and_saves_set_named_by_basename(self, dir_source, tmp_path):
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=[str(dir_source)], output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
         assert rc == 0
-        set_dir = out / "sets" / dir_source.name
+        set_dir = out
         assert (set_dir / PROVENANCE_FILENAME).exists()
         loaded = load_set(set_dir)
         assert set(loaded.targets) == {"D1", "D23"}
@@ -304,21 +302,19 @@ class TestBaseSets:
     def test_base_sets_always_built_without_any_product(self, dir_source, tmp_path):
         """No --connectome-path / --tractogram-path: only the base set is built."""
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=[str(dir_source)], output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
         assert rc == 0
-        set_dir = out / "sets" / dir_source.name
+        set_dir = out
         assert (set_dir / PROVENANCE_FILENAME).exists()
         assert not (set_dir / FUNCTIONAL_PRODUCT_FILENAME).exists()
         assert not (set_dir / STRUCTURAL_PRODUCT_FILENAME).exists()
 
     def test_generic_dir_source_requires_space(self, generic_dir_source, tmp_path, capsys):
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(generic_dir_source)], output=out)
-        )
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(generic_dir_source), output=out))
         assert rc == 1
         assert "--space" in capsys.readouterr().err
-        assert not (out / "sets" / generic_dir_source.name / PROVENANCE_FILENAME).exists()
+        assert not (out / PROVENANCE_FILENAME).exists()
 
     def test_generic_dir_source_with_space_builds_plain_target_names(
         self, generic_dir_source, tmp_path
@@ -326,23 +322,23 @@ class TestBaseSets:
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
             _args(
-                reference_maps=[str(generic_dir_source)],
+                reference_maps=str(generic_dir_source),
                 output=out,
                 space="MNI152NLin6Asym",
             )
         )
         assert rc == 0
-        set_dir = out / "sets" / generic_dir_source.name
+        set_dir = out
         loaded = load_set(set_dir)
         assert set(loaded.targets) == {"dopamine", "serotonin"}
         assert loaded.space == "MNI152NLin6Asym"
 
     def test_table_source_without_parcellation_errors(self, table_source, tmp_path, capsys):
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=[str(table_source)], output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(table_source), output=out))
         assert rc == 1
         assert "--parcellation" in capsys.readouterr().err
-        assert not (out / "sets").exists()
+        assert not (out / PROVENANCE_FILENAME).exists()
 
     def test_table_source_with_parcellation_builds_named_by_stem(
         self, table_source, custom_parcellation, tmp_path
@@ -351,34 +347,21 @@ class TestBaseSets:
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
             _args(
-                reference_maps=[str(table_source)],
+                reference_maps=str(table_source),
                 parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
                 output=out,
             )
         )
         assert rc == 0
-        set_dir = out / "sets" / "expression"
+        set_dir = out
         assert (set_dir / PROVENANCE_FILENAME).exists()
         loaded = load_set(set_dir)
         assert loaded.targets == ["GENE1"]
         assert loaded.space == "MNI152NLin6Asym"
 
-    def test_duplicate_set_names_error(self, dir_source, tmp_path):
-        # Two distinct directories that share a basename collide.
-        other = tmp_path / "other_parent" / dir_source.name
-        other.parent.mkdir()
-        other.mkdir()
-        for f in dir_source.glob("*.nii.gz"):
-            (other / f.name).write_bytes(f.read_bytes())
-        out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(dir_source), str(other)], output=out)
-        )
-        assert rc == 1
-
     def test_overwrite_false_skips_existing_set(self, dir_source, tmp_path, monkeypatch):
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=[str(dir_source)], output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
         assert rc == 0
 
         calls = {"n": 0}
@@ -391,13 +374,13 @@ class TestBaseSets:
             return real_build(*a, **kw)
 
         monkeypatch.setattr(fp_mod, "build_reference_set", counting_build)
-        rc2 = run_prepare_fingerprint_cli(_args(reference_maps=[str(dir_source)], output=out))
+        rc2 = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
         assert rc2 == 0
         assert calls["n"] == 0  # skipped, not rebuilt
 
     def test_overwrite_true_rebuilds_existing_set(self, dir_source, tmp_path, monkeypatch):
         out = tmp_path / "out"
-        run_prepare_fingerprint_cli(_args(reference_maps=[str(dir_source)], output=out))
+        run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
 
         calls = {"n": 0}
         import lacuna.prepare.fingerprint as fp_mod
@@ -410,7 +393,7 @@ class TestBaseSets:
 
         monkeypatch.setattr(fp_mod, "build_reference_set", counting_build)
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(dir_source)], output=out, overwrite=True)
+            _args(reference_maps=str(dir_source), output=out, overwrite=True)
         )
         assert rc == 0
         assert calls["n"] == 1
@@ -419,13 +402,13 @@ class TestBaseSets:
         """Reusing a set built with a different --normalize must not pass silently."""
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(dir_source)], output=out, normalize="own-support")
+            _args(reference_maps=str(dir_source), output=out, normalize="own-support")
         )
         assert rc == 0
         capsys.readouterr()
 
         rc2 = run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(dir_source)], output=out, normalize="common-support")
+            _args(reference_maps=str(dir_source), output=out, normalize="common-support")
         )
         assert rc2 == 0
         captured = capsys.readouterr()
@@ -436,16 +419,16 @@ class TestBaseSets:
         assert "--overwrite" in message
 
         # And the set on disk really is still the domain it was built with.
-        assert load_set(out / "sets" / dir_source.name).metadata["normalize"] == "own-support"
+        assert load_set(out).metadata["normalize"] == "own-support"
 
     def test_normalize_match_on_reuse_is_silent(self, dir_source, tmp_path, capsys):
         out = tmp_path / "out"
         run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(dir_source)], output=out, normalize="common-support")
+            _args(reference_maps=str(dir_source), output=out, normalize="common-support")
         )
         capsys.readouterr()
         run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(dir_source)], output=out, normalize="common-support")
+            _args(reference_maps=str(dir_source), output=out, normalize="common-support")
         )
         captured = capsys.readouterr()
         assert "WARNING" not in captured.err + captured.out
@@ -475,51 +458,38 @@ class TestSetNameValidation:
     ):
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(underscorey_dir_source)], output=out)
+            _args(reference_maps=str(underscorey_dir_source), output=out)
         )
         assert rc == 1
         err = capsys.readouterr().err
         assert "my_pet_maps" in err
         assert "--set-name" in err
-        assert not (out / "sets" / "my_pet_maps" / PROVENANCE_FILENAME).exists()
+        assert not (out / PROVENANCE_FILENAME).exists()
 
     def test_set_name_override_allows_underscorey_source(self, underscorey_dir_source, tmp_path):
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
             _args(
-                reference_maps=[str(underscorey_dir_source)],
-                set_name=["petmaps"],
+                reference_maps=str(underscorey_dir_source),
+                set_name="petmaps",
                 output=out,
             )
         )
         assert rc == 0
-        set_dir = out / "sets" / "petmaps"
-        assert (set_dir / PROVENANCE_FILENAME).exists()
-        assert not (out / "sets" / "my_pet_maps").exists()
+        assert (out / PROVENANCE_FILENAME).exists()
+        assert load_set(out).name == "petmaps"
 
     def test_set_name_override_itself_invalid_still_rejected(self, dir_source, tmp_path, capsys):
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
             _args(
-                reference_maps=[str(dir_source)],
-                set_name=["not_a_slug"],
+                reference_maps=str(dir_source),
+                set_name="not_a_slug",
                 output=out,
             )
         )
         assert rc == 1
         assert "not_a_slug" in capsys.readouterr().err
-
-    def test_set_name_count_mismatch_errors(self, dir_source, tmp_path, capsys):
-        out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(
-            _args(
-                reference_maps=[str(dir_source)],
-                set_name=["a", "b"],
-                output=out,
-            )
-        )
-        assert rc == 1
-        assert "--set-name" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -544,11 +514,10 @@ class TestBundledResolution:
         monkeypatch.setattr(fp_mod, "ensure_nt_collection", fake_ensure)
 
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=["nt"], output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps="nt", output=out))
         assert rc == 0
 
-        set_dir = out / "sets" / "nt"
-        loaded = load_set(set_dir)
+        loaded = load_set(out)
         assert loaded.domain == "neurotransmitter"
         assert set(loaded.targets) == {"D1", "D23"}
 
@@ -574,10 +543,10 @@ class TestBundledResolution:
 
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=["nt"], output=out, space="MNI152NLin6Asym")
+            _args(reference_maps="nt", output=out, space="MNI152NLin6Asym")
         )
         assert rc == 0
-        loaded = load_set(out / "sets" / "nt")
+        loaded = load_set(out)
         assert loaded.space == "MNI152NLin6Asym"
 
     def test_mismatching_space_override_errors_for_bundled_source(self, tmp_path, monkeypatch):
@@ -588,10 +557,10 @@ class TestBundledResolution:
 
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=["nt"], output=out, space="MNI152NLin2009cAsym")
+            _args(reference_maps="nt", output=out, space="MNI152NLin2009cAsym")
         )
         assert rc == 1
-        assert not (out / "sets" / "nt" / PROVENANCE_FILENAME).exists()
+        assert not (out / PROVENANCE_FILENAME).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -605,14 +574,14 @@ class TestSpaceUnusedForTableOnly:
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
             _args(
-                reference_maps=[str(table_source)],
+                reference_maps=str(table_source),
                 parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
                 output=out,
                 space="MNI152NLin6Asym",
             )
         )
         assert rc == 1
-        assert not (out / "sets").exists()
+        assert not (out / PROVENANCE_FILENAME).exists()
 
     def test_table_only_with_space_error_message_mentions_space(
         self, table_source, custom_parcellation, tmp_path, capsys
@@ -621,29 +590,13 @@ class TestSpaceUnusedForTableOnly:
         out = tmp_path / "out"
         run_prepare_fingerprint_cli(
             _args(
-                reference_maps=[str(table_source)],
+                reference_maps=str(table_source),
                 parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
                 output=out,
                 space="MNI152NLin6Asym",
             )
         )
         assert "--space" in capsys.readouterr().err
-
-    def test_table_plus_dir_with_space_does_not_error(
-        self, table_source, custom_parcellation, dir_source, tmp_path
-    ):
-        """--space is used by the dir source, so a mixed table+dir build is fine."""
-        nii, labels = custom_parcellation
-        out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(
-            _args(
-                reference_maps=[str(table_source), str(dir_source)],
-                parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
-                output=out,
-                space="MNI152NLin6Asym",
-            )
-        )
-        assert rc == 0
 
 
 # ---------------------------------------------------------------------------
@@ -658,20 +611,20 @@ class TestProducts:
 
         recorded = []
 
-        def fake_build_functional(sets, *, connectome_path, output_dir, overwrite, verbose):
-            recorded.append((list(sets), connectome_path, output_dir))
+        def fake_build_functional(refset, *, connectome_path, output_dir, overwrite, verbose):
+            recorded.append((refset, connectome_path, output_dir))
 
         monkeypatch.setattr(fp_mod, "build_functional_product", fake_build_functional)
 
         out = tmp_path / "out"
         conn = tmp_path / "connectome"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(dir_source)], output=out, connectome_path=conn)
+            _args(reference_maps=str(dir_source), output=out, connectome_path=conn)
         )
         assert rc == 0
         assert len(recorded) == 1
-        sets, connectome_path, output_dir = recorded[0]
-        assert [s.name for s in sets] == [dir_source.name]
+        refset, connectome_path, output_dir = recorded[0]
+        assert refset.name == dir_source.name
         assert connectome_path == conn
         assert output_dir == out
 
@@ -680,20 +633,20 @@ class TestProducts:
 
         recorded = []
 
-        def fake_build_structural(sets, *, tractogram_path, output_dir, overwrite):
-            recorded.append((list(sets), tractogram_path, output_dir))
+        def fake_build_structural(refset, *, tractogram_path, output_dir, overwrite):
+            recorded.append((refset, tractogram_path, output_dir))
 
         monkeypatch.setattr(fp_mod, "build_structural_product", fake_build_structural)
 
         out = tmp_path / "out"
         trk = tmp_path / "tracks.tck"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=[str(dir_source)], output=out, tractogram_path=trk)
+            _args(reference_maps=str(dir_source), output=out, tractogram_path=trk)
         )
         assert rc == 0
         assert len(recorded) == 1
-        sets, tractogram_path, output_dir = recorded[0]
-        assert [s.name for s in sets] == [dir_source.name]
+        refset, tractogram_path, output_dir = recorded[0]
+        assert refset.name == dir_source.name
         assert tractogram_path == trk
         assert output_dir == out
 
@@ -707,7 +660,7 @@ class TestProducts:
         monkeypatch.setattr(fp_mod, "build_structural_product", fail_if_called)
 
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=[str(dir_source)], output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
         assert rc == 0
 
     def test_product_skipped_when_already_exists_without_overwrite(
@@ -716,7 +669,7 @@ class TestProducts:
         import lacuna.prepare.fingerprint as fp_mod
 
         out = tmp_path / "out"
-        set_dir = out / "sets" / dir_source.name
+        set_dir = out
         set_dir.mkdir(parents=True)
         (set_dir / FUNCTIONAL_PRODUCT_FILENAME).write_bytes(b"stub")
 
@@ -727,7 +680,7 @@ class TestProducts:
 
         rc = run_prepare_fingerprint_cli(
             _args(
-                reference_maps=[str(dir_source)],
+                reference_maps=str(dir_source),
                 output=out,
                 connectome_path=tmp_path / "connectome",
             )

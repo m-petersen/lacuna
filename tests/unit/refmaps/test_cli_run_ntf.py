@@ -55,7 +55,7 @@ def bids_root(tmp_path):
 @pytest.fixture
 def refmaps_dir(tmp_path):
     root = tmp_path / "refmaps"
-    save_set(_make_refset(), root / "sets" / "testset")
+    save_set(_make_refset(), root)
     return root
 
 
@@ -65,7 +65,7 @@ def refmaps_dir(tmp_path):
 
 
 class TestParser:
-    def test_requires_refmaps_dir(self):
+    def test_requires_ntatlas_dir(self):
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()
@@ -82,8 +82,8 @@ class TestParser:
                 "ntf",
                 "/tmp/in",
                 "/tmp/out",
-                "--refmaps-dir",
-                "/tmp/refmaps",
+                "--ntatlas-dir",
+                "/tmp/ntatlas",
                 "--lenses",
                 "focal",
                 "structural",
@@ -100,7 +100,7 @@ class TestParser:
             ]
         )
         assert args.analysis == "ntf"
-        assert str(args.refmaps_dir) == "/tmp/refmaps"
+        assert str(args.ntatlas_dir) == "/tmp/ntatlas"
         assert args.lenses == ["focal", "structural"]
         assert str(args.connectome_path) == "/tmp/connectome.h5"
         assert str(args.tractogram_path) == "/tmp/tracto.tck"
@@ -120,8 +120,8 @@ class TestParser:
                 "ntf",
                 "/tmp/in",
                 "/tmp/out",
-                "--refmaps-dir",
-                "/tmp/refmaps",
+                "--ntatlas-dir",
+                "/tmp/ntatlas",
                 "--structural-score",
                 "share",
             ]
@@ -134,8 +134,8 @@ class TestParser:
                     "ntf",
                     "/tmp/in",
                     "/tmp/out",
-                    "--refmaps-dir",
-                    "/tmp/refmaps",
+                    "--ntatlas-dir",
+                    "/tmp/ntatlas",
                     "--structural-score",
                     "median",
                 ]
@@ -152,8 +152,8 @@ class TestParser:
                     "ntf",
                     "/tmp/in",
                     "/tmp/out",
-                    "--refmaps-dir",
-                    "/tmp/refmaps",
+                    "--ntatlas-dir",
+                    "/tmp/ntatlas",
                     "--lenses",
                     "bogus",
                 ]
@@ -169,21 +169,21 @@ class TestParser:
                 "neurotransmitterfingerprinting",
                 "/tmp/in",
                 "/tmp/out",
-                "--refmaps-dir",
-                "/tmp/refmaps",
+                "--ntatlas-dir",
+                "/tmp/ntatlas",
             ]
         )
         assert args.analysis == "neurotransmitterfingerprinting"
 
     def test_reference_maps_is_not_a_run_option(self):
-        """`lacuna run ntf` is the neurotransmitter target: it scores whatever
-        set is under --refmaps-dir and exposes no set selection (the generic
-        engine still accepts `sets=[...]`; the CLI does not)."""
+        """`lacuna run ntf` is the neurotransmitter target: it scores the
+        atlas under --ntatlas-dir and exposes no source selection
+        (--reference-maps belongs to `lacuna prepare ntf`)."""
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()
         args = parser.parse_args(
-            ["run", "ntf", "/tmp/in", "/tmp/out", "--refmaps-dir", "/tmp/refmaps"]
+            ["run", "ntf", "/tmp/in", "/tmp/out", "--ntatlas-dir", "/tmp/ntatlas"]
         )
         assert not hasattr(args, "reference_maps")
         with pytest.raises(SystemExit):
@@ -193,8 +193,8 @@ class TestParser:
                     "ntf",
                     "/tmp/in",
                     "/tmp/out",
-                    "--refmaps-dir",
-                    "/tmp/refmaps",
+                    "--ntatlas-dir",
+                    "/tmp/ntatlas",
                     "--reference-maps",
                     "nt",
                 ]
@@ -205,7 +205,7 @@ class TestParser:
 
         parser = build_parser()
         args = parser.parse_args(
-            ["run", "ntf", "/tmp/in", "/tmp/out", "--refmaps-dir", "/tmp/refmaps"]
+            ["run", "ntf", "/tmp/in", "/tmp/out", "--ntatlas-dir", "/tmp/ntatlas"]
         )
         assert args.lenses is None
         assert args.connectome_path is None
@@ -234,14 +234,14 @@ class TestRunConfigWiring:
                 "ntf",
                 str(tmp_path),
                 str(tmp_path),
-                "--refmaps-dir",
+                "--ntatlas-dir",
                 str(refmaps),
                 "--lenses",
                 "focal",
             ]
         )
         config = RunConfig.from_args(args)
-        assert config.analysis_options["refmaps_dir"] == refmaps
+        assert config.analysis_options["ntatlas_dir"] == refmaps
         assert config.analysis_options["lenses"] == ["focal"]
         # No set selection is wired from this CLI target.
         assert "sets" not in config.analysis_options
@@ -262,7 +262,7 @@ class TestRunConfigWiring:
                 "ntf",
                 str(tmp_path),
                 str(tmp_path),
-                "--refmaps-dir",
+                "--ntatlas-dir",
                 str(refmaps),
                 "--connectome-path",
                 str(connectome),
@@ -278,18 +278,17 @@ class TestRunConfigWiring:
         assert "lenses" not in config.analysis_options
 
 
-class TestSingleSetRequirement:
-    """`lacuna run ntf` has no set selection, so an ambiguous --refmaps-dir
-    (more than one prepared set) must fail with the names listed rather than
-    silently fingerprinting whichever set happens to be there."""
+class TestAtlasDirValidation:
+    """--ntatlas-dir must BE a prepared atlas (flat layout, provenance.json
+    at the top level); anything else fails with the prepare hint."""
 
-    def test_two_prepared_sets_error_lists_them(self, bids_root, refmaps_dir, tmp_path, caplog):
+    def test_non_atlas_directory_fails_with_prepare_hint(self, bids_root, tmp_path, caplog):
         import logging
 
         from lacuna.cli.main import main
 
-        save_set(_make_refset("expression"), refmaps_dir / "sets" / "expression")
-
+        not_an_atlas = tmp_path / "empty"
+        not_an_atlas.mkdir()
         with caplog.at_level(logging.ERROR):
             result = main(
                 [
@@ -297,8 +296,8 @@ class TestSingleSetRequirement:
                     "ntf",
                     str(bids_root),
                     str(tmp_path / "output"),
-                    "--refmaps-dir",
-                    str(refmaps_dir),
+                    "--ntatlas-dir",
+                    str(not_an_atlas),
                     "--mask-space",
                     SPACE,
                     "--lenses",
@@ -306,10 +305,10 @@ class TestSingleSetRequirement:
                 ]
             )
         assert result != 0
-        assert "expression" in caplog.text and "testset" in caplog.text
+        assert "provenance.json" in caplog.text
         assert "prepare ntf" in caplog.text
 
-    def test_single_prepared_set_runs(self, bids_root, refmaps_dir, tmp_path):
+    def test_prepared_atlas_runs(self, bids_root, refmaps_dir, tmp_path):
         from lacuna.cli.main import main
 
         result = main(
@@ -318,7 +317,7 @@ class TestSingleSetRequirement:
                 "ntf",
                 str(bids_root),
                 str(tmp_path / "output"),
-                "--refmaps-dir",
+                "--ntatlas-dir",
                 str(refmaps_dir),
                 "--mask-space",
                 SPACE,
@@ -346,7 +345,7 @@ class TestEndToEndExport:
                 "ntf",
                 str(bids_root),
                 str(output_dir),
-                "--refmaps-dir",
+                "--ntatlas-dir",
                 str(refmaps_dir),
                 "--mask-space",
                 SPACE,
@@ -386,7 +385,7 @@ class TestEndToEndExport:
                 "ntf",
                 str(bids_root),
                 str(output_dir),
-                "--refmaps-dir",
+                "--ntatlas-dir",
                 str(refmaps_dir),
                 "--mask-space",
                 SPACE,
@@ -413,7 +412,7 @@ class TestEndToEndExport:
                 "ntf",
                 str(bids_root),
                 str(output_dir),
-                "--refmaps-dir",
+                "--ntatlas-dir",
                 str(refmaps_dir),
                 "--mask-space",
                 SPACE,

@@ -117,8 +117,8 @@ def fingerprint_case(tmp_path):
             data[coord] = rng.standard_normal()
         maps[target] = nib.Nifti1Image(data, FP_AFFINE)
     refset = ReferenceMapSet(name="small", maps=maps, space=SPACE, resolution=2.0, domain="custom")
-    refmaps_dir = tmp_path / "refmaps"
-    save_set(refset, refmaps_dir / "sets" / refset.name)
+    refmaps_dir = tmp_path / "ntatlas"
+    save_set(refset, refmaps_dir)
 
     lesion = np.zeros(FP_SHAPE, dtype=np.float32)
     for coord in FP_VOXELS[:4]:
@@ -129,7 +129,7 @@ def fingerprint_case(tmp_path):
         resolution=2.0,
         metadata={"subject_id": "sub-01"},
     )
-    return Fingerprint(refmaps_dir=refmaps_dir, lenses=["focal"]), subject
+    return Fingerprint(ntatlas_dir=refmaps_dir, lenses=["focal"]), subject
 
 
 # ----------------------------------------------------------------------

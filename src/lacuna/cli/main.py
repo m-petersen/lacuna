@@ -156,12 +156,10 @@ class RunConfig:
             if getattr(args, "lesion_weighting", None) is not None:
                 analysis_options["lesion_weighting"] = args.lesion_weighting
 
-        # Fingerprint (ntf)-specific options. No set selection is exposed:
-        # this CLI target is neurotransmitter-specific and scores whatever set
-        # is prepared under --refmaps-dir (validated in `validate`). The
-        # underlying engine stays generic and still accepts `sets=[...]`.
+        # Fingerprint (ntf)-specific options. One atlas per directory: the
+        # --ntatlas-dir IS the prepared atlas (flat layout).
         if args.analysis in ("ntf", "neurotransmitterfingerprinting"):
-            analysis_options["refmaps_dir"] = args.refmaps_dir
+            analysis_options["ntatlas_dir"] = args.ntatlas_dir
             if getattr(args, "lenses", None):
                 analysis_options["lenses"] = args.lenses
             if getattr(args, "connectome_path", None) is not None:
@@ -234,28 +232,6 @@ class RunConfig:
                     "afnm requires a parcellation: pass --parcel-atlases <atlas> "
                     "(or --custom-parcellation), together with --matrix-path."
                 )
-
-        # ntf scores whatever set is prepared under --refmaps-dir. The engine
-        # is generic (it can score several sets at once), but this CLI target
-        # is neurotransmitter-specific and exposes no set selection, so an
-        # ambiguous directory must be reported here rather than silently
-        # fingerprinting a gene-expression set as if it were the NT one.
-        if self.analysis in ("ntf", "neurotransmitterfingerprinting"):
-            refmaps_dir = self.analysis_options.get("refmaps_dir")
-            if refmaps_dir is not None and Path(refmaps_dir).exists():
-                from lacuna.refmaps.products import list_sets
-
-                available = list_sets(refmaps_dir)
-                if len(available) > 1:
-                    raise ValueError(
-                        f"--refmaps-dir {refmaps_dir} holds {len(available)} prepared "
-                        f"reference-map sets ({', '.join(available)}), but 'lacuna run ntf' "
-                        "scores exactly one and has no set selection: it is the "
-                        "neurotransmitter fingerprinting target. Prepare only the "
-                        "neurotransmitter set into this directory "
-                        "('lacuna prepare ntf --reference-maps nt --output <dir>'), or "
-                        "point --refmaps-dir at a directory that holds just that set."
-                    )
 
         # Validate atlas names for RD and FNM (parcel_names list)
         if "parcel_names" in self.analysis_options:

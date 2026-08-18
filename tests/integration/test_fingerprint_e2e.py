@@ -210,7 +210,7 @@ def ntf_pipeline(tmp_path_factory):
     _make_bids_dataset(bids_root)
 
     # 5. `lacuna prepare ntf`: builds the set + BOTH per-lens products in one pass.
-    refmaps_dir = root / "refmaps"
+    refmaps_dir = root / "ntatlas"
     result = main(
         [
             "prepare",
@@ -237,7 +237,7 @@ def ntf_pipeline(tmp_path_factory):
             "ntf",
             str(bids_root),
             str(output_dir),
-            "--refmaps-dir",
+            "--ntatlas-dir",
             str(refmaps_dir),
             "--mask-space",
             SPACE,

@@ -61,7 +61,6 @@ from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.products import (
     FunctionalProduct,
     StructuralProduct,
-    list_sets,
     load_functional_product,
     load_structural_product,
     subject_key,
@@ -104,11 +103,10 @@ class Fingerprint(BaseAnalysis):
 
     Parameters
     ----------
-    refmaps_dir : str or Path
-        A ``lacuna prepare ntf`` output directory (contains ``sets/<name>/``
-        with normalized reference-map sets and optional per-lens products).
-    sets : list[str] or None
-        Set names to score. None (default) scores all prepared sets.
+    ntatlas_dir : str or Path
+        A ``lacuna prepare ntf`` output directory: the prepared atlas
+        itself (provenance.json, one normalized NIfTI per target, and the
+        optional per-lens products).
     lenses : list[str] or None
         Lenses to compute (``"focal"``, ``"structural"``, ``"functional"``).
         None (default) auto-selects per set: focal always; structural when a
@@ -186,8 +184,7 @@ class Fingerprint(BaseAnalysis):
 
     def __init__(
         self,
-        refmaps_dir: str | Path,
-        sets: list[str] | None = None,
+        ntatlas_dir: str | Path,
         lenses: list[str] | None = None,
         connectome_path: str | Path | None = None,
         tractogram_path: str | Path | None = None,
@@ -202,12 +199,12 @@ class Fingerprint(BaseAnalysis):
                 f"got {structural_score!r}."
             )
         self.structural_score = structural_score
-        self.refmaps_dir = Path(refmaps_dir)
-        if not self.refmaps_dir.exists():
+        self.ntatlas_dir = Path(ntatlas_dir)
+        if not self.ntatlas_dir.exists():
             raise RefmapError(
-                f"--refmaps-dir does not exist: {self.refmaps_dir}. Build it first "
+                f"--ntatlas-dir does not exist: {self.ntatlas_dir}. Build it first "
                 "with 'lacuna prepare ntf --reference-maps <name|dir|table> "
-                f"--output {self.refmaps_dir}'."
+                f"--output {self.ntatlas_dir}'."
             )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
         if self.connectome_path is not None and not self.connectome_path.exists():
@@ -215,7 +212,6 @@ class Fingerprint(BaseAnalysis):
         self.tractogram_path = Path(tractogram_path) if tractogram_path is not None else None
         if self.tractogram_path is not None and not self.tractogram_path.exists():
             raise RefmapError(f"--tractogram-path does not exist: {self.tractogram_path}")
-        self._requested_sets = list(sets) if sets is not None else None
         self._requested_lenses = list(lenses) if lenses is not None else None
 
         self._refsets: dict[str, ReferenceMapSet] = self._load_sets()
@@ -229,8 +225,8 @@ class Fingerprint(BaseAnalysis):
         # tractogram exactly once instead of once per subject.
         self._voxelized_tractogram_cache: tuple[Any, tuple] | None = None
 
-        # Computation space: all sets in one prepared directory share the
-        # normalization space; the base machinery transforms the lesion there.
+        # Computation space: the base machinery transforms the lesion into
+        # the atlas's normalization space.
         first = next(iter(self._refsets.values()))
         self.TARGET_SPACE = first.space
         self.TARGET_RESOLUTION = first.resolution
@@ -240,48 +236,35 @@ class Fingerprint(BaseAnalysis):
     # ------------------------------------------------------------------
 
     def _prepare_hint(self, set_name: str, extra_flag: str = "") -> str:
-        hint = f"lacuna prepare ntf --reference-maps {set_name} --output {self.refmaps_dir}"
+        hint = f"lacuna prepare ntf --reference-maps {set_name} --output {self.ntatlas_dir}"
         return f"{hint} {extra_flag}".rstrip()
 
     def _load_sets(self) -> dict[str, ReferenceMapSet]:
-        available = list_sets(self.refmaps_dir)
-        if not available:
+        """Load the atlas (one prepared reference-map set = one directory).
+
+        Kept as a single-entry ``{name: set}`` dict: every downstream loop
+        (lens resolution, result naming ``fingerprint_<set>_<lens>``) keys
+        on the set name recorded in the atlas's provenance.
+        """
+        if not (self.ntatlas_dir / "provenance.json").exists():
             raise RefmapError(
-                f"No reference-map sets found under {self.refmaps_dir / 'sets'}. "
-                "Prepare them first with: "
+                f"{self.ntatlas_dir} is not a prepared atlas directory (no "
+                "provenance.json). Build it first with: "
                 "lacuna prepare ntf --reference-maps <name|dir|table> "
-                f"--output {self.refmaps_dir}"
+                f"--output {self.ntatlas_dir}"
             )
-
-        names = self._requested_sets if self._requested_sets is not None else available
-        unknown = sorted(set(names) - set(available))
-        if unknown:
-            raise RefmapError(
-                f"Requested reference-map set(s) not found under {self.refmaps_dir}: "
-                f"{', '.join(unknown)}. Available: {', '.join(available)}."
-            )
-
-        refsets: dict[str, ReferenceMapSet] = {}
-        for name in names:
-            refsets[name] = load_set(self.refmaps_dir / "sets" / name)
-
-        spaces = {s.space for s in refsets.values()}
-        if len(spaces) > 1:
-            raise RefmapError(
-                f"Reference-map sets under {self.refmaps_dir} are in different "
-                f"spaces ({', '.join(sorted(spaces))}); score them in separate runs."
-            )
-        return refsets
+        refset = load_set(self.ntatlas_dir)
+        return {refset.name: refset}
 
     def _try_load_functional(self, set_name: str) -> FunctionalProduct | None:
         try:
-            return load_functional_product(self.refmaps_dir, set_name)
+            return load_functional_product(self.ntatlas_dir)
         except RefmapError:
             return None
 
     def _try_load_structural(self, set_name: str) -> StructuralProduct | None:
         try:
-            return load_structural_product(self.refmaps_dir, set_name)
+            return load_structural_product(self.ntatlas_dir)
         except RefmapError:
             return None
 
@@ -551,7 +534,7 @@ class Fingerprint(BaseAnalysis):
                 "lens": "focal",
                 "method": "mean",
                 "n_voxels": n_voxels,
-                "refmaps_dir": str(self.refmaps_dir),
+                "ntatlas_dir": str(self.ntatlas_dir),
             },
         )
 
@@ -810,7 +793,7 @@ class Fingerprint(BaseAnalysis):
             "endpoint_combine": _ENDPOINT_COMBINE,
             "mean": scores,
             "tractogram_path": str(self.tractogram_path),
-            "refmaps_dir": str(self.refmaps_dir),
+            "ntatlas_dir": str(self.ntatlas_dir),
         }
         primary = scores
         if _ENDPOINT_COMBINE == "product":
@@ -1116,7 +1099,7 @@ class Fingerprint(BaseAnalysis):
             "sd": stats["sd"],
             "n_subjects": stats["n_subjects"],
             "connectome_path": str(self.connectome_path),
-            "refmaps_dir": str(self.refmaps_dir),
+            "ntatlas_dir": str(self.ntatlas_dir),
         }
         return ParcelData(
             name=f"fingerprint_{set_name}_functional",
@@ -1134,7 +1117,7 @@ class Fingerprint(BaseAnalysis):
         params = super()._get_parameters()
         params.update(
             {
-                "refmaps_dir": str(self.refmaps_dir),
+                "ntatlas_dir": str(self.ntatlas_dir),
                 "sets": list(self._refsets),
                 "lenses_by_set": {k: list(v) for k, v in self._lenses_by_set.items()},
                 "connectome_path": (
