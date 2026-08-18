@@ -133,6 +133,24 @@ class Fingerprint(BaseAnalysis):
         (``..._structural_mean`` / ``..._structural_share``, exported as
         ``desc-mean`` / ``desc-share`` fingerprint files). Each file always
         carries both aggregates as ``mean``/``share`` TSV columns.
+    functional_score : {"temporal", "spatial", "both"}, default "temporal"
+        How the functional lens scores the lesion. ``temporal`` (the
+        default) correlates the lesion's seed timecourse with each
+        target's stage-1 reference timeseries per connectome subject
+        (needs *connectome_path*). ``spatial`` reads the prepared
+        per-target functional network maps under the lesion -- no
+        connectome needed at run time. ``both`` emits one fingerprint per
+        method (``desc-temporal`` plus the spatial file(s)).
+    spatial_score : {"mean", "sumpos", "both"}, default "mean"
+        Aggregate the spatial functional method reports as ``value``.
+        ``mean`` (the default) is the mean of the in-lesion network-map
+        values (size-independent: the fingerprint shape); ``sumpos`` is
+        the sum of the POSITIVE in-lesion values (size-coupled: a
+        network-damage magnitude, not a fingerprint shape). ``both``
+        emits one result per aggregate (exported as ``desc-spatialmean``
+        / ``desc-spatialsumpos``). Each file always carries both
+        aggregates as ``mean``/``sumpos`` TSV columns. Only meaningful
+        together with ``functional_score`` ``spatial``/``both``.
     verbose : bool, default False
         Print progress messages.
     keep_intermediate : bool, default False
@@ -194,6 +212,11 @@ class Fingerprint(BaseAnalysis):
     #: ``both`` emits one result per method.
     FUNCTIONAL_SCORES = ("temporal", "spatial", "both")
 
+    #: Aggregates the spatial functional method can report as ``value``:
+    #: the in-lesion mean of the network map ("mean", size-independent) or
+    #: the sum of the positive in-lesion values ("sumpos", size-coupled).
+    SPATIAL_SCORES = ("mean", "sumpos", "both")
+
     def __init__(
         self,
         ntatlas_dir: str | Path,
@@ -202,6 +225,7 @@ class Fingerprint(BaseAnalysis):
         tractogram_path: str | Path | None = None,
         structural_score: str = "mean",
         functional_score: str = "temporal",
+        spatial_score: str = "mean",
         verbose: bool = False,
         keep_intermediate: bool = False,
     ) -> None:
@@ -218,6 +242,11 @@ class Fingerprint(BaseAnalysis):
                 f"got {functional_score!r}."
             )
         self.functional_score = functional_score
+        if spatial_score not in self.SPATIAL_SCORES:
+            raise ValueError(
+                f"spatial_score must be one of {self.SPATIAL_SCORES}, " f"got {spatial_score!r}."
+            )
+        self.spatial_score = spatial_score
         self.ntatlas_dir = Path(ntatlas_dir)
         if not self.ntatlas_dir.exists():
             raise RefmapError(
@@ -543,7 +572,7 @@ class Fingerprint(BaseAnalysis):
                     if self._wants_functional_temporal:
                         lens_results.append(self._functional_result(name, functional_stats[name]))
                     if self._wants_functional_spatial:
-                        lens_results.append(self._functional_spatial_result(name, mask_data))
+                        lens_results.extend(self._functional_spatial_results(name, mask_data))
                 for result in lens_results:
                     results[result.name] = result
         return results
@@ -1183,16 +1212,21 @@ class Fingerprint(BaseAnalysis):
             metadata=metadata,
         )
 
-    def _functional_spatial_result(self, set_name: str, mask_data: SubjectData) -> ParcelData:
+    def _functional_spatial_results(
+        self, set_name: str, mask_data: SubjectData
+    ) -> list[ParcelData]:
         """Read the prepared functional network maps under the lesion.
 
-        Per target: the mean network-map value across in-lesion voxels
-        (``value``) plus the sum of the POSITIVE in-lesion values
-        (``sumpos``, a Boes-style network-damage magnitude that grows with
-        lesion size). No connectome needed -- the network maps already
-        average the voxelwise correlation across the connectome cohort at
-        prepare time, so this is the cheap spatial approximation of the
-        temporal method.
+        Two aggregates per target -- ``mean``, the mean network-map value
+        across in-lesion voxels (size-independent, the fingerprint shape),
+        and ``sumpos``, the sum of the POSITIVE in-lesion values (a
+        Boes-style network-damage magnitude that grows with lesion size).
+        ``spatial_score`` selects which become results (one ParcelData per
+        selected aggregate, exported as ``desc-spatialmean`` /
+        ``desc-spatialsumpos``); each result carries both aggregates as
+        ``mean``/``sumpos`` TSV columns. No connectome needed -- the
+        network maps already average the voxelwise correlation across the
+        connectome cohort at prepare time.
         """
         import nibabel as nib
 
@@ -1200,7 +1234,7 @@ class Fingerprint(BaseAnalysis):
         lesion = self._lesion_on_set_grid(refset, mask_data.mask_img)
         self._check_networkmaps(set_name)
 
-        values: dict[str, float] = {}
+        mean_vals: dict[str, float] = {}
         sumpos: dict[str, float] = {}
         for target in refset.targets:
             netmap = nib.load(self._networkmap_path(target))
@@ -1213,11 +1247,11 @@ class Fingerprint(BaseAnalysis):
                 )
             vals = data[lesion]
             vals = vals[np.isfinite(vals)]
-            values[target] = float(vals.mean()) if vals.size else float("nan")
+            mean_vals[target] = float(vals.mean()) if vals.size else float("nan")
             sumpos[target] = float(vals[vals > 0].sum()) if vals.size else float("nan")
 
         n_voxels = int(np.count_nonzero(lesion))
-        if not any(np.isfinite(v) for v in values.values()):
+        if not any(np.isfinite(v) for v in mean_vals.values()):
             subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
             logger.warning(
                 "Fingerprint functional (spatial): lesion for '%s' has zero overlap "
@@ -1227,21 +1261,31 @@ class Fingerprint(BaseAnalysis):
                 set_name,
             )
 
-        return ParcelData(
-            name=f"fingerprint_{set_name}_functional_spatial",
-            data=values,
-            region_labels=list(refset.targets),
-            aggregation_method="spatial_mean",
-            metadata={
-                "set": set_name,
-                "lens": "functional",
-                "method": "spatial",
-                "value": dict(values),
-                "sumpos": sumpos,
-                "n_voxels": n_voxels,
-                "ntatlas_dir": str(self.ntatlas_dir),
-            },
-        )
+        aggregates = {"mean": mean_vals, "sumpos": sumpos}
+        selected = ("mean", "sumpos") if self.spatial_score == "both" else (self.spatial_score,)
+        results = []
+        for aggregate in selected:
+            values = aggregates[aggregate]
+            results.append(
+                ParcelData(
+                    name=f"fingerprint_{set_name}_functional_spatial{aggregate}",
+                    data=dict(values),
+                    region_labels=list(refset.targets),
+                    aggregation_method=f"spatial_{aggregate}",
+                    metadata={
+                        "set": set_name,
+                        "lens": "functional",
+                        "method": f"spatial{aggregate}",
+                        "value": dict(values),
+                        "mean": dict(mean_vals),
+                        "sumpos": dict(sumpos),
+                        "spatial_score": self.spatial_score,
+                        "n_voxels": n_voxels,
+                        "ntatlas_dir": str(self.ntatlas_dir),
+                    },
+                )
+            )
+        return results
 
     # ------------------------------------------------------------------
     # Provenance
@@ -1253,6 +1297,7 @@ class Fingerprint(BaseAnalysis):
             {
                 "ntatlas_dir": str(self.ntatlas_dir),
                 "functional_score": self.functional_score,
+                "spatial_score": self.spatial_score,
                 "sets": list(self._refsets),
                 "lenses_by_set": {k: list(v) for k, v in self._lenses_by_set.items()},
                 "connectome_path": (

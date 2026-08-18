@@ -170,6 +170,8 @@ class RunConfig:
                 analysis_options["structural_score"] = args.structural_score
             if getattr(args, "functional_score", None) is not None:
                 analysis_options["functional_score"] = args.functional_score
+            if getattr(args, "spatial_score", None) is not None:
+                analysis_options["spatial_score"] = args.spatial_score
 
         return cls(
             bids_dir=args.bids_dir,

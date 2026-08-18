@@ -976,10 +976,12 @@ class TestFunctionalSpatial:
             functional_score="spatial",
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        assert "fingerprint_small_functional_spatial" in results
+        # default --spatial-score mean: a single spatialmean result
+        assert "fingerprint_small_functional_spatialmean" in results
+        assert "fingerprint_small_functional_spatialsumpos" not in results
         assert "fingerprint_small_functional" not in results
-        parcel = results["fingerprint_small_functional_spatial"]
-        assert parcel.metadata["method"] == "spatial"
+        parcel = results["fingerprint_small_functional_spatialmean"]
+        assert parcel.metadata["method"] == "spatialmean"
 
         lesion = np.zeros(MASK_SHAPE, dtype=bool)
         for x, y, z in LESION_COORDS:
@@ -989,10 +991,50 @@ class TestFunctionalSpatial:
             vals = np.asarray(netmap.dataobj)[lesion]
             vals = vals[np.isfinite(vals)]
             assert parcel.data[target] == pytest.approx(float(vals.mean()), rel=1e-6)
-            # sum of positive in-lesion values rides along as a column
+            # both aggregates always ride along as columns
+            assert parcel.metadata["mean"][target] == pytest.approx(float(vals.mean()), rel=1e-6)
             assert parcel.metadata["sumpos"][target] == pytest.approx(
                 float(vals[vals > 0].sum()), rel=1e-6
             )
+
+    def test_spatial_score_sumpos_promotes_the_sum(self, prepared_atlas):
+        """--spatial-score sumpos: value = sum of positive in-lesion
+        network-map values; the mean rides along as a column."""
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        analysis = Fingerprint(
+            ntatlas_dir=prepared_atlas,
+            lenses=["functional"],
+            functional_score="spatial",
+            spatial_score="sumpos",
+        )
+        results = analysis.run(_lesion_subject()).results["Fingerprint"]
+        assert "fingerprint_small_functional_spatialsumpos" in results
+        assert "fingerprint_small_functional_spatialmean" not in results
+        parcel = results["fingerprint_small_functional_spatialsumpos"]
+        assert parcel.metadata["method"] == "spatialsumpos"
+        assert parcel.data == pytest.approx(parcel.metadata["sumpos"], nan_ok=True)
+
+    def test_spatial_score_both_emits_both_aggregates(self, prepared_atlas):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        analysis = Fingerprint(
+            ntatlas_dir=prepared_atlas,
+            lenses=["functional"],
+            functional_score="spatial",
+            spatial_score="both",
+        )
+        results = analysis.run(_lesion_subject()).results["Fingerprint"]
+        mean_parcel = results["fingerprint_small_functional_spatialmean"]
+        sum_parcel = results["fingerprint_small_functional_spatialsumpos"]
+        assert mean_parcel.data == pytest.approx(sum_parcel.metadata["mean"], nan_ok=True)
+        assert sum_parcel.data == pytest.approx(mean_parcel.metadata["sumpos"], nan_ok=True)
+
+    def test_invalid_spatial_score_raises(self, refmaps_dir):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        with pytest.raises(ValueError, match="spatial_score"):
+            Fingerprint(ntatlas_dir=refmaps_dir, spatial_score="max")
 
     def test_spatial_needs_no_connectome(self, prepared_atlas):
         """Explicitly requesting the functional lens with spatial scoring
@@ -1014,7 +1056,7 @@ class TestFunctionalSpatial:
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         assert "fingerprint_small_functional" in results
-        assert "fingerprint_small_functional_spatial" not in results
+        assert "fingerprint_small_functional_spatialmean" not in results
 
     def test_both_emits_both_variants(self, prepared_atlas, fake_connectome):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -1027,7 +1069,7 @@ class TestFunctionalSpatial:
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         assert "fingerprint_small_functional" in results
-        assert "fingerprint_small_functional_spatial" in results
+        assert "fingerprint_small_functional_spatialmean" in results
 
     def test_temporal_still_requires_connectome(self, prepared_atlas):
         from lacuna.analysis.fingerprint import Fingerprint

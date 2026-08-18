@@ -112,6 +112,40 @@ class TestParser:
         assert args.verbose_count == 1
         assert args.structural_score == "mean"  # default
         assert args.functional_score == "temporal"  # default
+        assert args.spatial_score == "mean"  # default
+
+    def test_parses_spatial_score(self):
+        from lacuna.cli.parser import build_parser
+
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "run",
+                "ntf",
+                "/tmp/in",
+                "/tmp/out",
+                "--ntatlas-dir",
+                "/tmp/ntatlas",
+                "--functional-score",
+                "spatial",
+                "--spatial-score",
+                "sumpos",
+            ]
+        )
+        assert args.spatial_score == "sumpos"
+        with pytest.raises(SystemExit):
+            parser.parse_args(
+                [
+                    "run",
+                    "ntf",
+                    "/tmp/in",
+                    "/tmp/out",
+                    "--ntatlas-dir",
+                    "/tmp/ntatlas",
+                    "--spatial-score",
+                    "max",
+                ]
+            )
 
     def test_parses_functional_score(self):
         from lacuna.cli.parser import build_parser
@@ -501,20 +535,20 @@ class TestEndToEndExport:
 
 class TestFunctionalExtraColumns:
     def test_spatial_functional_exports_desc_spatial_with_sumpos(self, tmp_path):
-        """The spatial functional method exports its own desc-spatial file
-        with the sum-of-positive-values column alongside element/value."""
+        """The spatial functional method exports one desc-spatialmean file
+        (default --spatial-score mean) with both aggregates as columns."""
         from lacuna.core.data_types import ParcelData
         from lacuna.io.bids import export_parcel_data
 
         result = ParcelData(
-            name="fingerprint_testset_functional_spatial",
+            name="fingerprint_testset_functional_spatialmean",
             data={"A": 0.5, "B": -0.2},
             region_labels=["A", "B"],
             aggregation_method="spatial_mean",
             metadata={
                 "set": "testset",
                 "lens": "functional",
-                "method": "spatial",
+                "method": "spatialmean",
                 "sumpos": {"B": 0.0, "A": 1.5},
             },
         )
@@ -522,9 +556,9 @@ class TestFunctionalExtraColumns:
             result,
             tmp_path,
             subject_id="sub-01",
-            desc="method-ntf_refmap-testset_lens-functional_desc-spatial_fingerprint",
+            desc="method-ntf_refmap-testset_lens-functional_desc-spatialmean_fingerprint",
         )
-        assert "desc-spatial" in tsv_path.name
+        assert "desc-spatialmean" in tsv_path.name
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df["element"]) == ["A", "B"]
         assert list(df["sumpos"]) == [1.5, 0.0]
