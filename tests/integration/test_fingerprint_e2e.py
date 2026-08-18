@@ -349,6 +349,10 @@ class TestStatisticsAndReport:
         result = main(["report", str(ntf_pipeline["output_dir"])])
         assert result == 0
         html = (ntf_pipeline["output_dir"] / "reports" / "sub-01_report.html").read_text()
-        assert "<h2>ntf</h2>" in html
-        for lens in ("focal", "structural", "functional"):
-            assert f"{REFSET_NAME} — {lens}" in html
+        # one <h2> group per lens variant instead of an 'ntf' umbrella
+        assert "<h2>ntf</h2>" not in html
+        assert f"<h2>{REFSET_NAME} — focal</h2>" in html
+        assert f"<h2>{REFSET_NAME} — functional</h2>" in html
+        # --structural-score both: one group per aggregate, desc-qualified
+        assert f"<h2>{REFSET_NAME} — structural (mean)</h2>" in html
+        assert f"<h2>{REFSET_NAME} — structural (share)</h2>" in html

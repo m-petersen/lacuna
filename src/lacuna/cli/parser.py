@@ -1707,6 +1707,17 @@ def _build_statistics_parser(subparsers) -> None:
             "Only needed when the same lens exists for several sets"
         ),
     )
+    g_model.add_argument(
+        "--score",
+        type=str,
+        metavar="SCORE",
+        help=(
+            "Aggregate variant of an ntf lens to test (the desc entity, "
+            "e.g. mean or share for the structural lens under "
+            "--structural-score both). Only needed when a lens was exported "
+            "with several variants"
+        ),
+    )
 
     g_stat = stats_parser.add_argument_group("Statistics options")
     g_stat.add_argument(

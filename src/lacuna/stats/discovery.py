@@ -116,7 +116,11 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
             )
             if not (method and refmap and lens and sub):
                 continue
-            key = (method, lens, lens, "parcel", refmap)
+            # The desc entity (the lens's method/aggregate, e.g. the
+            # structural mean/share files) keeps variants of one lens
+            # apart; collapsing them would leave subjects with several
+            # candidate files per feature.
+            key = (method, lens, entities.get("desc"), "parcel", refmap)
         elif name.endswith(".nii.gz"):
             entities = _parse_bids_filename(name)
             method, desc, sub = entities.get("method"), entities.get("desc"), entities.get("sub")
@@ -183,10 +187,14 @@ def feature_command(
         feature.token,
         "<output_dir>",
     ]
-    ambiguous = (
-        sum(1 for f in features if f.analysis == feature.analysis and f.token == feature.token) > 1
-    )
-    if ambiguous and feature.atlas:
+    same_token = [
+        f for f in features if f.analysis == feature.analysis and f.token == feature.token
+    ]
+    if len({f.atlas for f in same_token}) > 1 and feature.atlas:
         parts += [feature.qualifier_flag, feature.atlas]
+    # several desc variants of one lens (ntf --structural-score both) are
+    # told apart by --score, not by the element-space flag
+    if len({f.desc for f in same_token}) > 1 and feature.desc:
+        parts += ["--score", feature.desc]
     parts += ["--design design.tsv --contrasts contrasts.txt"]
     return " ".join(parts)

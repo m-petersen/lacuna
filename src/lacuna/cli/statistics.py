@@ -77,10 +77,33 @@ def _run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    if args.score is not None and not is_ntf:
+        print(
+            f"Error: --score applies to ntf (fingerprint) features only, "
+            f"not '{args.analysis}'.",
+            file=sys.stderr,
+        )
+        return 1
     qualifier_flag = "--refmap" if is_ntf else "--atlas"
     qualifier = args.refmap if is_ntf else args.atlas
 
     matches = [f for f in features if f.analysis == args.analysis and f.token == args.feature]
+    if args.score is not None:
+        scored = [f for f in matches if f.desc == args.score]
+        if matches and not scored:
+            available = ", ".join(sorted({f.desc or "-" for f in matches}))
+            print(
+                f"Error: --score '{args.score}' does not exist for "
+                f"'{args.analysis} {args.feature}'"
+                + (
+                    f"; available: {available}"
+                    if len(matches) > 1
+                    else " — the lens has only one variant, drop --score"
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        matches = scored
     if qualifier is not None:
         if matches and all(f.kind == "voxel" for f in matches):
             print(
@@ -101,6 +124,18 @@ def _run(args: argparse.Namespace) -> int:
         print(format_overview(features, args.derivatives_dir))
         return 1
     if len(matches) > 1:
+        atlases = {f.atlas for f in matches}
+        if len(atlases) == 1:
+            # same element space, several desc variants (e.g. the structural
+            # lens under --structural-score both): --score picks one.
+            available = ", ".join(sorted(f.desc or "-" for f in matches))
+            print(
+                f"Error: measure '{args.feature}' is ambiguous for analysis "
+                f"'{args.analysis}' — it was exported with several variants; "
+                f"select one with --score ({available})",
+                file=sys.stderr,
+            )
+            return 1
         available = ", ".join(sorted(f.atlas or "-" for f in matches))
         print(
             f"Error: measure '{args.feature}' is ambiguous for analysis "

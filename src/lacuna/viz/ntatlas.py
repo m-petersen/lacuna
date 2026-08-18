@@ -144,8 +144,17 @@ def _render_panel_png(nifti_path: Path, gm_mask: bool) -> str:
                 data = np.asarray(img.dataobj).copy()
                 data[~mask_data] = 0
                 img = nib.Nifti1Image(data, img.affine)
+        # robust vmax: nilearn's default (the map's max) lets a few extreme
+        # voxels wash out the contrast, notably in the track-density
+        # structural network maps
+        _vmin, vmax = _robust_vlim([np.asarray(img.dataobj)], symmetric=True)
         display = plot_stat_map(
-            img, display_mode="ortho", colorbar=True, annotate=False, draw_cross=False
+            img,
+            display_mode="ortho",
+            colorbar=True,
+            annotate=False,
+            draw_cross=False,
+            vmax=vmax,
         )
         buffer = io.BytesIO()
         display.savefig(buffer, dpi=90)
@@ -440,6 +449,27 @@ LENS_MAP_TEMPLATES = {
 }
 
 
+def _robust_vlim(arrays, *, symmetric: bool) -> tuple[float, float]:
+    """Color limits from the 98th percentile of the nonzero finite values.
+
+    Scaling to the max lets a few extreme voxels compress everything else
+    into the middle of the colormap; a robust percentile keeps the bulk of
+    the map's range visible. Symmetric limits for signed (z-scored /
+    correlation) maps, [0, v] for nonnegative density maps.
+    """
+    import numpy as np
+
+    values = np.concatenate([np.ravel(a) for a in arrays]) if arrays else np.array([])
+    values = values[np.isfinite(values) & (values != 0)]
+    if symmetric:
+        v = float(np.percentile(np.abs(values), 98)) if values.size else 0.0
+        v = v or 1.0
+        return (-v, v)
+    positive = values[values > 0]
+    v = float(np.percentile(positive, 98)) if positive.size else 0.0
+    return (0.0, v or 1.0)
+
+
 def render_lesion_overlap_facet(
     atlas_dir: str | Path,
     lesion_path: str | Path,
@@ -509,14 +539,17 @@ def render_lesion_overlap_facet(
     with _warnings.catch_warnings():
         _warnings.simplefilter("ignore")
         fig, axes = plt.subplots(nrows, ncols, figsize=(1.55 * ncols, 1.8 * nrows))
-        vmax_all = (
-            max(float(np.abs(np.asarray(map_imgs[t].dataobj)[:, :, k]).max()) for t in targets)
-            or 1.0
-        )
-        for ax, target in zip(np.ravel(axes), targets, strict=False):
-            data = np.asarray(map_imgs[target].dataobj)[:, :, k].T
+        # structural network maps are nonnegative track densities → a
+        # sequential colormap from 0; the z-scored NT maps and functional
+        # correlation maps are signed → diverging, symmetric around 0.
+        symmetric = lens != "structural"
+        cmap = "RdBu_r" if symmetric else "inferno"
+        slices = [np.asarray(map_imgs[t].dataobj)[:, :, k] for t in targets]
+        vmin_all, vmax_all = _robust_vlim(slices, symmetric=symmetric)
+        for ax, target, data in zip(np.ravel(axes), targets, slices, strict=False):
+            data = data.T
             masked = np.ma.masked_where(data == 0, data)
-            ax.imshow(masked, origin="lower", cmap="RdBu_r", vmin=-vmax_all, vmax=vmax_all)
+            ax.imshow(masked, origin="lower", cmap=cmap, vmin=vmin_all, vmax=vmax_all)
             ax.contour(lesion[:, :, k].T, levels=[0.5], colors="#00E5CC", linewidths=1.1)
             color = SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"])
             ax.set_title(target, fontsize=8, color=color, pad=2)
@@ -524,7 +557,7 @@ def render_lesion_overlap_facet(
         for ax in np.ravel(axes)[n:]:
             ax.set_axis_off()
         fig.suptitle(
-            f"lesion (outline) on the {_title_maps} -- axial z-index {k}",
+            f"lesion (outline) on the {_title_maps}",
             fontsize=9,
             color="#555555",
         )

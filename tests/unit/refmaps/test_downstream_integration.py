@@ -75,6 +75,26 @@ def ntf_derivatives(tmp_path):
     return root
 
 
+@pytest.fixture
+def ntf_both_scores_derivatives(tmp_path):
+    """1 subject with focal plus BOTH structural aggregates
+    (``--structural-score both``: desc-mean and desc-share files)."""
+    root = tmp_path / "derivatives"
+    anat = root / "sub-01" / "anat"
+    write_fingerprint(
+        anat / "sub-01_label-lesion_method-ntf_refmap-nt_lens-focal_fingerprint.tsv",
+        seed=0,
+    )
+    for i, score in enumerate(["mean", "share"]):
+        write_fingerprint(
+            anat
+            / f"sub-01_label-lesion_method-ntf_refmap-nt_lens-structural_desc-{score}_fingerprint.tsv",
+            seed=1 + i,
+            extra_cols={"mean": [0.1, 0.2, 0.3], "share": [0.4, 0.5, 0.6]},
+        )
+    return root
+
+
 class TestStatisticsDiscovery:
     """discover_features must recognize *_fingerprint.tsv as parcel features."""
 
@@ -86,12 +106,39 @@ class TestStatisticsDiscovery:
         # the LENS is the measure (the CLI token); the reference-map set is
         # the element space, selected with --refmap
         assert {f.token for f in ntf_features} == {"focal", "functional"}
+        # desc carries the REAL desc entity (the lens's method/aggregate),
+        # not a copy of the lens
+        assert {f.desc for f in ntf_features} == {None, "temporal"}
         for f in ntf_features:
             assert f.atlas == "gsp1000"
             assert f.qualifier_flag == "--refmap"
             assert f.kind == "parcel"
             assert f.tool == "vectorstats"
             assert f.n_subjects == 2
+
+    def test_structural_scores_are_separate_features(self, ntf_both_scores_derivatives):
+        """desc-mean and desc-share must NOT collapse into one feature
+        (that would leave every subject with two candidate files, which
+        scaffolding rejects as ambiguous with a misleading remedy)."""
+        from lacuna.stats.discovery import discover_features
+
+        features = discover_features(ntf_both_scores_derivatives)
+        structural = [f for f in features if f.token == "structural"]
+        assert len(structural) == 2
+        assert {f.desc for f in structural} == {"mean", "share"}
+        for f in structural:
+            files = f.files["sub-01"]
+            assert len(files) == 1
+
+    def test_feature_command_hints_score_for_dual_aggregates(self, ntf_both_scores_derivatives):
+        from lacuna.stats.discovery import discover_features, feature_command
+
+        features = discover_features(ntf_both_scores_derivatives)
+        share = next(f for f in features if f.token == "structural" and f.desc == "share")
+        cmd = feature_command(share, ntf_both_scores_derivatives, features)
+        assert "--score share" in cmd
+        # same set on both, so --refmap is NOT the right disambiguator
+        assert "--refmap" not in cmd
 
     def test_ntf_command_uses_refmap_flag_when_ambiguous(self, ntf_derivatives, tmp_path):
         from lacuna.stats.discovery import discover_features, feature_command
@@ -201,10 +248,10 @@ class TestReportBuild:
 
         build_reports(ntf_derivatives, overwrite=True)
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
-        assert "lesion on the focal maps" in html
-        assert "lesion on the functional maps" in html
-        assert "lesion on the structural maps" not in html
-        # focal facet comes AFTER the focal fingerprint section
+        assert "lesion mask on raw neurotransmitter maps" in html
+        assert "lesion mask on functional network maps" in html
+        assert "lesion mask on structural network maps" not in html
+        # focal facet comes AFTER the focal fingerprint, inside its group
         assert html.index("focal_lesion_facet") > html.index("focal_radar")
 
     def test_ntf_tables_say_target_not_region(self, ntf_derivatives):
@@ -237,14 +284,17 @@ class TestReportBuild:
         images = sorted((ntf_derivatives / "reports").rglob("*radar.png"))
         assert len(images) >= 2
 
-    def test_ntf_section_appears_under_ntf_analysis_group(self, ntf_derivatives):
+    def test_each_lens_gets_its_own_header_group(self, ntf_derivatives):
+        """No single 'ntf' umbrella heading: one <h2> per lens holding that
+        lens's fingerprint (and facet), plus one for the lens overlap."""
         from lacuna.viz.report.build import build_reports
 
         build_reports(ntf_derivatives)
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
-        assert "<h2>ntf</h2>" in html
-        assert "gsp1000 — focal" in html
-        assert "gsp1000 — functional" in html
+        assert "<h2>ntf</h2>" not in html
+        assert "<h2>gsp1000 — focal</h2>" in html
+        assert "<h2>gsp1000 — functional</h2>" in html
+        assert "<h2>gsp1000 — lens overlap</h2>" in html
 
     def test_ntf_table_is_folded_like_roi_tables(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
@@ -273,6 +323,27 @@ class TestReportBuild:
         html = (root / "reports" / "sub-01_report.html").read_text()
         assert html.index("small_pos") < html.index("big_neg")
 
+    def test_both_structural_scores_get_their_own_sections(self, ntf_both_scores_derivatives):
+        """With --structural-score both, the page shows one section (and one
+        radar) per aggregate, with headings/legends qualified by the score;
+        the single-variant focal lens stays unqualified."""
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(ntf_both_scores_derivatives)
+        html = (ntf_both_scores_derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "nt — structural (mean)" in html
+        assert "nt — structural (share)" in html
+        assert "nt — focal" in html
+        assert "focal (" not in html  # no bogus qualifier on single variants
+        # one radar per aggregate, at non-colliding paths
+        radars = sorted(
+            (ntf_both_scores_derivatives / "reports").rglob("sub-01/*structural*radar.png")
+        )
+        assert len(radars) == 2
+        # the overlap radar legend distinguishes the two aggregates
+        assert "structural (mean)" in html
+        assert "structural (share)" in html
+
     def test_ntf_table_omits_t_z_p_columns_links_full_tsv(self, ntf_derivatives):
         # Deliberate scope decision (see build.py comment): the folded
         # per-subject table stays region/value-only like every other
@@ -283,6 +354,101 @@ class TestReportBuild:
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
         assert "full data in" in html
         assert "fingerprint.tsv" in html
+
+
+class TestStatisticsScoreSelection:
+    """`lacuna statistics ... ntf structural` with both aggregates present
+    needs --score to pick one; the error must name that flag (not --refmap,
+    the set is the same for both)."""
+
+    @pytest.fixture
+    def design_files(self, tmp_path):
+        design = tmp_path / "design.tsv"
+        design.write_text("participant_id\tgroup\nsub-01\t1\n")
+        contrasts = tmp_path / "contrasts.txt"
+        contrasts.write_text("1\n")
+        return design, contrasts
+
+    def test_dual_scores_require_score_flag(
+        self, ntf_both_scores_derivatives, design_files, tmp_path, capsys
+    ):
+        from lacuna.cli import main
+
+        design, contrasts = design_files
+        result = main(
+            [
+                "statistics",
+                str(ntf_both_scores_derivatives),
+                "ntf",
+                "structural",
+                str(tmp_path / "stats_out"),
+                "--design",
+                str(design),
+                "--contrasts",
+                str(contrasts),
+            ]
+        )
+        captured = capsys.readouterr()
+        assert result == 1
+        assert "--score" in captured.err
+        assert "mean" in captured.err
+        assert "share" in captured.err
+        assert "--refmap" not in captured.err
+
+    def test_score_flag_selects_one_aggregate(
+        self, ntf_both_scores_derivatives, design_files, tmp_path
+    ):
+        from lacuna.cli import main
+
+        design, contrasts = design_files
+        out = tmp_path / "stats_out"
+        result = main(
+            [
+                "statistics",
+                str(ntf_both_scores_derivatives),
+                "ntf",
+                "structural",
+                str(out),
+                "--design",
+                str(design),
+                "--contrasts",
+                str(contrasts),
+                "--score",
+                "share",
+                "--prepare-only",
+            ]
+        )
+        assert result == 0
+        assert (out / "command.sh").is_file()
+        import json as _json
+
+        provenance = _json.loads((out / "provenance.json").read_text())
+        assert provenance["desc"] == "share"
+
+    def test_score_rejected_for_single_variant_feature(
+        self, ntf_both_scores_derivatives, design_files, tmp_path, capsys
+    ):
+        from lacuna.cli import main
+
+        design, contrasts = design_files
+        result = main(
+            [
+                "statistics",
+                str(ntf_both_scores_derivatives),
+                "ntf",
+                "focal",
+                str(tmp_path / "stats_out"),
+                "--design",
+                str(design),
+                "--contrasts",
+                str(contrasts),
+                "--score",
+                "mean",
+            ]
+        )
+        captured = capsys.readouterr()
+        assert result == 1
+        assert "--score" in captured.err
 
 
 class TestCheckNtf:

@@ -60,7 +60,12 @@ def _feature_sort_key(feature) -> tuple:
     # (parcel) sections, then by element space (so all measures of one
     # atlas / reference-map set sit together, matching the "<space> —
     # <measure>" heading), then by measure
-    return (0 if feature.kind == "voxel" else 1, feature.atlas or "", feature.token)
+    return (
+        0 if feature.kind == "voxel" else 1,
+        feature.atlas or "",
+        feature.token,
+        feature.desc or "",
+    )
 
 
 def _feature_id(feature) -> str:
@@ -69,11 +74,17 @@ def _feature_id(feature) -> str:
     The measure alone is not unique: the same measure (e.g. fd
     ``damagepct``) can exist for several atlases, which would collide in
     asset filenames and render-slot labels, so the element space is
-    folded in whenever there is one.
+    folded in whenever there is one — and so is the desc when it names a
+    distinct variant of the measure (the ntf structural mean/share files
+    would otherwise collide in radar paths).
     """
     if feature.atlas and feature.atlas != feature.token:
-        return f"{feature.atlas}-{feature.token}"
-    return feature.token
+        base = f"{feature.atlas}-{feature.token}"
+    else:
+        base = feature.token
+    if feature.desc and feature.desc != feature.token:
+        base = f"{base}-{feature.desc}"
+    return base
 
 
 @dataclass
@@ -637,6 +648,7 @@ def _feature_section(
     bundle: bool,
     mni_ref: str | None,
     bg_img: Path | None,
+    desc_qualifier: str | None = None,
 ) -> tuple[dict, str | None]:
     path, entities = feature.files[subject_name][0]
     # the analysis name lives in the parent <h2>; the section heading is
@@ -649,6 +661,8 @@ def _feature_section(
     heading = feature.token
     if feature.atlas and feature.atlas != feature.token:
         heading = f"{feature.atlas} — {feature.token}"
+    if desc_qualifier:
+        heading = f"{heading} ({desc_qualifier})"
     slot = f"{subject_name}: {feature.analysis}-{_feature_id(feature)}"
     thumb: str | None = None
 
@@ -822,42 +836,43 @@ def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | N
     return None
 
 
-def _with_ntf_lesion_facets(
+# facet headings say what the reader is literally looking at, per lens
+_NTF_FACET_HEADINGS = {
+    "focal": "lesion mask on raw neurotransmitter maps",
+    "functional": "lesion mask on functional network maps",
+    "structural": "lesion mask on structural network maps",
+}
+
+
+def _ntf_lesion_facet_sections(
     subject_name: str,
     parcel_features,
-    feature_sections: list[dict],
     lesion_mask,
     warnings: list[str],
     image_root: Path,
     reports_dir: Path,
     bundle: bool,
-) -> list[dict]:
-    """Insert one lens-specific lesion facet after each lens's sections.
+) -> dict[str, dict]:
+    """One lens-specific lesion facet section per lens, rendered once.
 
-    Each lens's fingerprint is followed by the lesion outlined on the maps
-    THAT lens reads: the NT maps for focal, the functional network maps for
-    functional, the structural network maps for structural (once per lens,
-    even when the structural lens contributes both aggregates). Missing map
-    families (network maps not built) skip silently -- the facet is
-    context, not data.
+    Each lens's fingerprint group also shows the lesion outlined on the
+    maps THAT lens reads: the raw NT maps for focal, the functional
+    network maps for functional, the structural network maps for
+    structural (one shared facet even when the structural lens
+    contributes both aggregates). Missing map families (network maps not
+    built) skip silently -- the facet is context, not data.
     """
     if lesion_mask is None or not parcel_features:
-        return feature_sections
+        return {}
     atlas_dir = _ntf_atlas_dir_from_sidecars(subject_name, parcel_features)
     if atlas_dir is None:
-        return feature_sections
+        return {}
 
     from lacuna.viz.ntatlas import LENS_MAP_TEMPLATES, render_lesion_overlap_facet
 
-    # parcel_features and feature_sections are index-aligned (both built from
-    # the same sorted list); find the LAST section index of each lens.
-    last_index_by_lens: dict[str, int] = {}
-    for index, feature in enumerate(parcel_features):
-        if feature.token in LENS_MAP_TEMPLATES:
-            last_index_by_lens[feature.token] = index
-
-    out = list(feature_sections)
-    for lens in sorted(last_index_by_lens, key=last_index_by_lens.get, reverse=True):
+    sections: dict[str, dict] = {}
+    for lens in dict.fromkeys(f.token for f in parcel_features if f.token in LENS_MAP_TEMPLATES):
+        heading = _NTF_FACET_HEADINGS[lens]
         slot = f"{subject_name}: ntf {lens} lesion facet"
         out_path = image_root / subject_name / f"ntf_{lens}_lesion_facet.png"
         result = _safe_render(
@@ -871,23 +886,62 @@ def _with_ntf_lesion_facets(
         )
         if not result["ok"]:
             if "missing from" not in str(result["error"]):
-                out.insert(
-                    last_index_by_lens[lens] + 1,
-                    {
-                        "heading": f"lesion on the {lens} maps",
-                        "body_html": _error_card(result["error"]),
-                    },
-                )
+                sections[lens] = {
+                    "heading": heading,
+                    "body_html": _error_card(result["error"]),
+                }
             continue
         fig = {"ok": True, "src": _to_src(result["value"], reports_dir, bundle)}
-        out.insert(
-            last_index_by_lens[lens] + 1,
-            {
-                "heading": f"lesion on the {lens} maps",
-                "body_html": _img_html(fig, f"{subject_name} lesion on {lens} maps"),
-            },
-        )
-    return out
+        sections[lens] = {
+            "heading": heading,
+            "body_html": _img_html(fig, f"{subject_name} lesion on {lens} maps"),
+        }
+    return sections
+
+
+def _ntf_desc_variants(parcel_features) -> dict[str, set]:
+    """Distinct desc entities per lens token; a lens with more than one
+    (structural under --structural-score both) gets desc-qualified
+    headings and legend labels."""
+    variants: dict[str, set] = {}
+    for feature in parcel_features:
+        variants.setdefault(feature.token, set()).add(feature.desc)
+    return variants
+
+
+def _ntf_analysis_groups(
+    subject_name: str,
+    parcel_features,
+    parcel_sections: list[dict],
+    lesion_mask,
+    warnings: list[str],
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> list[dict]:
+    """ntf gets one <h2> group per lens variant (fingerprint + that lens's
+    lesion facet) instead of a single 'ntf' umbrella group, plus one group
+    for the lens overlap radar."""
+    facets = _ntf_lesion_facet_sections(
+        subject_name, parcel_features, lesion_mask, warnings, image_root, reports_dir, bundle
+    )
+
+    groups: list[dict] = []
+    for feature, section in zip(parcel_features, parcel_sections, strict=True):
+        # the section heading (already desc-qualified where needed) becomes
+        # the group <h2>; the section itself needs no repeated <h3>
+        heading = section.get("heading") or feature.token
+        group_sections = [dict(section, heading="")]
+        facet = facets.get(feature.token)
+        if facet is not None:
+            group_sections.append(facet)
+        groups.append({"heading": heading, "sections": group_sections})
+
+    for overlap in _ntf_overlap_sections(
+        subject_name, parcel_features, warnings, image_root, reports_dir, bundle
+    ):
+        groups.append({"heading": overlap["heading"], "sections": [dict(overlap, heading="")]})
+    return groups
 
 
 def _ntf_overlap_sections(
@@ -907,12 +961,20 @@ def _ntf_overlap_sections(
     """
     from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
 
+    variants = _ntf_desc_variants(parcel_features)
     by_set: dict[str, dict[str, dict]] = {}
     for feature in parcel_features:
         if subject_name not in feature.files:
             continue
         path, _entities = feature.files[subject_name][0]
-        label = feature.token if not feature.desc else f"{feature.token} ({feature.desc})"
+        # qualify the legend label with the desc only when the lens has
+        # several variants (structural mean/share); a single-variant lens
+        # stays plain even though it carries a desc (functional/temporal)
+        label = (
+            f"{feature.token} ({feature.desc})"
+            if feature.desc and len(variants[feature.token]) > 1
+            else feature.token
+        )
         load_result = _safe_render(
             warnings,
             f"{subject_name}: ntf overlap load {label}",
@@ -1180,7 +1242,14 @@ def build_reports(
                             bundle,
                         )
                     )
+                variants = _ntf_desc_variants(parcel_features) if analysis == "ntf" else {}
+                parcel_sections: list[dict] = []
                 for feature in parcel_features:
+                    qualifier = (
+                        feature.desc
+                        if feature.desc and len(variants.get(feature.token, ())) > 1
+                        else None
+                    )
                     section, sec_thumb = _feature_section(
                         subject_name,
                         feature,
@@ -1191,31 +1260,32 @@ def build_reports(
                         bundle,
                         mni_ref,
                         mni_bg,
+                        desc_qualifier=qualifier,
                     )
-                    feature_sections.append(section)
+                    parcel_sections.append(section)
                     thumb = thumb or sec_thumb
                 if analysis == "ntf":
-                    feature_sections = _with_ntf_lesion_facets(
-                        subject_name,
-                        parcel_features,
-                        feature_sections,
-                        getattr(subj, "lesion_mask", None),
-                        warnings,
-                        image_root,
-                        reports_dir,
-                        bundle,
-                    )
-                    feature_sections.extend(
-                        _ntf_overlap_sections(
+                    # ntf renders as one <h2> group per lens variant
+                    # (fingerprint + facet) plus an overlap group; any
+                    # non-parcel ntf sections (none today) keep the plain
+                    # umbrella group.
+                    if feature_sections:
+                        analysis_groups.append({"heading": analysis, "sections": feature_sections})
+                    analysis_groups.extend(
+                        _ntf_analysis_groups(
                             subject_name,
                             parcel_features,
+                            parcel_sections,
+                            getattr(subj, "lesion_mask", None),
                             warnings,
                             image_root,
                             reports_dir,
                             bundle,
                         )
                     )
-                analysis_groups.append({"heading": analysis, "sections": feature_sections})
+                else:
+                    feature_sections.extend(parcel_sections)
+                    analysis_groups.append({"heading": analysis, "sections": feature_sections})
 
             page_html = env.get_template("subject.html").render(
                 subject=subject_name,

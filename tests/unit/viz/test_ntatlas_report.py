@@ -161,6 +161,34 @@ class TestNtfTableRendering:
         assert order == sorted(order)
 
 
+class TestRobustVlim:
+    """Facet color limits come from a robust percentile, not the max, so a
+    handful of extreme voxels can't wash out the contrast."""
+
+    def test_symmetric_ignores_outliers(self):
+        from lacuna.viz.ntatlas import _robust_vlim
+
+        bulk = np.linspace(-1.0, 1.0, 1000)
+        data = [np.append(bulk, [100.0, -100.0])]
+        vmin, vmax = _robust_vlim(data, symmetric=True)
+        assert vmax < 5.0
+        assert vmin == -vmax
+
+    def test_sequential_starts_at_zero(self):
+        from lacuna.viz.ntatlas import _robust_vlim
+
+        data = [np.append(np.linspace(0.0, 10.0, 1000), [1000.0])]
+        vmin, vmax = _robust_vlim(data, symmetric=False)
+        assert vmin == 0.0
+        assert 5.0 < vmax < 1000.0
+
+    def test_all_zero_falls_back_to_one(self):
+        from lacuna.viz.ntatlas import _robust_vlim
+
+        assert _robust_vlim([np.zeros(10)], symmetric=True) == (-1.0, 1.0)
+        assert _robust_vlim([np.zeros(10)], symmetric=False) == (0.0, 1.0)
+
+
 class TestLesionOverlapFacet:
     def test_facet_renders_png(self, atlas_dir, tmp_path):
         import nibabel as nib
