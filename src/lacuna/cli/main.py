@@ -247,13 +247,9 @@ class RunConfig:
                     domain = _json.loads(provenance.read_text()).get("domain")
                     if domain != "neurotransmitter":
                         raise ValueError(
-                            f"The atlas at {ntatlas_dir} has domain '{domain}', "
-                            "but 'lacuna run ntf' is the neurotransmitter "
-                            "fingerprinting target and only accepts a "
-                            "neurotransmitter atlas (from 'lacuna fetch "
-                            "ntatlas'). The reference-map engine underneath is "
-                            "domain-agnostic, but other domains are not "
-                            "exposed on this CLI target."
+                            f"The atlas at {ntatlas_dir} has domain '{domain}'; "
+                            "'lacuna run ntf' only works with neurotransmitter "
+                            "atlas data (from 'lacuna fetch ntatlas')."
                         )
 
         # Validate atlas names for RD and FNM (parcel_names list)

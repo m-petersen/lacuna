@@ -76,13 +76,11 @@ into a prepared neurotransmitter atlas (from [`lacuna fetch ntatlas`](03-fetch.m
 (`--struct-connectome-path`). The `--ntatlas-dir` directory **is** the atlas (flat
 layout); `lacuna run ntf` consumes the same directory via the same flag.
 
-This command is deliberately NT-specific: it has no atlas-building mode, and an
-atlas whose recorded domain is not `neurotransmitter` is refused (by `run ntf` too).
-The reference-map machinery underneath is domain-agnostic — e.g. transcriptomic ROI
-tables painted onto a parcellation are supported at the library level
-(`lacuna.refmaps.store.build_reference_set`,
-`lacuna.refmaps.roi.build_set_from_roi_table`) — but other domains will surface as
-their own analysis targets, not through `ntf`.
+This command only works with neurotransmitter atlas data: it has no atlas-building
+mode, and an atlas whose recorded domain is not `neurotransmitter` is refused (by
+`run ntf` too). The reference-map machinery underneath is domain-agnostic — e.g.
+transcriptomic ROI tables are supported at the library level — and other domains
+will surface as their own analysis targets, not through `ntf`.
 
 ### Required arguments
 
