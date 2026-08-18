@@ -597,7 +597,132 @@ class TestStructuralProduct:
         build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
         prod = load_structural_product(tmp_path, small_refset.name)
         with pytest.raises(RefmapError, match="endpoint_combine"):
-            prod.combined_values("product")
+            prod.combined_values("median")
+
+    @staticmethod
+    def _voxel_center_tck(path, endpoint_voxels):
+        """A tck whose streamline endpoints land exactly at given voxel centers.
+
+        *endpoint_voxels* is a list of ``(start_voxel, end_voxel)`` pairs on
+        the MASK_AFFINE = diag(2, 2, 2, 1) grid, so the raw values sampled at
+        the endpoints are exactly the map values of those voxels.
+        """
+        streams = []
+        for start_vox, end_vox in endpoint_voxels:
+            start = np.asarray(start_vox, dtype=np.float64) * 2.0
+            end = np.asarray(end_vox, dtype=np.float64) * 2.0
+            streams.append(np.linspace(start, end, num=3).astype(np.float32))
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(path))
+        return path
+
+    @pytest.fixture
+    def in_support_tck(self, tmp_path):
+        """12 streamlines whose endpoints all lie on the 8 in-support voxels."""
+        rng = np.random.default_rng(5)
+        pairs = []
+        for _ in range(12):
+            start = VOXEL_COORDS[rng.integers(0, len(VOXEL_COORDS))]
+            end = VOXEL_COORDS[rng.integers(0, len(VOXEL_COORDS))]
+            pairs.append((start, end))
+        return self._voxel_center_tck(tmp_path / "support.tck", pairs)
+
+    def test_product_rule_matches_hand_computed_weights(
+        self, small_refset, in_support_tck, tmp_path
+    ):
+        """Koch-style rule: multiply the two RAW endpoint values, then z-score
+        the per-streamline weights across the whole tractogram."""
+        build_structural_product(
+            [small_refset], tractogram_path=in_support_tck, output_dir=tmp_path
+        )
+        prod = load_structural_product(tmp_path, small_refset.name)
+
+        values = prod.combined_values("product")
+        assert values.shape == (12, len(prod.targets))
+        for t_idx in range(len(prod.targets)):
+            raw = prod.endpoint_values_raw[:, :, t_idx].astype(np.float64)
+            w = raw[:, 0] * raw[:, 1]
+            assert w.std() > 0  # fixture sanity: weights must vary
+            expected = (w - w.mean()) / w.std()
+            np.testing.assert_allclose(values[:, t_idx], expected, rtol=1e-5, atol=1e-6)
+
+    def test_out_of_support_endpoint_floors_the_product_weight(self, tmp_path):
+        """An endpoint outside a target's support is absent, not average.
+
+        Its raw value is exactly 0, so the raw product weight is exactly 0 --
+        the hard floor of the non-negative weight distribution -- and every
+        such streamline gets the identical (minimal) z-scored weight. Under
+        the old normalized-mean-only storage the out-of-support endpoint
+        entered as the value 0 on the *z scale*, i.e. as if it sat at the
+        set's mean.
+        """
+        rng = np.random.default_rng(23)
+        n_vox = len(VOXEL_COORDS)
+        # Support only on the x == 0 half: endpoints in the x == 1 half
+        # sample raw 0 (background).
+        half_support = np.concatenate([rng.uniform(1.0, 5.0, 4), np.zeros(4)])
+        full_support = rng.uniform(1.0, 5.0, n_vox)
+        refset = _make_refset("half", {"HALF": half_support, "FULL": full_support})
+
+        in_half = VOXEL_COORDS[:4]  # x == 0: inside HALF's support
+        out_half = VOXEL_COORDS[4:]  # x == 1: outside HALF's support
+        pairs = [
+            (in_half[0], in_half[1]),
+            (in_half[2], in_half[3]),
+            (in_half[1], in_half[2]),
+            (in_half[0], out_half[0]),  # one endpoint out of support
+            (out_half[1], in_half[3]),
+            (out_half[2], out_half[3]),  # both endpoints out of support
+        ]
+        tck = self._voxel_center_tck(tmp_path / "mixed.tck", pairs)
+
+        build_structural_product([refset], tractogram_path=tck, output_dir=tmp_path)
+        prod = load_structural_product(tmp_path, "half")
+
+        t_idx = prod.targets.index("HALF")
+        raw = prod.endpoint_values_raw[:, :, t_idx].astype(np.float64)
+        out_of_support = (raw == 0).any(axis=1)
+        np.testing.assert_array_equal(out_of_support, [False, False, False, True, True, True])
+
+        values = prod.combined_values("product")[:, t_idx]
+        floored = values[out_of_support]
+        # All out-of-support streamlines share one weight: the z-score of the
+        # raw floor 0, which is the distribution's minimum (weights are
+        # products of non-negative densities).
+        assert len(set(np.round(floored, 6))) == 1
+        w = raw[:, 0] * raw[:, 1]
+        np.testing.assert_allclose(floored, (0.0 - w.mean()) / w.std(), rtol=1e-5)
+        assert floored.max() <= values[~out_of_support].min()
+
+    def test_extensive_score_recoverable_from_product_stats(
+        self, small_refset, in_support_tck, tmp_path
+    ):
+        """extensive (Koch 'Percent'-style share of total weight) must be
+        exactly recoverable from the reported intensive value:
+        ``extensive = n_disc * (intensive * sd + mean) / sum_all_weights``."""
+        build_structural_product(
+            [small_refset], tractogram_path=in_support_tck, output_dir=tmp_path
+        )
+        prod = load_structural_product(tmp_path, small_refset.name)
+
+        stats = prod.product_weight_stats()
+        assert set(stats) == {"sum", "mean", "sd"}
+        for key in stats:
+            assert set(stats[key]) == set(prod.targets)
+
+        ids = np.array([0, 3, 4, 9])  # an arbitrary "disconnected" subset
+        zw = prod.combined_values("product")
+        for t_idx, target in enumerate(prod.targets):
+            raw = prod.endpoint_values_raw[:, :, t_idx].astype(np.float64)
+            w = raw[:, 0] * raw[:, 1]
+            extensive_direct = w[ids].sum() / w.sum()
+
+            intensive = float(zw[ids, t_idx].mean())
+            reconstructed = (
+                len(ids)
+                * (intensive * stats["sd"][target] + stats["mean"][target])
+                / stats["sum"][target]
+            )
+            np.testing.assert_allclose(reconstructed, extensive_direct, rtol=1e-5)
 
     def test_normalized_set_stores_pre_normalization_values(self, tmp_path, tiny_tck):
         """The set on disk is z-scored; the product must store what the maps
@@ -673,6 +798,82 @@ class TestStructuralProduct:
             np.testing.assert_allclose(
                 prod.combined_values("mean")[:, t_idx], previous, rtol=1e-5, atol=1e-6
             )
+
+    def test_structural_networkmap_weights_and_command(
+        self, small_refset, tiny_tck, tmp_path, monkeypatch
+    ):
+        """tckmap is invoked once per target with -tck_weights_in, and the
+        weights file holds that target's z-scored product weights in
+        streamline order."""
+        from lacuna.utils import mrtrix as mrtrix_mod
+
+        captured = []
+
+        def fake_run(cmd, **kwargs):
+            weights_path = cmd[cmd.index("-tck_weights_in") + 1]
+            captured.append({"cmd": list(cmd), "weights": np.loadtxt(weights_path, ndmin=1)})
+
+        monkeypatch.setattr(mrtrix_mod, "check_mrtrix_available", lambda: True)
+        monkeypatch.setattr(mrtrix_mod, "run_mrtrix_command", fake_run)
+
+        prod = build_structural_product(
+            [small_refset], tractogram_path=tiny_tck, output_dir=tmp_path
+        )[small_refset.name]
+
+        assert len(captured) == len(small_refset.targets)
+        expected = prod.combined_values("product")
+        for j, (target, call) in enumerate(zip(small_refset.targets, captured, strict=True)):
+            assert call["cmd"][0] == "tckmap"
+            assert str(tiny_tck) in call["cmd"]
+            out = (
+                tmp_path
+                / "sets"
+                / small_refset.name
+                / f"target-{target}_lens-structural_networkmap.nii.gz"
+            )
+            assert str(out) in call["cmd"]
+            np.testing.assert_allclose(call["weights"], expected[:, j], rtol=1e-5, atol=1e-6)
+
+    @pytest.mark.requires_mrtrix
+    def test_structural_networkmaps_written(self, small_refset, in_support_tck, tmp_path):
+        """With MRtrix present, one weighted track-density map per target is
+        written on the set's grid."""
+        build_structural_product(
+            [small_refset], tractogram_path=in_support_tck, output_dir=tmp_path
+        )
+        for target in small_refset.targets:
+            path = (
+                tmp_path
+                / "sets"
+                / small_refset.name
+                / f"target-{target}_lens-structural_networkmap.nii.gz"
+            )
+            assert path.exists()
+            img = nib.load(path)
+            assert img.shape == MASK_SHAPE
+            np.testing.assert_allclose(img.affine, MASK_AFFINE, atol=1e-4)
+            assert np.any(img.get_fdata() != 0)
+
+    def test_networkmaps_skipped_without_mrtrix(
+        self, small_refset, tiny_tck, tmp_path, monkeypatch, caplog
+    ):
+        """No MRtrix must not break the build: the product is still written
+        and the skip is loud."""
+        import logging
+
+        from lacuna.utils import mrtrix as mrtrix_mod
+        from lacuna.utils.mrtrix import MRtrixError
+
+        def unavailable():
+            raise MRtrixError("tckmap not found")
+
+        monkeypatch.setattr(mrtrix_mod, "check_mrtrix_available", unavailable)
+
+        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
+            build_structural_product([small_refset], tractogram_path=tiny_tck, output_dir=tmp_path)
+        assert "network map" in caplog.text.lower()
+        prod = load_structural_product(tmp_path, small_refset.name)
+        assert prod.endpoint_values_raw.shape[0] == N_FAKE_STREAMLINES
 
     def test_set_without_recorded_normalization_params_is_rejected(
         self, small_refset, tiny_tck, tmp_path

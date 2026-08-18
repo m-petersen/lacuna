@@ -6,8 +6,10 @@ through up to three lenses:
 
 - **focal** -- mean reference value across in-lesion voxels
   (:func:`lacuna.refmaps.scoring.score_focal`);
-- **structural** -- mean of the prepared per-streamline endpoint values over
-  the streamlines that intersect the lesion;
+- **structural** -- mean per-streamline weight over the streamlines that
+  intersect the lesion; a streamline's weight is the product of its two raw
+  endpoint values, z-scored across the tractogram (Koch-style, see
+  :meth:`~lacuna.refmaps.products.StructuralProduct.combined_values`);
 - **functional** -- per connectome subject, the lesion seed timecourse
   (shared FNM extraction) is correlated with each target's prepared stage-1
   reference timeseries, one target at a time
@@ -89,10 +91,12 @@ VALID_LENSES = ("focal", "structural", "functional")
 _MIN_RELIABLE_STREAMLINES = 100
 
 #: How the structural lens combines a streamline's two endpoint values. The
-#: product stores the RAW value at each endpoint precisely so this is a
-#: run-time choice (see :class:`~lacuna.refmaps.products.StructuralProduct`);
-#: ``mean`` is the spec default and the only rule implemented so far.
-_ENDPOINT_COMBINE = "mean"
+#: structural product stores the RAW value at each endpoint precisely so
+#: this is a run-time choice (see
+#: :class:`~lacuna.refmaps.products.StructuralProduct`). ``product`` is the
+#: Koch-style default: multiply the two raw endpoint densities, z-score the
+#: weights across the tractogram; ``mean`` remains available for comparison.
+_ENDPOINT_COMBINE = "product"
 
 
 class Fingerprint(BaseAnalysis):
@@ -687,7 +691,20 @@ class Fingerprint(BaseAnalysis):
     def _structural_result(
         self, set_name: str, intersecting_ids: np.ndarray, mask_data: SubjectData
     ) -> ParcelData:
-        """Score endpoint means over the intersecting streamlines, with precision.
+        """Score the mean per-streamline weight over the intersecting streamlines.
+
+        The reported value is **intensive**: the mean weight per disconnected
+        streamline (under the default ``product`` rule, the mean z-scored
+        endpoint-product weight). It deliberately does not scale with lesion
+        size -- measured across 1,654 simulated lesions, the corresponding
+        *extensive* score (share of the tractogram's total weight, Koch's
+        ``Percent``-style readout) correlates with lesion size at a median
+        r of 0.93 and is essentially a lesion-size measurement. The
+        extensive score stays exactly recoverable from the sidecar's
+        ``extensive_conversion`` block::
+
+            extensive = n_streamlines * (value * weight_sd + weight_mean)
+                        / sum_all_weights
 
         Alongside the per-target mean, emits a per-target standard error
         (``std / sqrt(n)`` across the intersecting streamlines, float64) so
@@ -712,9 +729,8 @@ class Fingerprint(BaseAnalysis):
             scores = dict.fromkeys(prod.targets, float("nan"))
             se = dict.fromkeys(prod.targets, float("nan"))
         else:
-            # The product stores RAW per-endpoint values so that any
-            # combination rule can be applied here; `mean` is the spec
-            # default (and the only rule implemented so far). The result is
+            # The structural product stores RAW per-endpoint values so that
+            # any combination rule can be applied here. The result is
             # cached on the product, so a cohort pays for it once per set.
             combined = prod.combined_values(_ENDPOINT_COMBINE)
             values = combined[intersecting_ids]  # (n_intersecting, k)
@@ -752,21 +768,32 @@ class Fingerprint(BaseAnalysis):
                 _MIN_RELIABLE_STREAMLINES,
             )
 
+        metadata = {
+            "set": set_name,
+            "lens": "structural",
+            "method": "mean",
+            "n_streamlines": n_intersecting,
+            "se": se,
+            "endpoint_combine": _ENDPOINT_COMBINE,
+            "tractogram_path": str(self.tractogram_path),
+            "refmaps_dir": str(self.refmaps_dir),
+        }
+        if _ENDPOINT_COMBINE == "product":
+            # Everything needed to reconstruct the extensive score exactly
+            # (see the docstring): whole-tractogram raw-weight statistics.
+            stats = prod.product_weight_stats()
+            metadata["extensive_conversion"] = {
+                "sum_all_weights": stats["sum"],
+                "weight_mean": stats["mean"],
+                "weight_sd": stats["sd"],
+                "n_streamlines_total": int(prod.endpoint_values_raw.shape[0]),
+            }
         return ParcelData(
             name=f"fingerprint_{set_name}_structural",
             data=scores,
             region_labels=list(prod.targets),
             aggregation_method="mean",
-            metadata={
-                "set": set_name,
-                "lens": "structural",
-                "method": "mean",
-                "n_streamlines": n_intersecting,
-                "se": se,
-                "endpoint_combine": _ENDPOINT_COMBINE,
-                "tractogram_path": str(self.tractogram_path),
-                "refmaps_dir": str(self.refmaps_dir),
-            },
+            metadata=metadata,
         )
 
     # ------------------------------------------------------------------

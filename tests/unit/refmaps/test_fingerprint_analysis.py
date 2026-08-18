@@ -257,9 +257,65 @@ class TestStructuralLens:
         assert len(ids) > 0  # fixture sanity: the lesion must catch streamlines
         assert parcel.metadata["n_streamlines"] == len(ids)
         for j, target in enumerate(prod.targets):
-            expected = prod.combined_values("mean")[ids, j].mean()
+            expected = prod.combined_values("product")[ids, j].mean()
             assert parcel.data[target] == pytest.approx(expected, rel=1e-5)
         assert parcel.metadata["lens"] == "structural"
+        assert parcel.metadata["endpoint_combine"] == "product"
+
+    def test_structural_extensive_score_recoverable_from_metadata(self, refmaps_dir, tmp_path):
+        """The intensive (mean over disconnected) value is reported; the
+        extensive share-of-total-weight score must be exactly recoverable
+        from the sidecar's extensive_conversion block."""
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        rng = np.random.default_rng(31)
+        refset = _make_refset("pos", {"P1": rng.uniform(1.0, 5.0, len(VOXEL_COORDS))})
+        save_set(refset, refmaps_dir / "sets" / "pos")
+
+        # Endpoints exactly at in-support voxel centers: the first three
+        # streamlines start inside the lesion (x == 0), the last three stay
+        # entirely in the x == 1 plane and never touch it.
+        pairs = [
+            ((0, 0, 0), (1, 0, 0)),
+            ((0, 0, 1), (1, 0, 1)),
+            ((0, 1, 0), (1, 1, 0)),
+            ((1, 0, 0), (1, 1, 1)),
+            ((1, 1, 0), (1, 0, 1)),
+            ((1, 1, 1), (1, 0, 0)),
+        ]
+        streams = []
+        for start_vox, end_vox in pairs:
+            start = np.asarray(start_vox, dtype=np.float64) * 2.0
+            end = np.asarray(end_vox, dtype=np.float64) * 2.0
+            streams.append(np.linspace(start, end, num=3).astype(np.float32))
+        tck = tmp_path / "centers.tck"
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
+
+        build_structural_product([refset], tractogram_path=tck, output_dir=refmaps_dir)
+        prod = load_structural_product(refmaps_dir, "pos")
+
+        analysis = Fingerprint(
+            refmaps_dir=refmaps_dir, sets=["pos"], lenses=["structural"], tractogram_path=tck
+        )
+        result = analysis.run(_lesion_subject())
+        parcel = result.results["Fingerprint"]["fingerprint_pos_structural"]
+
+        conv = parcel.metadata["extensive_conversion"]
+        n_disc = parcel.metadata["n_streamlines"]
+        assert conv["n_streamlines_total"] == prod.endpoint_values_raw.shape[0]
+
+        ids = _expected_intersecting_ids(tck, LESION_COORDS)
+        assert n_disc == len(ids) == 3
+        for t_idx, target in enumerate(prod.targets):
+            raw = prod.endpoint_values_raw[:, :, t_idx].astype(np.float64)
+            w = raw[:, 0] * raw[:, 1]
+            extensive_direct = w[ids].sum() / w.sum()
+            reconstructed = (
+                n_disc
+                * (parcel.data[target] * conv["weight_sd"][target] + conv["weight_mean"][target])
+                / conv["sum_all_weights"][target]
+            )
+            assert reconstructed == pytest.approx(extensive_direct, rel=1e-5)
 
     def test_no_intersecting_streamlines_scores_nan(self, refmaps_dir, small_refset, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -296,19 +352,21 @@ class TestStructuralLens:
     def test_se_computed_correctly_with_known_variance(self, refmaps_dir, tmp_path):
         """se == std/sqrt(n) across intersecting streamlines, for a known distribution.
 
-        Four lesion voxels are given known, distinct target values; two
-        streamlines are built landing exactly (start == end) in each voxel,
-        so the per-streamline endpoint value is exactly that voxel's map
-        value -- mean and std are known analytically, not just approximately.
+        All eight in-mask voxels get known, distinct target values; two
+        streamlines land exactly (start == end) in each voxel, so each
+        streamline's product weight is exactly that voxel's map value
+        squared. The lesion covers the first four voxels, so mean and std of
+        the z-scored weights over the intersecting half are known
+        analytically, not just approximately.
         """
         from lacuna.analysis.fingerprint import Fingerprint
 
-        known_lesion_values = [1.0, 3.0, 5.0, 7.0]
-        refset = _make_refset("known", {"KNOWN": known_lesion_values + [0.0, 0.0, 0.0, 0.0]})
+        known_values = [1.0, 3.0, 5.0, 7.0, 2.0, 4.0, 6.0, 8.0]
+        refset = _make_refset("known", {"KNOWN": known_values})
         save_set(refset, refmaps_dir / "sets" / "known")
 
         streams = []
-        for x, y, z in LESION_COORDS:
+        for x, y, z in VOXEL_COORDS:
             world = np.array([x, y, z], dtype=np.float64) * 2.0  # MASK_AFFINE = diag(2,2,2,1)
             for _ in range(2):
                 streams.append(np.array([world, world], dtype=np.float32))
@@ -322,14 +380,16 @@ class TestStructuralLens:
         result = analysis.run(_lesion_subject())
         parcel = result.results["Fingerprint"]["fingerprint_known_structural"]
 
-        values = np.array([1.0, 1.0, 3.0, 3.0, 5.0, 5.0, 7.0, 7.0])
-        expected_mean = float(values.mean())
-        expected_se = float(values.std() / np.sqrt(len(values)))
+        weights = np.repeat(np.array(known_values, dtype=np.float64) ** 2, 2)
+        z_weights = (weights - weights.mean()) / weights.std()
+        intersecting = z_weights[:8]  # two streamlines per lesion voxel
+        expected_mean = float(intersecting.mean())
+        expected_se = float(intersecting.std() / np.sqrt(len(intersecting)))
 
         assert parcel.metadata["n_streamlines"] == 8
-        assert parcel.data["KNOWN"] == pytest.approx(expected_mean, rel=1e-9)
+        assert parcel.data["KNOWN"] == pytest.approx(expected_mean, rel=1e-5)
         assert "se" in parcel.metadata
-        assert parcel.metadata["se"]["KNOWN"] == pytest.approx(expected_se, rel=1e-9)
+        assert parcel.metadata["se"]["KNOWN"] == pytest.approx(expected_se, rel=1e-5)
 
     def test_low_streamline_count_warns(self, refmaps_dir, small_refset, tiny_tck, caplog):
         """Below _MIN_RELIABLE_STREAMLINES, a warning names the subject and set."""
@@ -463,9 +523,10 @@ class TestStructuralLens:
         # accumulating in float64 (not float32).
         expected_means = {}
         for j, target in enumerate(prod.targets):
-            # All streamlines intersect the lesion by construction
+            # All streamlines intersect the lesion by construction; the
+            # analysis scores the default product rule.
             expected_means[target] = float(
-                prod.combined_values("mean")[:, j].astype(np.float64).mean()
+                prod.combined_values("product")[:, j].astype(np.float64).mean()
             )
 
         # Run the analysis and check the computed scores against the float64 reference.

@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import json
 import logging
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -115,7 +116,9 @@ FUNCTIONAL_PRODUCT_FILENAME = "functional_timeseries.h5"
 STRUCTURAL_PRODUCT_FILENAME = "structural_endpoints.h5"
 
 #: Endpoint combination rules a :class:`StructuralProduct` can serve.
-ENDPOINT_COMBINE_CHOICES = ("mean",)
+#: ``product`` (the default) is the Koch-style rule; ``mean`` is the
+#: historical behaviour, kept available for comparison.
+ENDPOINT_COMBINE_CHOICES = ("product", "mean")
 
 
 # ----------------------------------------------------------------------
@@ -211,28 +214,37 @@ class StructuralProduct:
     endpoints_end: np.ndarray
     metadata: dict[str, Any] = field(default_factory=dict)
     _combined_cache: dict[str, np.ndarray] = field(default_factory=dict, repr=False, compare=False)
+    _product_stats_cache: dict[str, dict[str, float]] | None = field(
+        default=None, repr=False, compare=False
+    )
 
-    def combined_values(self, combine: str = "mean") -> np.ndarray:
+    def combined_values(self, combine: str = "product") -> np.ndarray:
         """Per-streamline per-target values under an endpoint combination rule.
 
         Parameters
         ----------
-        combine : {"mean"}
-            ``"mean"``: put both endpoints back on the set's normalized
-            scale and average them. Since the normalization is a per-target
-            affine map, this is exactly the historical behaviour (the mean
-            of the two values sampled from the normalized maps) -- and it
-            has to be spelled out per endpoint rather than "average the raw
-            values, then normalize", because the two differ whenever one
-            endpoint falls outside a target's support: there the raw value
-            is exactly 0 (background, not a measurement), and the set's own
-            transform leaves it at 0 on the normalized scale rather than
-            mapping it to ``-mean/sd``.
+        combine : {"product", "mean"}
+            ``"product"`` (default): the Koch-style rule (Koch et al.,
+            Brain 2025, doi:10.1093/brain/awaf185, validated empirically
+            against their shipped per-streamline weights): multiply the two
+            RAW endpoint values, then z-score the resulting per-streamline
+            weights across the whole tractogram. Working on raw values is
+            essential -- multiplying z-scores would score a streamline
+            joining two receptor-POOR regions (two large negatives) exactly
+            like one joining two rich regions. An endpoint outside a
+            target's support has raw value 0, so its streamline's weight is
+            the distribution's hard floor: absent, not average. (Koch's
+            further ``Percent = Z - min(Z)`` shift is deliberately not
+            reproduced: it is set by a single streamline out of millions.)
 
-            The future Koch-style ``product`` rule is why the raw values are
-            stored at all: it multiplies ``endpoint_values_raw[:, 0] *
-            endpoint_values_raw[:, 1]`` and z-transforms the result across
-            streamlines -- it must NOT go through the normalized scale.
+            ``"mean"``: put both endpoints back on the set's normalized
+            scale and average them -- the historical behaviour, kept for
+            comparison. It is spelled out per endpoint rather than "average
+            the raw values, then normalize", because the two differ whenever
+            one endpoint falls outside a target's support: there the raw
+            value is exactly 0 (background, not a measurement), and the
+            set's own transform leaves it at 0 on the normalized scale
+            rather than mapping it to ``-mean/sd``.
 
         Returns
         -------
@@ -255,16 +267,50 @@ class StructuralProduct:
         # Per target, not one big (n, 2, k) float64 temporary: a whole-brain
         # tractogram has millions of streamlines and the float64 intermediate
         # would be several GB.
-        for j in range(n_targets):
-            sd = float(self.normalization_sd[j])
-            if sd <= 0:
-                continue  # degenerate target: its normalized map is all zeros
-            mean = float(self.normalization_mean[j])
-            start = self._to_normalized(raw[:, 0, j], mean, sd)
-            end = self._to_normalized(raw[:, 1, j], mean, sd)
-            values[:, j] = ((start + end) / 2.0).astype(np.float32)
+        if combine == "product":
+            stats = self.product_weight_stats()
+            for j, target in enumerate(self.targets):
+                sd_w = stats["sd"][target]
+                if sd_w == 0 or n_streamlines == 0:
+                    continue  # degenerate: every streamline has the same weight
+                w = raw[:, 0, j].astype(np.float64) * raw[:, 1, j].astype(np.float64)
+                values[:, j] = ((w - stats["mean"][target]) / sd_w).astype(np.float32)
+        else:
+            for j in range(n_targets):
+                sd = float(self.normalization_sd[j])
+                if sd <= 0:
+                    continue  # degenerate target: its normalized map is all zeros
+                mean = float(self.normalization_mean[j])
+                start = self._to_normalized(raw[:, 0, j], mean, sd)
+                end = self._to_normalized(raw[:, 1, j], mean, sd)
+                values[:, j] = ((start + end) / 2.0).astype(np.float32)
         self._combined_cache[combine] = values
         return values
+
+    def product_weight_stats(self) -> dict[str, dict[str, float]]:
+        """Per-target sum/mean/sd of the RAW product weights, over ALL streamlines.
+
+        These three numbers make the extensive (Koch ``Percent``-style,
+        share-of-total-weight) score exactly recoverable from the intensive
+        value the structural lens reports::
+
+            extensive = n_disc * (intensive * sd + mean) / sum
+
+        where ``intensive`` is the mean z-scored product weight over the
+        ``n_disc`` disconnected streamlines. ``sd`` is the population SD
+        (ddof=0), matching the z-scoring in :meth:`combined_values`.
+        """
+        if self._product_stats_cache is not None:
+            return self._product_stats_cache
+        raw = self.endpoint_values_raw
+        stats: dict[str, dict[str, float]] = {"sum": {}, "mean": {}, "sd": {}}
+        for j, target in enumerate(self.targets):
+            w = raw[:, 0, j].astype(np.float64) * raw[:, 1, j].astype(np.float64)
+            stats["sum"][target] = float(w.sum())
+            stats["mean"][target] = float(w.mean()) if len(w) else 0.0
+            stats["sd"][target] = float(w.std()) if len(w) else 0.0
+        self._product_stats_cache = stats
+        return stats
 
     @staticmethod
     def _to_normalized(raw_column: np.ndarray, mean: float, sd: float) -> np.ndarray:
@@ -1050,10 +1096,82 @@ def build_structural_product(
                 "lacuna_version": __version__,
             },
         )
+        netmap_paths = _write_structural_networkmaps(refset, prod, tractogram_path, output_dir)
+        if netmap_paths:
+            prod.metadata["networkmap_files"] = [p.name for p in netmap_paths]
         save_structural_product(prod, output_dir, overwrite=True)
         products[refset.name] = prod
 
     return products
+
+
+def _structural_networkmap_path(output_dir: str | Path, set_name: str, target: str) -> Path:
+    return (
+        Path(output_dir) / "sets" / set_name / f"target-{target}_lens-structural_networkmap.nii.gz"
+    )
+
+
+def _write_structural_networkmaps(
+    refset: ReferenceMapSet,
+    prod: StructuralProduct,
+    tractogram_path: Path,
+    output_dir: str | Path,
+) -> list[Path]:
+    """Write one weighted track-density map per target, on the set's grid.
+
+    ``tckmap -tck_weights_in`` with each target's z-scored product weights:
+    every voxel a streamline traverses accumulates that streamline's weight,
+    which is the voxel-space picture behind the scalar the structural lens
+    later reports per lesion. Prepare-only outputs; nothing reads them at
+    run time.
+
+    MRtrix's absence degrades gracefully (a warning, no maps): the
+    structural product itself is pure numpy/nibabel and remains fully
+    usable without MRtrix.
+    """
+    from lacuna.utils import mrtrix as mrtrix_mod
+
+    try:
+        mrtrix_mod.check_mrtrix_available()
+    except Exception as exc:
+        logger.warning(
+            "Skipping structural network maps for set '%s': MRtrix3 is not "
+            "available (%s). The structural product itself is unaffected.",
+            refset.name,
+            exc,
+        )
+        return []
+
+    if prod.endpoint_values_raw.shape[0] == 0:
+        logger.warning(
+            "Skipping structural network maps for set '%s': the tractogram " "has no streamlines.",
+            refset.name,
+        )
+        return []
+
+    weights = prod.combined_values("product")
+    paths = []
+    target_iter = progress_bar(
+        list(enumerate(refset.targets)),
+        desc=f"Network maps [{refset.name}]",
+        unit="target",
+        total=len(refset.targets),
+    )
+    with tempfile.TemporaryDirectory(prefix="lacuna_ntf_weights_") as tmp:
+        for j, target in target_iter:
+            weights_path = Path(tmp) / f"{target}.txt"
+            np.savetxt(weights_path, weights[:, j].astype(np.float64), fmt="%.9g")
+            out_path = _structural_networkmap_path(output_dir, refset.name, target)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            mrtrix_mod.compute_weighted_tdi_map(
+                tractogram_path,
+                template=refset.get_map(target),
+                weights_path=weights_path,
+                output_path=out_path,
+                force=True,
+            )
+            paths.append(out_path)
+    return paths
 
 
 def _structural_product_path(output_dir: str | Path, set_name: str) -> Path:

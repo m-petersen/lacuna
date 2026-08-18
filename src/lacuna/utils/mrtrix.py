@@ -262,6 +262,88 @@ def filter_tractogram_by_mask(
                 pass
 
 
+def compute_weighted_tdi_map(
+    tractogram_path: str | Path,
+    template: str | Path | nib.Nifti1Image,
+    weights_path: str | Path,
+    output_path: str | Path,
+    n_jobs: int | None = None,
+    force: bool = False,
+    verbose: bool = False,
+) -> Path:
+    """Weighted track-density map: ``tckmap -tck_weights_in``.
+
+    Like :func:`compute_tdi_map`, but each streamline contributes its weight
+    from *weights_path* (a text file, one value per streamline in tractogram
+    order) instead of a count of 1. Used for the ntf structural network maps,
+    where the weight is a target's z-scored endpoint-product value.
+
+    Parameters
+    ----------
+    tractogram_path : str or Path
+        Path to tractogram (.tck file).
+    template : str, Path, or nibabel.Nifti1Image
+        Template image defining the output grid.
+    weights_path : str or Path
+        Text file with one weight per streamline, in tractogram order.
+    output_path : str or Path
+        Output NIfTI path.
+    n_jobs : int or None, default None
+        Threads for MRtrix3 (None/-1 = all CPUs).
+    force : bool, default False
+        Overwrite an existing output file.
+    verbose : bool, default False
+        Print the MRtrix3 command being executed.
+    """
+    tractogram_path = Path(tractogram_path)
+    if not tractogram_path.exists():
+        raise FileNotFoundError(f"Tractogram file not found: {tractogram_path}")
+    weights_path = Path(weights_path)
+    if not weights_path.exists():
+        raise FileNotFoundError(f"Weights file not found: {weights_path}")
+    output_path = Path(output_path)
+    if output_path.exists() and not force:
+        raise FileExistsError(
+            f"Output file already exists: {output_path}\nUse force=True to overwrite"
+        )
+
+    temp_template_file = None
+    if isinstance(template, (str, Path)):
+        template_path = Path(template)
+        if not template_path.exists():
+            raise FileNotFoundError(f"Template not found: {template_path}")
+    elif isinstance(template, nib.Nifti1Image):
+        temp_template_file = make_temp_file(suffix=".nii.gz", delete=False)
+        template_path = Path(temp_template_file.name)
+        nib.save(template, template_path)
+    else:
+        raise TypeError(f"template must be str, Path, or nibabel.Nifti1Image, got {type(template)}")
+
+    try:
+        cmd = [
+            "tckmap",
+            "-contrast",
+            "tdi",
+            "-tck_weights_in",
+            str(weights_path),
+            "-template",
+            str(template_path),
+            str(tractogram_path),
+            str(output_path),
+        ]
+        cmd.extend(_get_nthreads_args(n_jobs))
+        if force:
+            cmd.append("-force")
+        run_mrtrix_command(cmd, verbose=verbose)
+        return output_path
+    finally:
+        if temp_template_file is not None:
+            try:
+                os.unlink(template_path)
+            except Exception:
+                pass
+
+
 def compute_tdi_map(
     tractogram_path: str | Path,
     template: str | Path | nib.Nifti1Image,
