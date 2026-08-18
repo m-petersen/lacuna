@@ -290,6 +290,43 @@ def _build_product_if_missing(
     print(f"[prepare ntf] built {label} product -> {path} in {elapsed}.")
 
 
+def build_bundled_ntatlas(
+    output_dir: str | Path,
+    *,
+    normalize: str = DEFAULT_NORMALIZE,
+    overwrite: bool = False,
+    verbose: bool = False,
+) -> Path:
+    """Download the bundled NT collection and build the maps-only atlas.
+
+    The one-step path behind ``lacuna fetch ntatlas``: after it, the focal
+    lens works immediately (``lacuna run ntf ... --ntatlas-dir <output>``),
+    and ``lacuna prepare ntf --output <output>`` adds the expensive
+    connectome/tractogram products later. Fetch = network, prepare =
+    compute.
+    """
+    output_dir = Path(output_dir)
+    if (output_dir / PROVENANCE_FILENAME).exists() and not overwrite:
+        print(
+            f"[fetch ntatlas] atlas already exists at {output_dir}; "
+            "skipping build (use --force to rebuild)."
+        )
+        return output_dir
+
+    refset = _build_set(
+        "nt",
+        "bundled",
+        name="nt",
+        normalize=normalize,
+        parcellation=None,
+        space_override=None,
+        verbose=verbose,
+    )
+    save_set(refset, output_dir)
+    print(f"[fetch ntatlas] built atlas 'nt' ({len(refset.targets)} targets) -> {output_dir}")
+    return output_dir
+
+
 # ----------------------------------------------------------------------
 # CLI entry point
 # ----------------------------------------------------------------------
@@ -305,60 +342,73 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
     verbose = getattr(args, "verbose_count", 0) > 0
     try:
         source = getattr(args, "reference_maps", None)
-        if not source:
-            raise RefmapError("--reference-maps is required (the atlas source).")
-
-        kind = _classify_source(source)
-        name = getattr(args, "set_name", None) or _default_name(source, kind)
-        _validate_set_name(name, source)
-
         normalize = getattr(args, "normalize", None) or DEFAULT_NORMALIZE
         overwrite = getattr(args, "overwrite", False)
         space_override = getattr(args, "space", None)
         output_dir = Path(args.output)
 
-        parcellation_spec = getattr(args, "parcellation", None)
-        if kind == "table" and not parcellation_spec:
-            raise RefmapError(
-                "--parcellation is required when the --reference-maps source is "
-                "a ROI table (*.tsv)."
-            )
-        if space_override and kind == "table":
-            raise RefmapError(
-                "--space is unused for a table source (its space comes from "
-                "--parcellation); remove --space."
-            )
+        if not source:
+            # Products-only mode: --output must already be a prepared atlas
+            # (e.g. from `lacuna fetch ntatlas`); this invocation just adds
+            # the expensive per-lens products to it.
+            if not (output_dir / PROVENANCE_FILENAME).exists():
+                raise RefmapError(
+                    f"{output_dir} is not a prepared atlas (no provenance.json) "
+                    "and no --reference-maps source was given. Either fetch the "
+                    "bundled atlas first ('lacuna fetch ntatlas --output-dir "
+                    f"{output_dir}') or pass --reference-maps <name|dir|table> "
+                    "to build one here."
+                )
+            refset = load_set(output_dir)
+            print(f"[prepare ntf] using existing atlas '{refset.name}' at {output_dir}.")
+            _warn_on_normalize_mismatch(refset.name, output_dir, refset, normalize)
+        else:
+            kind = _classify_source(source)
+            name = getattr(args, "set_name", None) or _default_name(source, kind)
+            _validate_set_name(name, source)
 
-        with tempfile.TemporaryDirectory(prefix="lacuna_ntf_parcellation_") as tmp:
-            parcellation = None
-            if parcellation_spec:
-                parcellation = _resolve_parcellation(parcellation_spec, work_dir=Path(tmp))
+            parcellation_spec = getattr(args, "parcellation", None)
+            if kind == "table" and not parcellation_spec:
+                raise RefmapError(
+                    "--parcellation is required when the --reference-maps source is "
+                    "a ROI table (*.tsv)."
+                )
+            if space_override and kind == "table":
+                raise RefmapError(
+                    "--space is unused for a table source (its space comes from "
+                    "--parcellation); remove --space."
+                )
 
-            if (output_dir / PROVENANCE_FILENAME).exists() and not overwrite:
-                print(
-                    f"[prepare ntf] atlas '{name}' already exists at {output_dir}; "
-                    "skipping build (use --overwrite to rebuild)."
-                )
-                refset = load_set(output_dir)
-                _warn_on_normalize_mismatch(refset.name, output_dir, refset, normalize)
-            else:
-                print(f"[prepare ntf] building atlas '{name}' from {source} ...")
-                started = time.perf_counter()
-                refset = _build_set(
-                    source,
-                    kind,
-                    name=name,
-                    normalize=normalize,
-                    parcellation=parcellation,
-                    space_override=space_override,
-                    verbose=verbose,
-                )
-                save_set(refset, output_dir)
-                elapsed = format_duration(time.perf_counter() - started)
-                print(
-                    f"[prepare ntf] built atlas '{name}' "
-                    f"({len(refset.targets)} targets) in {elapsed} -> {output_dir}"
-                )
+            with tempfile.TemporaryDirectory(prefix="lacuna_ntf_parcellation_") as tmp:
+                parcellation = None
+                if parcellation_spec:
+                    parcellation = _resolve_parcellation(parcellation_spec, work_dir=Path(tmp))
+
+                if (output_dir / PROVENANCE_FILENAME).exists() and not overwrite:
+                    print(
+                        f"[prepare ntf] atlas '{name}' already exists at {output_dir}; "
+                        "skipping build (use --overwrite to rebuild)."
+                    )
+                    refset = load_set(output_dir)
+                    _warn_on_normalize_mismatch(refset.name, output_dir, refset, normalize)
+                else:
+                    print(f"[prepare ntf] building atlas '{name}' from {source} ...")
+                    started = time.perf_counter()
+                    refset = _build_set(
+                        source,
+                        kind,
+                        name=name,
+                        normalize=normalize,
+                        parcellation=parcellation,
+                        space_override=space_override,
+                        verbose=verbose,
+                    )
+                    save_set(refset, output_dir)
+                    elapsed = format_duration(time.perf_counter() - started)
+                    print(
+                        f"[prepare ntf] built atlas '{name}' "
+                        f"({len(refset.targets)} targets) in {elapsed} -> {output_dir}"
+                    )
 
         connectome_path = getattr(args, "connectome_path", None)
         if connectome_path:

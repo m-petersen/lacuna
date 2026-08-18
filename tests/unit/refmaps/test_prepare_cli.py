@@ -686,3 +686,107 @@ class TestProducts:
             )
         )
         assert rc == 0
+
+
+# ---------------------------------------------------------------------------
+# `lacuna fetch ntatlas`: download the bundled collection and build the
+# maps-only atlas in one step. Products stay with `lacuna prepare ntf`.
+# ---------------------------------------------------------------------------
+
+
+class TestFetchNtatlas:
+    def _monkeypatch_nt_download(self, monkeypatch, cache_dir):
+        import lacuna.prepare.fingerprint as fp_mod
+
+        def fake_ensure(cache_dir_arg, **_kw):
+            cache_dir_arg = Path(cache_dir_arg)
+            cache_dir_arg.mkdir(parents=True, exist_ok=True)
+            for mid in _dopamine_map_ids():
+                _write_nt_map(cache_dir_arg, mid)
+            return cache_dir_arg
+
+        monkeypatch.setattr(fp_mod, "default_bundled_cache_dir", lambda name: cache_dir)
+        monkeypatch.setattr(fp_mod, "ensure_nt_collection", fake_ensure)
+
+    def test_parser_accepts_ntatlas_target(self, tmp_path):
+        parser = build_parser()
+        args = parser.parse_args(["fetch", "ntatlas", "--output-dir", str(tmp_path / "atlas")])
+        assert args.connectome == "ntatlas"
+        assert args.output_dir == tmp_path / "atlas"
+
+    def test_fetch_builds_flat_maps_only_atlas(self, tmp_path, monkeypatch):
+        from lacuna.cli.fetch_cmd import handle_fetch_command
+
+        self._monkeypatch_nt_download(monkeypatch, tmp_path / "cache" / "nt")
+        out = tmp_path / "atlas"
+        args = Namespace(
+            connectome="ntatlas",
+            output_dir=out,
+            force=False,
+            list=False,
+            interactive=False,
+            clean=False,
+            clean_all=False,
+        )
+        assert handle_fetch_command(args) == 0
+        assert (out / PROVENANCE_FILENAME).exists()
+        loaded = load_set(out)
+        assert loaded.name == "nt"
+        assert loaded.domain == "neurotransmitter"
+        # Maps only: no products were built.
+        assert not (out / FUNCTIONAL_PRODUCT_FILENAME).exists()
+        assert not (out / STRUCTURAL_PRODUCT_FILENAME).exists()
+
+    def test_fetch_skips_existing_atlas_without_force(self, tmp_path, monkeypatch, capsys):
+        from lacuna.cli.fetch_cmd import handle_fetch_command
+
+        self._monkeypatch_nt_download(monkeypatch, tmp_path / "cache" / "nt")
+        out = tmp_path / "atlas"
+        base = Namespace(
+            connectome="ntatlas",
+            output_dir=out,
+            force=False,
+            list=False,
+            interactive=False,
+            clean=False,
+            clean_all=False,
+        )
+        assert handle_fetch_command(base) == 0
+        before = (out / PROVENANCE_FILENAME).stat().st_mtime_ns
+        assert handle_fetch_command(base) == 0
+        assert (out / PROVENANCE_FILENAME).stat().st_mtime_ns == before
+        assert "--force" in capsys.readouterr().out
+
+
+class TestPrepareProductsOnly:
+    """--reference-maps becomes optional: pointing --output at an existing
+    atlas just adds products (fetch = network, prepare = compute)."""
+
+    def test_products_only_on_existing_atlas(self, dir_source, tmp_path, monkeypatch):
+        import lacuna.prepare.fingerprint as fp_mod
+
+        out = tmp_path / "atlas"
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
+        assert rc == 0
+
+        recorded = []
+
+        def fake_build_functional(refset, **kw):
+            recorded.append(refset.name)
+
+        monkeypatch.setattr(fp_mod, "build_functional_product", fake_build_functional)
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=None, output=out, connectome_path=tmp_path / "conn")
+        )
+        assert rc == 0
+        assert recorded == [dir_source.name]
+
+    def test_no_source_and_no_atlas_is_an_actionable_error(self, tmp_path, capsys):
+        out = tmp_path / "nothing_here"
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=None, output=out, connectome_path=tmp_path / "conn")
+        )
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "--reference-maps" in err
+        assert "fetch ntatlas" in err

@@ -1,6 +1,6 @@
 # Fetch command
 
-The `lacuna fetch` command downloads and sets up connectomes for lesion network mapping analysis.
+The `lacuna fetch` command downloads and sets up the normative data lacuna analyses consume: connectomes, tractograms, and the bundled neurotransmitter atlas.
 
 ## Synopsis
 
@@ -23,8 +23,11 @@ The fetch command downloads, processes, and registers normative connectomes requ
 | `dtor985_10pct` | Structural | dTOR985 10% subsample, ~1.2M streamlines | ~1.3GB | None |
 | `dtor985_25pct` | Structural | dTOR985 25% subsample, ~3M streamlines | ~3.1GB | None |
 | `hcp1065` | Structural | HCP1065 structural tractogram | ~1.5GB | None |
+| `ntatlas` | Reference maps | Bundled neurotransmitter PET atlas (22 maps), downloaded, normalized, ready for `lacuna run ntf` | <100MB | None |
 
 The `dtor985_10pct` / `dtor985_25pct` subsamples (CC0) and `hcp1065` download as ready-to-use `.tck` files and need no API key — a good starting point for structural network mapping.
+
+`lacuna fetch ntatlas` downloads the bundled PET collection (SHA-256-pinned, cached) **and** builds the normalized, ready-to-use atlas at `--output-dir` in one step. The focal lens works immediately (`lacuna run ntf ... --ntatlas-dir <dir> --lenses focal`); add the expensive per-lens products later with [`lacuna prepare ntf --output <dir> --connectome-path/--tractogram-path`](04-prepare.md#lacuna-prepare-ntf) — fetch is the network step, prepare is the compute step.
 
 ## Options
 
@@ -32,7 +35,7 @@ The `dtor985_10pct` / `dtor985_25pct` subsamples (CC0) and `hcp1065` download as
 
 | Argument | Description |
 |----------|-------------|
-| `connectome` | Connectome to fetch: `gsp1000`, `dtor985`, `dtor985_10pct`, `dtor985_25pct`, or `hcp1065` |
+| `connectome` | Data to fetch: `gsp1000`, `dtor985`, `dtor985_10pct`, `dtor985_25pct`, `hcp1065`, or `ntatlas` |
 
 ### Display options
 

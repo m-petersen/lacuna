@@ -81,7 +81,7 @@ via `--ntatlas-dir`.
 
 | Argument | Description |
 |----------|-------------|
-| `--reference-maps SOURCE` | The atlas source: a bundled collection name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). The atlas name (bundled name / directory basename / table stem, or `--set-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
+| `--reference-maps SOURCE` | The atlas source: a bundled collection name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). **Optional when `--output` already holds a prepared atlas** (e.g. from [`lacuna fetch ntatlas`](03-fetch.md)) — the invocation then just adds products to it. The atlas name (bundled name / directory basename / table stem, or `--set-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
 | `--output DIR`, `-o DIR` | The atlas directory. Written flat: provenance, target maps, products, and network maps at the top level. |
 
 ### Optional inputs
@@ -112,6 +112,10 @@ Required if the `--reference-maps` source is a `*.tsv` table.
 ### Examples
 
 ```bash
+# Add products to an atlas fetched with `lacuna fetch ntatlas`
+lacuna prepare ntf --output /data/ntatlas_nt/ \
+    --connectome-path ~/.cache/lacuna/gsp1000/
+
 # Build the bundled neurotransmitter atlas, maps only
 lacuna prepare ntf --reference-maps nt --output /data/ntatlas_nt/
 

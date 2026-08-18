@@ -63,9 +63,52 @@ def handle_fetch_command(args: argparse.Namespace) -> int:
         return _handle_dtor985_subsample(args, connectome)
     elif connectome == "hcp1065":
         return _handle_hcp1065(args)
+    elif connectome == "ntatlas":
+        return _handle_ntatlas(args)
     else:
         print(f"Error: Unknown connectome '{connectome}'")
         return 1
+
+
+def _handle_ntatlas(args: argparse.Namespace) -> int:
+    """Download the bundled NT PET collection and build the maps-only atlas.
+
+    After this, the focal lens works immediately
+    (``lacuna run ntf ... --ntatlas-dir <output-dir>``); the expensive
+    connectome/tractogram products are added later with
+    ``lacuna prepare ntf --output <output-dir> --connectome-path/--tractogram-path``.
+    """
+    from lacuna.prepare.fingerprint import build_bundled_ntatlas
+    from lacuna.refmaps.errors import RefmapError
+
+    output_dir = getattr(args, "output_dir", None)
+    if output_dir is None:
+        from lacuna.io.fetch import get_data_dir
+
+        output_dir = get_data_dir() / "ntatlas" / "nt"
+
+    normalize = getattr(args, "normalize", None)
+    force = getattr(args, "force", False)
+
+    print("Fetching the bundled neurotransmitter atlas...")
+    print(f"  Output: {output_dir}")
+    print()
+
+    try:
+        kwargs = {"overwrite": force}
+        if normalize:
+            kwargs["normalize"] = normalize
+        build_bundled_ntatlas(output_dir, **kwargs)
+    except (RefmapError, OSError, ValueError) as e:
+        print(f"Error: {e}")
+        return 1
+
+    print()
+    print("Next steps:")
+    print(f"  lacuna run ntf <bids> <out> --ntatlas-dir {output_dir} --lenses focal")
+    print(f"  lacuna prepare ntf --output {output_dir} \\")
+    print("      --connectome-path <gsp1000> --tractogram-path <dtor985.tck>")
+    return 0
 
 
 def _handle_list() -> int:

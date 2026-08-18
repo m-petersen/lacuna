@@ -133,7 +133,9 @@ def _build_fetch_parser(subparsers) -> None:
             "  dtor985        - dTOR985 structural tractogram, full (~11GB, requires Figshare API key)\n"
             "  dtor985_10pct  - dTOR985 10% subsample, ~1.2M streamlines (~1.3GB, no API key)\n"
             "  dtor985_25pct  - dTOR985 25% subsample, ~3M streamlines (~3.1GB, no API key)\n"
-            "  hcp1065        - HCP1065 structural tractogram (~1.5GB, no API key required)\n\n"
+            "  hcp1065        - HCP1065 structural tractogram (~1.5GB, no API key required)\n"
+            "  ntatlas        - Bundled neurotransmitter PET atlas (22 maps, <100MB,\n"
+            "                   no API key; normalized and ready for 'lacuna run ntf')\n\n"
             "For GSP1000, if <output-dir>/raw already contains the extracted\n"
             "sub-*/func/*finalmask files, the download is skipped and they are used\n"
             "directly (remove the raw dir to force a fresh download).\n\n"
@@ -141,6 +143,7 @@ def _build_fetch_parser(subparsers) -> None:
             "  lacuna fetch gsp1000 --api-key \\$DATAVERSE_API_KEY --batches 50\n"
             "  lacuna fetch dtor985 --api-key \\$FIGSHARE_API_KEY --output-dir /data/connectomes\n"
             "  lacuna fetch dtor985_10pct          # smaller, no API key, ready-to-use .tck\n"
+            "  lacuna fetch ntatlas --output-dir /data/ntatlas_nt\n"
             "  lacuna fetch --list"
         ),
         formatter_class=RawDescriptionHelpFormatter,
@@ -150,10 +153,13 @@ def _build_fetch_parser(subparsers) -> None:
     fetch_parser.add_argument(
         "connectome",
         nargs="?",
-        choices=["gsp1000", "dtor985", "dtor985_10pct", "dtor985_25pct", "hcp1065"],
+        choices=["gsp1000", "dtor985", "dtor985_10pct", "dtor985_25pct", "hcp1065", "ntatlas"],
         help=(
-            "Connectome to fetch: gsp1000 (functional); dtor985 (structural, full) "
-            "or its smaller subsamples dtor985_10pct / dtor985_25pct; hcp1065 (structural)"
+            "Data to fetch: gsp1000 (functional connectome); dtor985 (structural "
+            "tractogram, full) or its smaller subsamples dtor985_10pct / "
+            "dtor985_25pct; hcp1065 (structural tractogram); ntatlas (the bundled "
+            "neurotransmitter PET atlas, downloaded and normalized ready for "
+            "'lacuna run ntf --ntatlas-dir')"
         ),
     )
 
@@ -260,6 +266,19 @@ def _build_fetch_parser(subparsers) -> None:
         "--no-keep-original-zip",
         action="store_true",
         help="Remove original .zip file and extracted tracts after merging to .tck",
+    )
+
+    # NT atlas options
+    g_nt = fetch_parser.add_argument_group("ntatlas options")
+    g_nt.add_argument(
+        "--normalize",
+        type=str,
+        choices=list(NORMALIZE_CHOICES),
+        metavar="DOMAIN",
+        help=(
+            "Normalization domain of the atlas (default: common-support; see "
+            "'lacuna prepare ntf --help')."
+        ),
     )
 
 
