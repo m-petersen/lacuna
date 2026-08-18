@@ -158,7 +158,7 @@ class TestNtfPassesReportProgress:
                 "ntf",
                 "--reference-maps",
                 str(maps_dir),
-                "--output",
+                "--ntatlas-dir",
                 str(tmp_path / "refmaps"),
                 "--set-name",
                 "maps",

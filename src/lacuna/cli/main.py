@@ -162,10 +162,10 @@ class RunConfig:
             analysis_options["ntatlas_dir"] = args.ntatlas_dir
             if getattr(args, "lenses", None):
                 analysis_options["lenses"] = args.lenses
-            if getattr(args, "connectome_path", None) is not None:
-                analysis_options["connectome_path"] = args.connectome_path
-            if getattr(args, "tractogram_path", None) is not None:
-                analysis_options["tractogram_path"] = args.tractogram_path
+            if getattr(args, "func_connectome_path", None) is not None:
+                analysis_options["connectome_path"] = args.func_connectome_path
+            if getattr(args, "struct_connectome_path", None) is not None:
+                analysis_options["tractogram_path"] = args.struct_connectome_path
             if getattr(args, "structural_score", None) is not None:
                 analysis_options["structural_score"] = args.structural_score
 
@@ -1611,7 +1611,15 @@ def _run_analysis_workflow(config: RunConfig) -> int:
     if config.verbose and analysis_class_name in steps:
         steps[analysis_class_name]["verbose"] = True
 
-    logger.info(f"Running analysis: {analysis_class_name}")
+    # Log the analysis's display name when it declares one; the class name
+    # stays the machine identifier used for steps/results keys.
+    try:
+        from lacuna.analysis import get_analysis
+
+        _display = get_analysis(analysis_class_name).display_name or analysis_class_name
+    except Exception:
+        _display = analysis_class_name
+    logger.info(f"Running analysis: {_display}")
 
     try:
         if config.is_single_file:

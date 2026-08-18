@@ -199,7 +199,7 @@ def build_reference_set(
         raise RefmapError(
             f"No PET maps found in {source_dir} (directory contains no "
             "*.nii/*.nii.gz files).\n"
-            "Run 'lacuna prepare ntf --reference-maps nt --output <dir>' to download "
+            "Run 'lacuna prepare ntf --reference-maps nt --ntatlas-dir <dir>' to download "
             "and build the bundled NT collection, or point --reference-maps at a "
             "directory of NIfTI maps."
         )

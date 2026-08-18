@@ -179,6 +179,10 @@ class Fingerprint(BaseAnalysis):
     #: other connectome analysis (FNM, also "vectorized").
     batch_strategy: str = "vectorized"
 
+    #: User-facing name; the class name 'Fingerprint' remains the results
+    #: key and registry identifier.
+    display_name = "Neurotransmitter fingerprinting"
+
     #: Structural aggregates the lens can report as its primary ``value``.
     STRUCTURAL_SCORES = ("mean", "share")
 
@@ -204,7 +208,7 @@ class Fingerprint(BaseAnalysis):
             raise RefmapError(
                 f"--ntatlas-dir does not exist: {self.ntatlas_dir}. Build it first "
                 "with 'lacuna prepare ntf --reference-maps <name|dir|table> "
-                f"--output {self.ntatlas_dir}'."
+                f"--ntatlas-dir {self.ntatlas_dir}'."
             )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
         if self.connectome_path is not None and not self.connectome_path.exists():
@@ -236,7 +240,7 @@ class Fingerprint(BaseAnalysis):
     # ------------------------------------------------------------------
 
     def _prepare_hint(self, set_name: str, extra_flag: str = "") -> str:
-        hint = f"lacuna prepare ntf --reference-maps {set_name} --output {self.ntatlas_dir}"
+        hint = f"lacuna prepare ntf --reference-maps {set_name} --ntatlas-dir {self.ntatlas_dir}"
         return f"{hint} {extra_flag}".rstrip()
 
     def _load_sets(self) -> dict[str, ReferenceMapSet]:
@@ -251,7 +255,7 @@ class Fingerprint(BaseAnalysis):
                 f"{self.ntatlas_dir} is not a prepared atlas directory (no "
                 "provenance.json). Build it first with: "
                 "lacuna prepare ntf --reference-maps <name|dir|table> "
-                f"--output {self.ntatlas_dir}"
+                f"--ntatlas-dir {self.ntatlas_dir}"
             )
         refset = load_set(self.ntatlas_dir)
         return {refset.name: refset}
@@ -281,13 +285,13 @@ class Fingerprint(BaseAnalysis):
                 raise RefmapError(
                     "Structural lens requested but no tractogram_path was provided. "
                     "Pass the tractogram the structural product was built from "
-                    "(CLI: --tractogram-path)."
+                    "(CLI: --struct-connectome-path)."
                 )
             if "functional" in requested and self.connectome_path is None:
                 raise RefmapError(
                     "Functional lens requested but no connectome_path was provided. "
                     "Pass the connectome the functional product was built from "
-                    "(CLI: --connectome-path)."
+                    "(CLI: --func-connectome-path)."
                 )
 
         lenses_by_set: dict[str, list[str]] = {}
@@ -303,7 +307,7 @@ class Fingerprint(BaseAnalysis):
                             raise RefmapError(
                                 f"Structural lens requested but no structural product "
                                 f"exists for set '{name}'. Build it with: "
-                                f"{self._prepare_hint(name, '--tractogram-path <tractogram.tck>')}"
+                                f"{self._prepare_hint(name, '--struct-connectome-path <tractogram.tck>')}"
                             )
                         self._structural_products[name] = prod
                     elif lens == "functional":
@@ -312,7 +316,7 @@ class Fingerprint(BaseAnalysis):
                             raise RefmapError(
                                 f"Functional lens requested but no functional product "
                                 f"exists for set '{name}'. Build it with: "
-                                f"{self._prepare_hint(name, '--connectome-path <connectome>')}"
+                                f"{self._prepare_hint(name, '--func-connectome-path <connectome>')}"
                             )
                         self._functional_products[name] = prod
                     selected.append(lens)

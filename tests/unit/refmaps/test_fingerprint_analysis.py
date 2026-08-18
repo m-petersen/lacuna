@@ -126,6 +126,13 @@ class TestRegistration:
     def test_exported_from_analysis_package(self):
         from lacuna.analysis import Fingerprint  # noqa: F401
 
+    def test_display_name_is_human_readable(self):
+        """The class name 'Fingerprint' is a results-key/registry contract;
+        user-facing logs get a proper name via the display_name attribute."""
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        assert Fingerprint.display_name == "Neurotransmitter fingerprinting"
+
 
 # ----------------------------------------------------------------------
 # Shared FNM seed-extraction helper (regression: FNM behavior unchanged)

@@ -246,8 +246,8 @@ its per-lens products must be prepared first with
 | `--ntatlas-dir PATH` | **(required)** A `lacuna prepare ntf` output directory: the prepared atlas itself. |
 | `--lenses LENS [...]` | Lenses to compute (`focal`, `structural`, `functional`). Default: auto-select from the products available under `--ntatlas-dir`. |
 | `--structural-score {mean,share}` | Which structural aggregate becomes the primary `value` column (what `lacuna statistics` consumes). `mean`: per-streamline mean weight over the interrupted streamlines — size-independent, *what kind* of streamlines were cut. `share`: disconnected-weight share — the fraction of the tractogram's total weight for the target carried by the interrupted streamlines (Koch's `Percent` analogue) — size-coupled, *how much* of the target's connectivity was cut. Both always appear as their own TSV columns regardless of this choice. Default: `mean`. |
-| `--connectome-path PATH` | HDF5 connectome (file or batch directory) for the functional lens. Must be the same connectome the functional product was prepared from. |
-| `--tractogram-path PATH` | Tractogram (`.tck`) for the structural lens. Must be the same tractogram the structural product was built from. |
+| `--func-connectome-path PATH` | HDF5 functional connectome (file or batch directory) for the functional lens. Must be the same connectome the functional product was prepared from. |
+| `--struct-connectome-path PATH` | Structural connectome tractogram (`.tck`) for the structural lens. Must be the same tractogram the structural product was built from. |
 
 ### Performance options
 
@@ -267,12 +267,12 @@ lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt --lenses focal
 
 # Structural lens, explicit tractogram
 lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \
-    --lenses structural --tractogram-path /path/to/tractogram.tck
+    --lenses structural --struct-connectome-path /path/to/tractogram.tck
 
-# All three lenses, both connectome and tractogram supplied
+# All three lenses, both connectomes supplied
 lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \
-    --connectome-path ~/.cache/lacuna/gsp1000/ \
-    --tractogram-path ~/.cache/lacuna/dtor985/dtor985.tck \
+    --func-connectome-path ~/.cache/lacuna/gsp1000/ \
+    --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck \
     --lenses focal structural functional
 ```
 

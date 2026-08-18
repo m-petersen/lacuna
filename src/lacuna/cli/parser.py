@@ -819,7 +819,7 @@ def _build_ntf_parser(subparsers) -> None:
             "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt\n"
             "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt --lenses focal\n"
             "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \\\n"
-            "      --lenses structural --tractogram-path /path/to/tractogram.tck"
+            "      --lenses structural --struct-connectome-path /path/to/tractogram.tck"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -882,21 +882,24 @@ def _build_ntf_parser(subparsers) -> None:
         ),
     )
     g_ntf.add_argument(
-        "--connectome-path",
+        "--func-connectome-path",
+        dest="func_connectome_path",
         type=Path,
         metavar="PATH",
         help=(
-            "HDF5 connectome (file or batch directory) for the functional lens. "
-            "Must be the same connectome the functional product was prepared from."
+            "HDF5 functional connectome (file or batch directory) for the "
+            "functional lens. Must be the same connectome the functional "
+            "product was prepared from."
         ),
     )
     g_ntf.add_argument(
-        "--tractogram-path",
+        "--struct-connectome-path",
+        dest="struct_connectome_path",
         type=Path,
         metavar="PATH",
         help=(
-            "Tractogram (.tck) for the structural lens. Must be the same "
-            "tractogram the structural product was built from."
+            "Structural connectome tractogram (.tck) for the structural lens. "
+            "Must be the same tractogram the structural product was built from."
         ),
     )
 
@@ -1120,7 +1123,6 @@ def _add_prepare_ntf_args(p) -> None:
     g_io.add_argument(
         "--reference-maps",
         dest="reference_maps",
-        required=True,
         metavar="SOURCE",
         help=(
             "The atlas source: a bundled collection name (e.g. 'nt'), a "
@@ -1144,20 +1146,21 @@ def _add_prepare_ntf_args(p) -> None:
         ),
     )
     g_io.add_argument(
-        "--output",
-        "-o",
+        "--ntatlas-dir",
         type=Path,
         required=True,
         metavar="DIR",
         help=(
-            "The atlas directory. Written flat: provenance.json, one "
-            "normalized NIfTI per target, per-lens products, and network "
-            "maps all at the top level. 'lacuna run ntf' consumes it via "
-            "--ntatlas-dir."
+            "The atlas directory -- the same one 'lacuna run ntf' consumes. "
+            "Written flat: provenance.json, one normalized NIfTI per target, "
+            "per-lens products, and network maps all at the top level. "
+            "Created when building from --reference-maps; must already be a "
+            "prepared atlas when only adding products."
         ),
     )
     g_io.add_argument(
-        "--connectome-path",
+        "--func-connectome-path",
+        dest="func_connectome_path",
         type=Path,
         metavar="PATH",
         help=(
@@ -1167,12 +1170,14 @@ def _add_prepare_ntf_args(p) -> None:
         ),
     )
     g_io.add_argument(
-        "--tractogram-path",
+        "--struct-connectome-path",
+        dest="struct_connectome_path",
         type=Path,
         metavar="PATH",
         help=(
-            "Path to a .tck tractogram (from 'lacuna fetch dtor985'). When given, "
-            "builds the per-streamline endpoint-value product."
+            "Path to a structural connectome tractogram (.tck, from "
+            "'lacuna fetch dtor985'). When given, builds the per-streamline "
+            "endpoint-value product."
         ),
     )
 
@@ -1255,7 +1260,7 @@ def _build_prepare_parser(subparsers) -> None:
             "  lacuna prepare afnm --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17 \\\n"
             "      --output /data/parcellated/\n"
-            "  lacuna prepare ntf --reference-maps nt --output /data/ntatlas_nt/"
+            "  lacuna prepare ntf --reference-maps nt --ntatlas-dir /data/ntatlas_nt/"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -1294,16 +1299,17 @@ def _build_prepare_parser(subparsers) -> None:
             "directory of NIfTI maps, or a ROI table painted onto a "
             "parcellation), normalize it, and optionally precompute the "
             "per-lens products 'lacuna run ntf' consumes: a functional stage-1 "
-            "reference-timeseries product (--connectome-path) and a structural "
-            "per-streamline endpoint-value product (--tractogram-path). The "
-            "--output directory IS the atlas (flat layout); one atlas per "
+            "reference-timeseries product (--func-connectome-path) and a structural "
+            "per-streamline endpoint-value product (--struct-connectome-path). The "
+            "--ntatlas-dir directory IS the atlas (flat layout); one atlas per "
             "invocation.\n\n"
             "Examples:\n"
-            "  lacuna prepare ntf --reference-maps nt --output /data/ntatlas_nt/\n"
+            "  lacuna fetch ntatlas --output-dir /data/ntatlas_nt/   # maps-only atlas\n"
+            "  lacuna prepare ntf --ntatlas-dir /data/ntatlas_nt/ \\\n"
+            "      --func-connectome-path ~/.cache/lacuna/gsp1000/  # add products\n"
             "  lacuna prepare ntf --reference-maps expression.tsv \\\n"
             "      --parcellation schaefer2018parcels400networks17 \\\n"
-            "      --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
-            "      --output /data/ntatlas_expression/"
+            "      --ntatlas-dir /data/ntatlas_expression/"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )

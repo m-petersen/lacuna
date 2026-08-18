@@ -87,9 +87,9 @@ class TestParser:
                 "--lenses",
                 "focal",
                 "structural",
-                "--connectome-path",
+                "--func-connectome-path",
                 "/tmp/connectome.h5",
-                "--tractogram-path",
+                "--struct-connectome-path",
                 "/tmp/tracto.tck",
                 "--participant-label",
                 "01",
@@ -102,8 +102,8 @@ class TestParser:
         assert args.analysis == "ntf"
         assert str(args.ntatlas_dir) == "/tmp/ntatlas"
         assert args.lenses == ["focal", "structural"]
-        assert str(args.connectome_path) == "/tmp/connectome.h5"
-        assert str(args.tractogram_path) == "/tmp/tracto.tck"
+        assert str(args.func_connectome_path) == "/tmp/connectome.h5"
+        assert str(args.struct_connectome_path) == "/tmp/tracto.tck"
         assert args.participant_label == ["01"]
         assert args.mask_space == "MNI152NLin6Asym"
         assert args.overwrite is True
@@ -208,8 +208,8 @@ class TestParser:
             ["run", "ntf", "/tmp/in", "/tmp/out", "--ntatlas-dir", "/tmp/ntatlas"]
         )
         assert args.lenses is None
-        assert args.connectome_path is None
-        assert args.tractogram_path is None
+        assert args.func_connectome_path is None
+        assert args.struct_connectome_path is None
         # Shared run + performance args are present
         assert args.nprocs == -1
         assert args.batch_size == -1
@@ -264,9 +264,9 @@ class TestRunConfigWiring:
                 str(tmp_path),
                 "--ntatlas-dir",
                 str(refmaps),
-                "--connectome-path",
+                "--func-connectome-path",
                 str(connectome),
-                "--tractogram-path",
+                "--struct-connectome-path",
                 str(tractogram),
             ]
         )
@@ -308,24 +308,30 @@ class TestAtlasDirValidation:
         assert "provenance.json" in caplog.text
         assert "prepare ntf" in caplog.text
 
-    def test_prepared_atlas_runs(self, bids_root, refmaps_dir, tmp_path):
+    def test_prepared_atlas_runs(self, bids_root, refmaps_dir, tmp_path, caplog):
+        import logging
+
         from lacuna.cli.main import main
 
-        result = main(
-            [
-                "run",
-                "ntf",
-                str(bids_root),
-                str(tmp_path / "output"),
-                "--ntatlas-dir",
-                str(refmaps_dir),
-                "--mask-space",
-                SPACE,
-                "--lenses",
-                "focal",
-            ]
-        )
+        with caplog.at_level(logging.INFO):
+            result = main(
+                [
+                    "run",
+                    "ntf",
+                    str(bids_root),
+                    str(tmp_path / "output"),
+                    "--ntatlas-dir",
+                    str(refmaps_dir),
+                    "--mask-space",
+                    SPACE,
+                    "--lenses",
+                    "focal",
+                ]
+            )
         assert result == 0
+        # User-facing logs use the display name, not the class name.
+        assert "Running analysis: Neurotransmitter fingerprinting" in caplog.text
+        assert "Running analysis: Fingerprint\n" not in caplog.text
 
 
 # ----------------------------------------------------------------------

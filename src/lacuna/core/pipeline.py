@@ -148,7 +148,8 @@ class Pipeline:
         for step in self._steps:
             # Run the analysis
             if verbose:
-                logger.section(f"Running {step.name}")
+                label = getattr(step.analysis, "display_name", None) or step.name
+                logger.section(f"Running {label}")
 
             result = step.analysis.run(result)
 

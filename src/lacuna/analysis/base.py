@@ -77,6 +77,12 @@ class BaseAnalysis(ABC):
     #: Preferred batch processing strategy (default: parallel)
     batch_strategy: str = "parallel"
 
+    #: Human-readable name for user-facing logs and progress banners. The
+    #: class name stays the machine identifier (results keys, registry,
+    #: provenance); this is only what gets PRINTED. None falls back to the
+    #: class name.
+    display_name: str | None = None
+
     def __init__(self, verbose: bool = False, keep_intermediate: bool = False) -> None:
         """
         Initialize the analysis module.

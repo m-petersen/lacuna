@@ -5,10 +5,10 @@ Exposed via the ``lacuna prepare ntf`` CLI target. Resolves the
 :class:`~lacuna.refmaps.types.ReferenceMapSet` (downloading the bundled
 NiSpace-data neurotransmitter collection on first use, building from a
 directory of NIfTI maps, or painting a ROI table onto a parcellation), saves
-it flat into ``--output`` (the atlas directory ``lacuna run ntf`` consumes
-via ``--ntatlas-dir``), then optionally builds the functional
-(``--connectome-path``) and/or structural (``--tractogram-path``) per-lens
-products alongside it.
+it flat into ``--ntatlas-dir`` (the same atlas directory ``lacuna run ntf``
+consumes), then optionally builds the functional
+(``--func-connectome-path``) and/or structural (``--struct-connectome-path``)
+per-lens products alongside it.
 
 Normalization: ``--normalize`` sets the domain the atlas
 is standardized over (``common-support`` by default, see
@@ -301,7 +301,7 @@ def build_bundled_ntatlas(
 
     The one-step path behind ``lacuna fetch ntatlas``: after it, the focal
     lens works immediately (``lacuna run ntf ... --ntatlas-dir <output>``),
-    and ``lacuna prepare ntf --output <output>`` adds the expensive
+    and ``lacuna prepare ntf --ntatlas-dir <output>`` adds the expensive
     connectome/tractogram products later. Fetch = network, prepare =
     compute.
     """
@@ -335,7 +335,7 @@ def build_bundled_ntatlas(
 def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
     """Entry point for ``lacuna prepare ntf``.
 
-    One atlas per invocation: ``--output`` IS the atlas directory
+    One atlas per invocation: ``--ntatlas-dir`` IS the atlas directory
     (provenance.json, one normalized NIfTI per target, and the optional
     per-lens products, all at the top level).
     """
@@ -345,10 +345,10 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
         normalize = getattr(args, "normalize", None) or DEFAULT_NORMALIZE
         overwrite = getattr(args, "overwrite", False)
         space_override = getattr(args, "space", None)
-        output_dir = Path(args.output)
+        output_dir = Path(args.ntatlas_dir)
 
         if not source:
-            # Products-only mode: --output must already be a prepared atlas
+            # Products-only mode: --ntatlas-dir must already be a prepared atlas
             # (e.g. from `lacuna fetch ntatlas`); this invocation just adds
             # the expensive per-lens products to it.
             if not (output_dir / PROVENANCE_FILENAME).exists():
@@ -410,7 +410,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                         f"({len(refset.targets)} targets) in {elapsed} -> {output_dir}"
                     )
 
-        connectome_path = getattr(args, "connectome_path", None)
+        connectome_path = getattr(args, "func_connectome_path", None)
         if connectome_path:
             _build_product_if_missing(
                 refset,
@@ -427,7 +427,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                 label="functional",
             )
 
-        tractogram_path = getattr(args, "tractogram_path", None)
+        tractogram_path = getattr(args, "struct_connectome_path", None)
         if tractogram_path:
             _build_product_if_missing(
                 refset,

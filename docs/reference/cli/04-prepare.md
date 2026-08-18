@@ -16,7 +16,7 @@ lacuna prepare afnm --connectome-path <PATH> \
                     (--parcel-atlases <ATLAS> [...] | --custom-parcellation ...) \
                     --output <DIR> [options]
 
-lacuna prepare ntf --reference-maps <SOURCE> [...] --output <DIR> [options]
+lacuna prepare ntf [--reference-maps <SOURCE>] --ntatlas-dir <DIR> [options]
 ```
 
 ## `lacuna prepare afnm`
@@ -72,8 +72,8 @@ Builds a named reference-map atlas — a bundled collection (e.g. the neurotrans
 PET collection), a directory of NIfTI maps, or a ROI table painted onto a
 parcellation — normalizes it, and optionally precomputes the per-lens products
 [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) consumes: a
-functional stage-1 reference-timeseries product (`--connectome-path`) and a structural
-per-streamline endpoint-value product (`--tractogram-path`). The `--output` directory
+functional stage-1 reference-timeseries product (`--func-connectome-path`) and a
+structural per-streamline endpoint-value product (`--struct-connectome-path`). The `--ntatlas-dir` directory
 **is** the atlas (flat layout, one atlas per invocation); `lacuna run ntf` consumes it
 via `--ntatlas-dir`.
 
@@ -81,16 +81,16 @@ via `--ntatlas-dir`.
 
 | Argument | Description |
 |----------|-------------|
-| `--reference-maps SOURCE` | The atlas source: a bundled collection name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). **Optional when `--output` already holds a prepared atlas** (e.g. from [`lacuna fetch ntatlas`](03-fetch.md)) — the invocation then just adds products to it. The atlas name (bundled name / directory basename / table stem, or `--set-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
-| `--output DIR`, `-o DIR` | The atlas directory. Written flat: provenance, target maps, products, and network maps at the top level. |
+| `--reference-maps SOURCE` | The atlas source: a bundled collection name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). **Optional when `--ntatlas-dir` already holds a prepared atlas** (e.g. from [`lacuna fetch ntatlas`](03-fetch.md)) — the invocation then just adds products to it. The atlas name (bundled name / directory basename / table stem, or `--set-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
+| `--ntatlas-dir DIR` | The atlas directory — the same one `lacuna run ntf` consumes. Written flat: provenance, target maps, products, and network maps at the top level. Created when building from `--reference-maps`; must already be a prepared atlas when only adding products. |
 
 ### Optional inputs
 
 | Option | Description |
 |--------|-------------|
 | `--set-name NAME` | Explicit name for the atlas. Overrides the default name — required when that default isn't a plain alphanumeric slug. |
-| `--connectome-path PATH` | Whole-brain functional connectome (voxelwise HDF5 file or directory, from `lacuna fetch gsp1000`). When given, builds the stage-1 reference timeseries product. |
-| `--tractogram-path PATH` | `.tck` tractogram (from `lacuna fetch dtor985`). When given, builds the per-streamline endpoint-value product. |
+| `--func-connectome-path PATH` | Whole-brain functional connectome (voxelwise HDF5 file or directory, from `lacuna fetch gsp1000`). When given, builds the stage-1 reference timeseries product. |
+| `--struct-connectome-path PATH` | Structural connectome tractogram (`.tck`, from `lacuna fetch dtor985`). When given, builds the per-streamline endpoint-value product. |
 
 ### Parcellation selection
 
@@ -113,24 +113,22 @@ Required if the `--reference-maps` source is a `*.tsv` table.
 
 ```bash
 # Add products to an atlas fetched with `lacuna fetch ntatlas`
-lacuna prepare ntf --output /data/ntatlas_nt/ \
-    --connectome-path ~/.cache/lacuna/gsp1000/
+lacuna prepare ntf --ntatlas-dir /data/ntatlas_nt/ \
+    --func-connectome-path ~/.cache/lacuna/gsp1000/ \
+    --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck
 
-# Build the bundled neurotransmitter atlas, maps only
-lacuna prepare ntf --reference-maps nt --output /data/ntatlas_nt/
-
-# Build the atlas with both per-lens products
+# Build the bundled atlas AND its products in one call
 lacuna prepare ntf \
     --reference-maps nt \
-    --connectome-path ~/.cache/lacuna/gsp1000/ \
-    --tractogram-path ~/.cache/lacuna/dtor985/dtor985.tck \
-    --output /data/ntatlas_nt/
+    --func-connectome-path ~/.cache/lacuna/gsp1000/ \
+    --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck \
+    --ntatlas-dir /data/ntatlas_nt/
 
 # A custom ROI-table atlas goes into its own directory
 lacuna prepare ntf \
     --reference-maps expression.tsv \
     --parcellation schaefer2018parcels400networks17 \
-    --output /data/ntatlas_expression/
+    --ntatlas-dir /data/ntatlas_expression/
 ```
 
 ### Output
@@ -140,10 +138,10 @@ lacuna prepare ntf \
 ├── provenance.json           # schema version, domain, space, targets, normalize (+ its
 │                             #   per-target mean/SD), source
 ├── <target>.nii.gz           # one normalized NIfTI per target
-├── functional_timeseries.h5  # stage-1 reference timeseries product (if --connectome-path given)
-├── structural_endpoints.h5   # per-streamline endpoint-value product (if --tractogram-path given)
-├── target-<target>_lens-functional_networkmap.nii.gz  # per target, with --connectome-path
-└── target-<target>_lens-structural_networkmap.nii.gz  # per target, with --tractogram-path + MRtrix3
+├── functional_timeseries.h5  # stage-1 reference timeseries product (if --func-connectome-path given)
+├── structural_endpoints.h5   # per-streamline endpoint-value product (if --struct-connectome-path given)
+├── target-<target>_lens-functional_networkmap.nii.gz  # per target, with --func-connectome-path
+└── target-<target>_lens-structural_networkmap.nii.gz  # per target, with --struct-connectome-path + MRtrix3
 ```
 
 The **network maps** are prepare-only, interpretive volumes — `lacuna run ntf` never

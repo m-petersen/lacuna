@@ -76,7 +76,7 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
     After this, the focal lens works immediately
     (``lacuna run ntf ... --ntatlas-dir <output-dir>``); the expensive
     connectome/tractogram products are added later with
-    ``lacuna prepare ntf --output <output-dir> --connectome-path/--tractogram-path``.
+    ``lacuna prepare ntf --ntatlas-dir <output-dir> --func-connectome-path/--struct-connectome-path``.
     """
     from lacuna.prepare.fingerprint import build_bundled_ntatlas
     from lacuna.refmaps.errors import RefmapError
@@ -99,11 +99,6 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
         print(f"Error: {e}")
         return 1
 
-    print()
-    print("Next steps:")
-    print(f"  lacuna run ntf <bids> <out> --ntatlas-dir {output_dir} --lenses focal")
-    print(f"  lacuna prepare ntf --output {output_dir} \\")
-    print("      --connectome-path <gsp1000> --tractogram-path <dtor985.tck>")
     return 0
 
 

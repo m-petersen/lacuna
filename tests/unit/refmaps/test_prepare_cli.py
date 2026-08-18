@@ -105,9 +105,9 @@ def _args(**overrides) -> Namespace:
     defaults = {
         "reference_maps": None,
         "set_name": None,
-        "output": None,
-        "connectome_path": None,
-        "tractogram_path": None,
+        "ntatlas_dir": None,
+        "func_connectome_path": None,
+        "struct_connectome_path": None,
         "parcellation": None,
         "space": None,
         "normalize": "common-support",
@@ -130,11 +130,11 @@ class TestParser:
         out = tmp_path / "out"
         parser = build_parser()
         args = parser.parse_args(
-            ["prepare", "ntf", "--reference-maps", str(d), "--output", str(out)]
+            ["prepare", "ntf", "--reference-maps", str(d), "--ntatlas-dir", str(out)]
         )
         assert args.prepare_target == "ntf"
         assert args.reference_maps == str(d)
-        assert args.output == out
+        assert args.ntatlas_dir == out
 
     def test_reference_maps_is_single_valued(self, tmp_path):
         """One atlas per invocation: a repeated flag follows argparse's
@@ -148,18 +148,20 @@ class TestParser:
                 "nt",
                 "--reference-maps",
                 "expr.tsv",
-                "--output",
+                "--ntatlas-dir",
                 str(tmp_path / "out"),
             ]
         )
         assert args.reference_maps == "expr.tsv"
 
-    def test_reference_maps_required(self):
+    def test_reference_maps_is_optional(self):
+        """Products-only mode: an existing atlas needs no source (the
+        handler validates the directory instead)."""
         parser = build_parser()
-        with pytest.raises(SystemExit):
-            parser.parse_args(["prepare", "ntf", "--output", "/tmp/out"])
+        args = parser.parse_args(["prepare", "ntf", "--ntatlas-dir", "/tmp/out"])
+        assert args.reference_maps is None
 
-    def test_output_required(self):
+    def test_ntatlas_dir_required(self):
         parser = build_parser()
         with pytest.raises(SystemExit):
             parser.parse_args(["prepare", "ntf", "--reference-maps", "nt"])
@@ -176,11 +178,11 @@ class TestParser:
                 "atlas.nii.gz",
                 "labels.txt",
                 "MNI152NLin6Asym",
-                "--output",
+                "--ntatlas-dir",
                 str(tmp_path / "out"),
-                "--connectome-path",
+                "--func-connectome-path",
                 str(tmp_path / "conn"),
-                "--tractogram-path",
+                "--struct-connectome-path",
                 str(tmp_path / "trk.tck"),
                 "--normalize",
                 "own-support",
@@ -189,8 +191,8 @@ class TestParser:
             ]
         )
         assert args.parcellation == ["atlas.nii.gz", "labels.txt", "MNI152NLin6Asym"]
-        assert args.connectome_path == tmp_path / "conn"
-        assert args.tractogram_path == tmp_path / "trk.tck"
+        assert args.func_connectome_path == tmp_path / "conn"
+        assert args.struct_connectome_path == tmp_path / "trk.tck"
         assert args.normalize == "own-support"
         assert args.overwrite is True
         assert args.verbose_count == 1
@@ -205,7 +207,7 @@ class TestParser:
                 "nt",
                 "--set-name",
                 "ntset",
-                "--output",
+                "--ntatlas-dir",
                 str(tmp_path / "out"),
             ]
         )
@@ -292,7 +294,7 @@ class TestResolveParcellationBundled:
 class TestBaseSets:
     def test_dir_source_builds_and_saves_set_named_by_basename(self, dir_source, tmp_path):
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), ntatlas_dir=out))
         assert rc == 0
         set_dir = out
         assert (set_dir / PROVENANCE_FILENAME).exists()
@@ -302,7 +304,7 @@ class TestBaseSets:
     def test_base_sets_always_built_without_any_product(self, dir_source, tmp_path):
         """No --connectome-path / --tractogram-path: only the base set is built."""
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), ntatlas_dir=out))
         assert rc == 0
         set_dir = out
         assert (set_dir / PROVENANCE_FILENAME).exists()
@@ -311,7 +313,9 @@ class TestBaseSets:
 
     def test_generic_dir_source_requires_space(self, generic_dir_source, tmp_path, capsys):
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(generic_dir_source), output=out))
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=str(generic_dir_source), ntatlas_dir=out)
+        )
         assert rc == 1
         assert "--space" in capsys.readouterr().err
         assert not (out / PROVENANCE_FILENAME).exists()
@@ -323,7 +327,7 @@ class TestBaseSets:
         rc = run_prepare_fingerprint_cli(
             _args(
                 reference_maps=str(generic_dir_source),
-                output=out,
+                ntatlas_dir=out,
                 space="MNI152NLin6Asym",
             )
         )
@@ -335,7 +339,7 @@ class TestBaseSets:
 
     def test_table_source_without_parcellation_errors(self, table_source, tmp_path, capsys):
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(table_source), output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(table_source), ntatlas_dir=out))
         assert rc == 1
         assert "--parcellation" in capsys.readouterr().err
         assert not (out / PROVENANCE_FILENAME).exists()
@@ -349,7 +353,7 @@ class TestBaseSets:
             _args(
                 reference_maps=str(table_source),
                 parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
-                output=out,
+                ntatlas_dir=out,
             )
         )
         assert rc == 0
@@ -361,7 +365,7 @@ class TestBaseSets:
 
     def test_overwrite_false_skips_existing_set(self, dir_source, tmp_path, monkeypatch):
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), ntatlas_dir=out))
         assert rc == 0
 
         calls = {"n": 0}
@@ -374,13 +378,13 @@ class TestBaseSets:
             return real_build(*a, **kw)
 
         monkeypatch.setattr(fp_mod, "build_reference_set", counting_build)
-        rc2 = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
+        rc2 = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), ntatlas_dir=out))
         assert rc2 == 0
         assert calls["n"] == 0  # skipped, not rebuilt
 
     def test_overwrite_true_rebuilds_existing_set(self, dir_source, tmp_path, monkeypatch):
         out = tmp_path / "out"
-        run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
+        run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), ntatlas_dir=out))
 
         calls = {"n": 0}
         import lacuna.prepare.fingerprint as fp_mod
@@ -393,7 +397,7 @@ class TestBaseSets:
 
         monkeypatch.setattr(fp_mod, "build_reference_set", counting_build)
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=str(dir_source), output=out, overwrite=True)
+            _args(reference_maps=str(dir_source), ntatlas_dir=out, overwrite=True)
         )
         assert rc == 0
         assert calls["n"] == 1
@@ -402,13 +406,13 @@ class TestBaseSets:
         """Reusing a set built with a different --normalize must not pass silently."""
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=str(dir_source), output=out, normalize="own-support")
+            _args(reference_maps=str(dir_source), ntatlas_dir=out, normalize="own-support")
         )
         assert rc == 0
         capsys.readouterr()
 
         rc2 = run_prepare_fingerprint_cli(
-            _args(reference_maps=str(dir_source), output=out, normalize="common-support")
+            _args(reference_maps=str(dir_source), ntatlas_dir=out, normalize="common-support")
         )
         assert rc2 == 0
         captured = capsys.readouterr()
@@ -424,11 +428,11 @@ class TestBaseSets:
     def test_normalize_match_on_reuse_is_silent(self, dir_source, tmp_path, capsys):
         out = tmp_path / "out"
         run_prepare_fingerprint_cli(
-            _args(reference_maps=str(dir_source), output=out, normalize="common-support")
+            _args(reference_maps=str(dir_source), ntatlas_dir=out, normalize="common-support")
         )
         capsys.readouterr()
         run_prepare_fingerprint_cli(
-            _args(reference_maps=str(dir_source), output=out, normalize="common-support")
+            _args(reference_maps=str(dir_source), ntatlas_dir=out, normalize="common-support")
         )
         captured = capsys.readouterr()
         assert "WARNING" not in captured.err + captured.out
@@ -458,7 +462,7 @@ class TestSetNameValidation:
     ):
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=str(underscorey_dir_source), output=out)
+            _args(reference_maps=str(underscorey_dir_source), ntatlas_dir=out)
         )
         assert rc == 1
         err = capsys.readouterr().err
@@ -472,7 +476,7 @@ class TestSetNameValidation:
             _args(
                 reference_maps=str(underscorey_dir_source),
                 set_name="petmaps",
-                output=out,
+                ntatlas_dir=out,
             )
         )
         assert rc == 0
@@ -485,7 +489,7 @@ class TestSetNameValidation:
             _args(
                 reference_maps=str(dir_source),
                 set_name="not_a_slug",
-                output=out,
+                ntatlas_dir=out,
             )
         )
         assert rc == 1
@@ -514,7 +518,7 @@ class TestBundledResolution:
         monkeypatch.setattr(fp_mod, "ensure_nt_collection", fake_ensure)
 
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps="nt", output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps="nt", ntatlas_dir=out))
         assert rc == 0
 
         loaded = load_set(out)
@@ -543,7 +547,7 @@ class TestBundledResolution:
 
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps="nt", output=out, space="MNI152NLin6Asym")
+            _args(reference_maps="nt", ntatlas_dir=out, space="MNI152NLin6Asym")
         )
         assert rc == 0
         loaded = load_set(out)
@@ -557,7 +561,7 @@ class TestBundledResolution:
 
         out = tmp_path / "out"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps="nt", output=out, space="MNI152NLin2009cAsym")
+            _args(reference_maps="nt", ntatlas_dir=out, space="MNI152NLin2009cAsym")
         )
         assert rc == 1
         assert not (out / PROVENANCE_FILENAME).exists()
@@ -576,7 +580,7 @@ class TestSpaceUnusedForTableOnly:
             _args(
                 reference_maps=str(table_source),
                 parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
-                output=out,
+                ntatlas_dir=out,
                 space="MNI152NLin6Asym",
             )
         )
@@ -592,7 +596,7 @@ class TestSpaceUnusedForTableOnly:
             _args(
                 reference_maps=str(table_source),
                 parcellation=[str(nii), str(labels), "MNI152NLin6Asym"],
-                output=out,
+                ntatlas_dir=out,
                 space="MNI152NLin6Asym",
             )
         )
@@ -619,7 +623,7 @@ class TestProducts:
         out = tmp_path / "out"
         conn = tmp_path / "connectome"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=str(dir_source), output=out, connectome_path=conn)
+            _args(reference_maps=str(dir_source), ntatlas_dir=out, func_connectome_path=conn)
         )
         assert rc == 0
         assert len(recorded) == 1
@@ -641,7 +645,7 @@ class TestProducts:
         out = tmp_path / "out"
         trk = tmp_path / "tracks.tck"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=str(dir_source), output=out, tractogram_path=trk)
+            _args(reference_maps=str(dir_source), ntatlas_dir=out, struct_connectome_path=trk)
         )
         assert rc == 0
         assert len(recorded) == 1
@@ -660,7 +664,7 @@ class TestProducts:
         monkeypatch.setattr(fp_mod, "build_structural_product", fail_if_called)
 
         out = tmp_path / "out"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), ntatlas_dir=out))
         assert rc == 0
 
     def test_product_skipped_when_already_exists_without_overwrite(
@@ -681,8 +685,8 @@ class TestProducts:
         rc = run_prepare_fingerprint_cli(
             _args(
                 reference_maps=str(dir_source),
-                output=out,
-                connectome_path=tmp_path / "connectome",
+                ntatlas_dir=out,
+                func_func_connectome_path=tmp_path / "connectome",
             )
         )
         assert rc == 0
@@ -723,7 +727,7 @@ class TestFetchNtatlas:
         assert args.connectome == "ntatlas"
         assert args.output_dir == tmp_path / "atlas"
 
-    def test_fetch_builds_flat_maps_only_atlas(self, tmp_path, monkeypatch):
+    def test_fetch_builds_flat_maps_only_atlas(self, tmp_path, monkeypatch, capsys):
         from lacuna.cli.fetch_cmd import handle_fetch_command
 
         self._monkeypatch_nt_download(monkeypatch, tmp_path / "cache" / "nt")
@@ -739,6 +743,7 @@ class TestFetchNtatlas:
         )
         assert handle_fetch_command(args) == 0
         assert (out / PROVENANCE_FILENAME).exists()
+        assert "Next steps" not in capsys.readouterr().out
         loaded = load_set(out)
         assert loaded.name == "nt"
         assert loaded.domain == "neurotransmitter"
@@ -775,7 +780,7 @@ class TestPrepareProductsOnly:
         import lacuna.prepare.fingerprint as fp_mod
 
         out = tmp_path / "atlas"
-        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), output=out))
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), ntatlas_dir=out))
         assert rc == 0
 
         recorded = []
@@ -785,7 +790,7 @@ class TestPrepareProductsOnly:
 
         monkeypatch.setattr(fp_mod, "build_functional_product", fake_build_functional)
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=None, output=out, connectome_path=tmp_path / "conn")
+            _args(reference_maps=None, ntatlas_dir=out, func_connectome_path=tmp_path / "conn")
         )
         assert rc == 0
         assert recorded == [dir_source.name]
@@ -793,7 +798,7 @@ class TestPrepareProductsOnly:
     def test_no_source_and_no_atlas_is_an_actionable_error(self, tmp_path, capsys):
         out = tmp_path / "nothing_here"
         rc = run_prepare_fingerprint_cli(
-            _args(reference_maps=None, output=out, connectome_path=tmp_path / "conn")
+            _args(reference_maps=None, ntatlas_dir=out, func_connectome_path=tmp_path / "conn")
         )
         assert rc == 1
         err = capsys.readouterr().err

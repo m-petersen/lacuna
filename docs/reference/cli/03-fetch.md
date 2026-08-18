@@ -27,7 +27,7 @@ The fetch command downloads, processes, and registers normative connectomes requ
 
 The `dtor985_10pct` / `dtor985_25pct` subsamples (CC0) and `hcp1065` download as ready-to-use `.tck` files and need no API key — a good starting point for structural network mapping.
 
-`lacuna fetch ntatlas` downloads the bundled PET collection (SHA-256-pinned, cached) **and** builds the normalized, ready-to-use atlas at `--output-dir` in one step. The focal lens works immediately (`lacuna run ntf ... --ntatlas-dir <dir> --lenses focal`); add the expensive per-lens products later with [`lacuna prepare ntf --output <dir> --connectome-path/--tractogram-path`](04-prepare.md#lacuna-prepare-ntf) — fetch is the network step, prepare is the compute step.
+`lacuna fetch ntatlas` downloads the bundled PET collection (SHA-256-pinned, cached) **and** builds the normalized, ready-to-use atlas at `--output-dir` in one step. The focal lens works immediately (`lacuna run ntf ... --ntatlas-dir <dir> --lenses focal`); add the expensive per-lens products later with [`lacuna prepare ntf --ntatlas-dir <dir> --func-connectome-path/--struct-connectome-path`](04-prepare.md#lacuna-prepare-ntf) — fetch is the network step, prepare is the compute step.
 
 ## Options
 
