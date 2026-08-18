@@ -442,7 +442,7 @@ def _log_target_correlations(
     x = refset_matrix[:, stage1_mask].T
     sd = x.std(axis=0)
     if np.any(sd == 0):
-        return  # _stage1_timeseries raises on this; nothing useful to report here
+        return  # the up-front constant-map check raises on this; nothing to report
     corr = np.corrcoef(((x - x.mean(axis=0)) / sd).T)
     iu = np.triu_indices(len(targets), k=1)
     strong = [
@@ -599,6 +599,20 @@ def build_functional_product(
             raise RefmapError(
                 f"Set '{refset.name}': stage-1 mask is empty (no voxel is nonzero across "
                 "all target maps within the connectome mask)."
+            )
+        # Constant maps are rejected HERE, before any connectome batch is
+        # read: the same condition raised from inside the per-subject loop
+        # (see the backstop in _stage1_timeseries) would surface an hour
+        # into a GSP1000 pass, and with only column indices instead of the
+        # set and target names a CLI user can actually act on.
+        flat = np.flatnonzero(matrix[:, mask1].std(axis=1) == 0)
+        if flat.size:
+            flat_names = ", ".join(f"'{refset.targets[i]}'" for i in flat)
+            raise RefmapError(
+                f"Set '{refset.name}': target map(s) {flat_names} are constant "
+                "over the stage-1 mask, so their spatial correlation with the "
+                "BOLD signal is undefined. This usually means a map is empty "
+                "or near-empty on the connectome's voxel grid."
             )
         _log_target_correlations(refset.name, refset.targets, matrix, mask1)
         prepared.append(
@@ -776,8 +790,11 @@ def _stream_endpoints(
     read) and bounds memory by the output rather than by the tractogram.
 
     The header's streamline count is treated as a hint, not a guarantee: a
-    truncated or mislabelled file is handled by growing/trimming to the number
-    actually read.
+    mislabelled count is handled by growing/trimming to the number actually
+    read. (A genuinely truncated file still fails loudly -- nibabel raises
+    mid-iteration on a missing end-of-file marker -- and a lying TRK header
+    is truncated at the nibabel layer itself, which trusts its binary count;
+    only TCK counts are advisory like this.)
     """
     tractogram = nib.streamlines.load(str(tractogram_path), lazy_load=True)
     header = tractogram.header
@@ -801,8 +818,8 @@ def _stream_endpoints(
     if starts is None or ends is None:
         starts = np.asarray(extra_starts, dtype=np.float64).reshape(-1, 3)
         ends = np.asarray(extra_ends, dtype=np.float64).reshape(-1, 3)
-    elif count < declared:  # header overcounted
-        starts, ends = starts[:count], ends[:count]
+    elif count < declared:  # header overcounted; copy releases the over-allocation
+        starts, ends = starts[:count].copy(), ends[:count].copy()
     elif extra_starts:
         starts = np.concatenate([starts, np.asarray(extra_starts).reshape(-1, 3)])
         ends = np.concatenate([ends, np.asarray(extra_ends).reshape(-1, 3)])

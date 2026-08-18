@@ -9,10 +9,11 @@ through up to three lenses:
 - **structural** -- mean of the prepared per-streamline endpoint values over
   the streamlines that intersect the lesion;
 - **functional** -- per connectome subject, the lesion seed timecourse
-  (shared FNM extraction) is jointly regressed on that subject's prepared
-  stage-1 reference timeseries
-  (:func:`lacuna.refmaps.scoring.score_functional_temporal`); per-subject
-  betas are aggregated across subjects into mean/t/z/p per target.
+  (shared FNM extraction) is correlated with each target's prepared stage-1
+  reference timeseries, one target at a time
+  (:func:`lacuna.refmaps.scoring.score_functional_temporal`); the
+  per-subject correlations are Fisher-z transformed and aggregated across
+  subjects into value/t/sd per target (see ``_group_stats``).
 
 Each set x lens yields one :class:`~lacuna.core.data_types.ParcelData` named
 ``fingerprint_<set>_<lens>`` with ``{target: value}`` data.
@@ -36,14 +37,11 @@ the product is validated via the streamline count recorded in the product's
 provenance.
 
 **Group statistics (functional lens).** Per target, the per-connectome-
-subject betas are summarized as their mean, a one-sample t statistic
-(``mean / (sd / sqrt(n))``, sample sd with ddof=1) and a two-sided p from the
-t distribution with ``n - 1`` degrees of freedom -- the same convention FNM
-uses for its voxelwise t/p maps. The z value is the standard-normal deviate
-matching that two-sided p (``sign(t) * norm.isf(p / 2)``); FNM itself never
-converts t to z (its "zmap" is the Fisher z of r, which has no analogue for
-betas), so this p-matched conversion is the natural extension of its t/p
-convention.
+subject correlations are Fisher-z transformed (variance stabilization --
+see ``_group_stats``) and summarized as their mean (``value``), a one-sample
+t statistic (``mean / (sd / sqrt(n))``, sample sd with ddof=1) and ``sd``.
+No p-value is reported: the statistic describes consistency across the
+normative connectome subjects, not a hypothesis test about the lesion.
 """
 
 from __future__ import annotations
@@ -846,13 +844,13 @@ class Fingerprint(BaseAnalysis):
         batch_files = list_connectome_batch_files(self.connectome_path)
         mask_info = read_mask_info(batch_files[0])
         lesion_indices = [self._lesion_voxel_indices(img, mask_info) for img in mask_imgs]
-        # Lesions with no connectome overlap score zero betas for every
+        # Lesions with no connectome overlap score zero values for every
         # subject (matching score_functional_temporal's zero-variance
         # convention) and are skipped in the extraction below.
         overlapping = [i for i, idx in enumerate(lesion_indices) if len(idx) > 0]
 
-        # betas_by_set[set][lesion] -> one beta vector per connectome subject.
-        betas_by_set: dict[str, list[list[np.ndarray]]] = {
+        # values_by_set[set][lesion] -> one value vector per connectome subject.
+        values_by_set: dict[str, list[list[np.ndarray]]] = {
             name: [[] for _ in range(n_lesions)] for name in set_names
         }
 
@@ -873,7 +871,7 @@ class Fingerprint(BaseAnalysis):
 
             for name, prod in products.items():
                 for i in range(n_lesions):
-                    betas_by_set[name][i] = [
+                    values_by_set[name][i] = [
                         np.zeros(len(prod.targets)) for _ in range(len(prod.subject_keys))
                     ]
         else:
@@ -915,11 +913,11 @@ class Fingerprint(BaseAnalysis):
                         }
                         for i in range(n_lesions):
                             if i not in seed_ts:
-                                betas_by_set[name][i].append(np.zeros(len(prod.targets)))
+                                values_by_set[name][i].append(np.zeros(len(prod.targets)))
                                 continue
-                            betas = score_functional_temporal(reference_ts, seed_ts[i][s])
-                            betas_by_set[name][i].append(
-                                np.array([betas[t] for t in prod.targets], dtype=np.float64)
+                            scored = score_functional_temporal(reference_ts, seed_ts[i][s])
+                            values_by_set[name][i].append(
+                                np.array([scored[t] for t in prod.targets], dtype=np.float64)
                             )
                     position += 1
 
@@ -929,7 +927,7 @@ class Fingerprint(BaseAnalysis):
         for i in range(n_lesions):
             per_set: dict[str, dict[str, dict[str, float]]] = {}
             for name, prod in products.items():
-                stacked = np.vstack(betas_by_set[name][i])  # (n_subjects, k)
+                stacked = np.vstack(values_by_set[name][i])  # (n_subjects, k)
                 per_set[name] = self._group_stats(prod.targets, stacked)
             stats.append(per_set)
         return stats
@@ -1044,21 +1042,11 @@ class Fingerprint(BaseAnalysis):
             "connectome_path": str(self.connectome_path),
             "refmaps_dir": str(self.refmaps_dir),
         }
-        # Stage-1 collinearity diagnostics computed at prepare time (see
-        # ``lacuna.refmaps.products._check_stage1_collinearity``). Older
-        # products built before this diagnostic existed simply lack the
-        # key -- skip gracefully rather than surfacing a partial/misleading
-        # reliability context.
-        vif = prod.metadata.get("vif")
-        if vif is not None:
-            metadata["vif"] = vif
-            metadata["max_vif"] = prod.metadata.get("max_vif")
-            metadata["condition_number"] = prod.metadata.get("condition_number")
         return ParcelData(
             name=f"fingerprint_{set_name}_functional",
             data=dict(stats["value"]),
             region_labels=list(prod.targets),
-            aggregation_method="temporal_regression",
+            aggregation_method="temporal_correlation",
             metadata=metadata,
         )
 

@@ -260,7 +260,12 @@ class TestFunctionalProduct:
             build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
 
     def test_each_target_is_correlated_independently(self, fake_connectome, tmp_path):
-        """Stage 1 must equal a naive per-frame, per-target correlation loop."""
+        """Stage 1 must equal a naive per-frame, per-target correlation loop.
+
+        Checked for EVERY subject across both batch files, so the oracle also
+        pins the cross-batch stacking order numerically (subject 3 is the
+        first subject of batch1.h5), not just via the subject_keys strings.
+        """
         rng = np.random.default_rng(11)
         n_vox = len(VOXEL_COORDS)
         a, b = rng.standard_normal(n_vox), rng.standard_normal(n_vox)
@@ -269,13 +274,47 @@ class TestFunctionalProduct:
             [refset], connectome_path=fake_connectome, output_dir=tmp_path
         )[refset.name]
 
+        bolds = []
+        for batch in ("batch0.h5", "batch1.h5"):
+            with h5py.File(fake_connectome / batch, "r") as hf:
+                bolds.extend(hf["timeseries"][:])  # each (T, n_vox)
+        assert len(bolds) == N_FAKE_SUBJECTS
+        for s, bold in enumerate(bolds):
+            expected = np.empty((bold.shape[0], 2))
+            for t in range(bold.shape[0]):
+                for j, m in enumerate((a, b)):
+                    expected[t, j] = np.corrcoef(bold[t], m)[0, 1]
+            np.testing.assert_allclose(prod.timeseries[s], expected, rtol=1e-4, atol=1e-6)
+
+    def test_more_targets_than_painted_parcels_is_legal(self, fake_connectome, tmp_path):
+        """A painted (parcel-constant) set with more targets than parcels.
+
+        Under the joint fit this design was guaranteed rank-deficient (three
+        columns spanning a two-dimensional painted space) and was rejected up
+        front. Univariate stage 1 has no design matrix, so the same set must
+        now build, and each target must still equal the naive per-frame
+        correlation oracle -- painted maps take the exact same path as
+        voxel-native ones (the old parcel fast path is gone).
+        """
+        parcel_of_voxel = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+        painted = {
+            "P1": np.where(parcel_of_voxel == 0, 1.0, 2.0),
+            "P2": np.where(parcel_of_voxel == 0, 3.0, 1.0),
+            "P3": np.where(parcel_of_voxel == 0, 2.0, 5.0),
+        }
+        refset = _make_refset("painted", painted)
+        prod = build_functional_product(
+            [refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )[refset.name]
+        assert prod.timeseries.shape == (N_FAKE_SUBJECTS, T_FAKE, 3)
+        assert np.isfinite(prod.timeseries).all()
+
         with h5py.File(fake_connectome / "batch0.h5", "r") as hf:
-            bold = hf["timeseries"][0]  # (T, n_vox), first subject
-        expected = np.empty((bold.shape[0], 2))
-        for t in range(bold.shape[0]):
-            for j, m in enumerate((a, b)):
-                expected[t, j] = np.corrcoef(bold[t], m)[0, 1]
-        np.testing.assert_allclose(prod.timeseries[0], expected, rtol=1e-4, atol=1e-6)
+            bold = hf["timeseries"][0]
+        for j, values in enumerate(painted.values()):
+            for t in range(bold.shape[0]):
+                expected = np.corrcoef(bold[t], values)[0, 1]
+                np.testing.assert_allclose(prod.timeseries[0, t, j], expected, rtol=1e-4, atol=1e-6)
 
     def test_adding_a_target_cannot_change_another_targets_timeseries(
         self, fake_connectome, tmp_path
@@ -310,18 +349,36 @@ class TestFunctionalProduct:
         )[small_refset.name]
         assert np.all(np.abs(prod.timeseries) <= 1.0 + 1e-6)
 
-    def test_constant_target_raises(self, fake_connectome, tmp_path):
-        """A map with no spatial variation has an undefined correlation."""
+    def test_constant_target_raises(self, fake_connectome, tmp_path, monkeypatch):
+        """A map with no spatial variation has an undefined correlation.
+
+        The error must be actionable and cheap: it names the set and the
+        offending target BY NAME (a CLI user cannot act on a bare column
+        index), and it fires up front, before a single connectome batch is
+        read -- an hour into a GSP1000 pass is too late to learn a map was
+        flat.
+        """
+        import lacuna.refmaps.products as products_mod
+
+        def forbidden_read(path):
+            raise AssertionError("constant-map check must run before any batch read")
+
+        monkeypatch.setattr(products_mod, "read_batch_timeseries", forbidden_read)
+
         rng = np.random.default_rng(13)
         refset = _make_refset(
             "flat",
             {
-                "A": rng.standard_normal(len(VOXEL_COORDS)),
-                "B": np.full(len(VOXEL_COORDS), 2.0),
+                "GOODTGT": rng.standard_normal(len(VOXEL_COORDS)),
+                "FLATTGT": np.full(len(VOXEL_COORDS), 2.0),
             },
         )
-        with pytest.raises(RefmapError, match="constant over the stage-1 mask"):
+        with pytest.raises(RefmapError, match="constant") as excinfo:
             build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+        message = str(excinfo.value)
+        assert "flat" in message  # the set
+        assert "FLATTGT" in message  # the offending target, by name
+        assert "GOODTGT" not in message  # not the healthy one
 
     def test_no_collinearity_diagnostics_in_metadata(self, fake_connectome, small_refset, tmp_path):
         """VIF/condition number described a joint fit that no longer exists."""
@@ -343,6 +400,23 @@ class TestFunctionalProduct:
             build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
         assert "target pair(s) with |r| >=" in caplog.text
         assert "A vs B" in caplog.text
+
+    def test_uncorrelated_targets_are_not_reported(self, fake_connectome, tmp_path, caplog):
+        """The pair report must stay silent below its threshold."""
+        rng = np.random.default_rng(15)
+        n_vox = len(VOXEL_COORDS)
+        a = rng.standard_normal(n_vox)
+        b = rng.standard_normal(n_vox)
+        # Orthogonalize b to a after centering, so their Pearson r is exactly
+        # 0 by construction -- with only 8 voxels a random pair can approach
+        # the 0.7 report threshold by chance.
+        a_c = a - a.mean()
+        b_c = b - b.mean()
+        b_orth = b_c - (b_c @ a_c) / (a_c @ a_c) * a_c + b.mean()
+        refset = _make_refset("indep", {"A": a, "B": b_orth})
+        with caplog.at_level(logging.INFO, logger="lacuna.refmaps.products"):
+            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+        assert "target pair(s) with |r| >=" not in caplog.text
 
     def test_subject_keys_match_shared_helper(self, fake_connectome, small_refset, tmp_path):
         build_functional_product(
@@ -657,3 +731,32 @@ class TestStreamEndpoints:
         assert n == N_FAKE_STREAMLINES
         assert starts.shape == (N_FAKE_STREAMLINES, 3)
         np.testing.assert_array_equal(starts, self._eager(tiny_tck)[0])
+
+    @pytest.mark.parametrize(
+        "declared",
+        [
+            N_FAKE_STREAMLINES + 1,  # off-by-one overcount
+            N_FAKE_STREAMLINES * 3,  # gross overcount
+            N_FAKE_STREAMLINES - 1,  # off-by-one undercount (grow by 1)
+        ],
+    )
+    def test_header_overcount_and_undercount_are_corrected(self, tiny_tck, monkeypatch, declared):
+        """Both lying directions: the overcount path trims the preallocated
+        block, the undercount path grows it -- either way the result must be
+        byte-identical to the eager read."""
+        import nibabel as nib_mod
+
+        real_load = nib_mod.streamlines.load
+
+        def lying_load(path, **kwargs):
+            tractogram = real_load(path, **kwargs)
+            tractogram.header["count"] = declared
+            return tractogram
+
+        monkeypatch.setattr(nib_mod.streamlines, "load", lying_load)
+        starts, ends, n = _stream_endpoints(tiny_tck)
+        e_starts, e_ends, e_n = self._eager(tiny_tck)
+        assert n == e_n == N_FAKE_STREAMLINES
+        assert starts.shape == ends.shape == (N_FAKE_STREAMLINES, 3)
+        np.testing.assert_array_equal(starts, e_starts)
+        np.testing.assert_array_equal(ends, e_ends)

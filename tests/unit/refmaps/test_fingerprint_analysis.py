@@ -515,7 +515,7 @@ def planted_connectome(tmp_path):
     BOLD_i = a_ts_i x mapA + b_ts_i x mapB + noise. mapA is strong on the
     lesion voxels and weak elsewhere; mapB the reverse. A lesion over the
     mapA-strong voxels therefore has a seed timecourse dominated by a_ts,
-    and the functional lens must assign target A a much larger beta than B.
+    and the functional lens must assign target A a larger value than B.
     """
     rng = np.random.default_rng(42)
     n_vox = len(VOXEL_COORDS)
@@ -570,16 +570,48 @@ class TestFunctionalLens:
         assert meta["n_subjects"] == N_SUBJECTS
         for key in ("t", "sd"):
             assert set(meta[key]) == {"A", "B"}
-        # Strong planted effect: large positive t/z, small p for A.
+        # Strong, consistent planted effect across connectome subjects.
         assert meta["t"]["A"] > 5
-        assert meta["t"]["A"] > 3
         # sd is the directly interpretable spread; it is redundant with
         # value and t by construction (sd = value * sqrt(n) / t).
         assert meta["sd"]["A"] > 0
-        # value == mean beta across connectome subjects
+        # value == mean Fisher z across connectome subjects
         assert parcel.data["A"] == pytest.approx(meta["value"]["A"])
 
-    def test_missing_vif_in_older_product_skipped_gracefully(self, tmp_path, planted_connectome):
+    def test_single_target_set_yields_identical_value(self, tmp_path, planted_connectome):
+        """The defining univariate property, asserted at the analysis level.
+
+        Running the full Fingerprint pipeline with {A, B} and with {A} alone
+        must give target A the exact same value: no other target enters A's
+        computation at either stage. Any joint variant fails this regardless
+        of coefficient range (`val_a > val_b` alone can be satisfied, or
+        fail only by clip-saturation accident, under a joint fit).
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        conn_dir, refset = planted_connectome
+        map_a = np.asarray(refset.get_map("A").dataobj)[tuple(np.array(VOXEL_COORDS).T)]
+
+        values = {}
+        for label, targets in (("pair", None), ("solo", {"A": map_a})):
+            root = tmp_path / f"refmaps_{label}"
+            rset = refset if targets is None else _make_refset("planted", targets)
+            save_set(rset, root / "sets" / rset.name)
+            build_functional_product([rset], connectome_path=conn_dir, output_dir=root)
+            analysis = Fingerprint(
+                refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir
+            )
+            result = analysis.run(_lesion_subject())
+            values[label] = result.results["Fingerprint"]["fingerprint_planted_functional"].data[
+                "A"
+            ]
+
+        assert values["pair"] == values["solo"]
+
+    def test_vif_style_product_metadata_is_never_surfaced(self, tmp_path, planted_connectome):
+        """Collinearity diagnostics were deleted with the joint fit; even a
+        product file carrying such keys (there is no supported way to build
+        one) must not have them forwarded into the result metadata."""
         import json
 
         import h5py
@@ -591,13 +623,10 @@ class TestFunctionalLens:
         save_set(refset, root / "sets" / refset.name)
         build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
 
-        # Simulate a product built before this diagnostic existed: strip
-        # the vif/max_vif/condition_number keys from the persisted metadata.
         product_path = root / "sets" / refset.name / "functional_timeseries.h5"
         with h5py.File(product_path, "r+") as hf:
             metadata = json.loads(hf.attrs["metadata"])
-            for key in ("vif", "max_vif", "condition_number"):
-                metadata.pop(key, None)
+            metadata.update({"vif": {"A": 3.0, "B": 3.0}, "max_vif": 3.0, "condition_number": 9.0})
             del hf.attrs["metadata"]
             hf.attrs["metadata"] = json.dumps(metadata)
 
@@ -605,9 +634,8 @@ class TestFunctionalLens:
         result = analysis.run(_lesion_subject())
         parcel = result.results["Fingerprint"]["fingerprint_planted_functional"]
 
-        assert "vif" not in parcel.metadata
-        assert "max_vif" not in parcel.metadata
-        assert "condition_number" not in parcel.metadata
+        for gone in ("vif", "max_vif", "condition_number"):
+            assert gone not in parcel.metadata
         # The rest of the functional metadata is unaffected.
         assert parcel.metadata["lens"] == "functional"
         assert parcel.metadata["n_subjects"] == N_SUBJECTS
@@ -715,7 +743,7 @@ def _reference_functional_stats(refmaps_dir, conn_dir, set_name, mask_img):
     batch_files = list_connectome_batch_files(conn_dir)
     lesion_idx = analysis._lesion_voxel_indices(mask_img, read_mask_info(batch_files[0]))
 
-    betas = []
+    values = []
     position = 0
     for batch_file in batch_files:
         with h5py.File(batch_file, "r") as hf:
@@ -726,10 +754,10 @@ def _reference_functional_stats(refmaps_dir, conn_dir, set_name, mask_img):
                 target: prod.timeseries[position, :, j] for j, target in enumerate(prod.targets)
             }
             fitted = score_functional_temporal(reference_ts, seed_ts[i])
-            betas.append(np.array([fitted[t] for t in prod.targets], dtype=np.float64))
+            values.append(np.array([fitted[t] for t in prod.targets], dtype=np.float64))
             position += 1
 
-    return Fingerprint._group_stats(prod.targets, np.vstack(betas))
+    return Fingerprint._group_stats(prod.targets, np.vstack(values))
 
 
 class TestCohortFunctionalLens:
@@ -771,10 +799,10 @@ class TestCohortFunctionalLens:
             assert parcel.metadata["n_subjects"] == expected["n_subjects"]
 
         # Different lesions must not collapse onto one another.
-        betas = [
+        values = [
             r.results["Fingerprint"]["fingerprint_planted_functional"].data["A"] for r in cohort
         ]
-        assert len(set(betas)) == len(betas)
+        assert len(set(values)) == len(values)
 
     def test_cohort_matches_single_subject_run(self, tmp_path, planted_connectome):
         from lacuna.analysis.fingerprint import Fingerprint
