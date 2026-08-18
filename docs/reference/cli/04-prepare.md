@@ -81,14 +81,14 @@ via `--ntatlas-dir`.
 
 | Argument | Description |
 |----------|-------------|
-| `--reference-maps SOURCE` | The atlas source: a bundled collection name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). **Optional when `--ntatlas-dir` already holds a prepared atlas** (e.g. from [`lacuna fetch ntatlas`](03-fetch.md)) — the invocation then just adds products to it. The atlas name (bundled name / directory basename / table stem, or `--set-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
+| `--reference-maps SOURCE` | The atlas source: a bundled collection name (e.g. `nt`), a directory of NIfTI maps, or a ROI-table `*.tsv` (requires `--parcellation`). **Optional when `--ntatlas-dir` already holds a prepared atlas** (e.g. from [`lacuna fetch ntatlas`](03-fetch.md)) — the invocation then just adds products to it. The atlas name (bundled name / directory basename / table stem, or `--atlas-name` if given) becomes the `refmap-<name>` entity in `lacuna run ntf` output filenames and must be a plain alphanumeric slug. |
 | `--ntatlas-dir DIR` | The atlas directory — the same one `lacuna run ntf` consumes. Written flat: provenance, target maps, products, and network maps at the top level. Created when building from `--reference-maps`; must already be a prepared atlas when only adding products. |
 
 ### Optional inputs
 
 | Option | Description |
 |--------|-------------|
-| `--set-name NAME` | Explicit name for the atlas. Overrides the default name — required when that default isn't a plain alphanumeric slug. |
+| `--atlas-name NAME` | Explicit name for the atlas built from `--reference-maps` (build mode only). Overrides the default name — required when that default isn't a plain alphanumeric slug. |
 | `--func-connectome-path PATH` | Whole-brain functional connectome (voxelwise HDF5 file or directory, from `lacuna fetch gsp1000`). When given, builds the stage-1 reference timeseries product. |
 | `--struct-connectome-path PATH` | Structural connectome tractogram (`.tck`, from `lacuna fetch dtor985`). When given, builds the per-streamline endpoint-value product. |
 

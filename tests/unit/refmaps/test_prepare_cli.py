@@ -104,7 +104,7 @@ def table_source(tmp_path):
 def _args(**overrides) -> Namespace:
     defaults = {
         "reference_maps": None,
-        "set_name": None,
+        "atlas_name": None,
         "ntatlas_dir": None,
         "func_connectome_path": None,
         "struct_connectome_path": None,
@@ -197,7 +197,7 @@ class TestParser:
         assert args.overwrite is True
         assert args.verbose_count == 1
 
-    def test_set_name_is_single_valued(self, tmp_path):
+    def test_atlas_name_is_single_valued(self, tmp_path):
         parser = build_parser()
         args = parser.parse_args(
             [
@@ -205,13 +205,13 @@ class TestParser:
                 "ntf",
                 "--reference-maps",
                 "nt",
-                "--set-name",
+                "--atlas-name",
                 "ntset",
                 "--ntatlas-dir",
                 str(tmp_path / "out"),
             ]
         )
-        assert args.set_name == "ntset"
+        assert args.atlas_name == "ntset"
 
 
 # ---------------------------------------------------------------------------
@@ -467,7 +467,7 @@ class TestSetNameValidation:
         assert rc == 1
         err = capsys.readouterr().err
         assert "my_pet_maps" in err
-        assert "--set-name" in err
+        assert "--atlas-name" in err
         assert not (out / PROVENANCE_FILENAME).exists()
 
     def test_set_name_override_allows_underscorey_source(self, underscorey_dir_source, tmp_path):
@@ -475,7 +475,7 @@ class TestSetNameValidation:
         rc = run_prepare_fingerprint_cli(
             _args(
                 reference_maps=str(underscorey_dir_source),
-                set_name="petmaps",
+                atlas_name="petmaps",
                 ntatlas_dir=out,
             )
         )
@@ -488,7 +488,7 @@ class TestSetNameValidation:
         rc = run_prepare_fingerprint_cli(
             _args(
                 reference_maps=str(dir_source),
-                set_name="not_a_slug",
+                atlas_name="not_a_slug",
                 ntatlas_dir=out,
             )
         )
@@ -794,6 +794,22 @@ class TestPrepareProductsOnly:
         )
         assert rc == 0
         assert recorded == [dir_source.name]
+
+    def test_build_only_flags_without_source_error(self, dir_source, tmp_path, capsys):
+        """--atlas-name/--parcellation/--space only mean something when
+        building an atlas from --reference-maps; silently ignoring them in
+        products-only mode would hide a user mistake."""
+        out = tmp_path / "atlas"
+        rc = run_prepare_fingerprint_cli(_args(reference_maps=str(dir_source), ntatlas_dir=out))
+        assert rc == 0
+
+        rc = run_prepare_fingerprint_cli(
+            _args(reference_maps=None, ntatlas_dir=out, atlas_name="other")
+        )
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "--atlas-name" in err
+        assert "--reference-maps" in err
 
     def test_no_source_and_no_atlas_is_an_actionable_error(self, tmp_path, capsys):
         out = tmp_path / "nothing_here"

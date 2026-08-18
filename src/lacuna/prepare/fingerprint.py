@@ -110,7 +110,7 @@ def _validate_set_name(name: str, source: str) -> None:
             "is not a valid BIDS entity value: only letters and digits are "
             "allowed (no '_', '-', '.', or other punctuation), because it "
             "becomes the 'refmap-<name>' entity in 'lacuna run ntf' output "
-            "filenames. Pass an explicit --set-name <NAME> to override the "
+            "filenames. Pass an explicit --atlas-name <NAME> to override the "
             "name derived from the source, or rename the source directory/"
             "table so its default name is already a plain slug."
         )
@@ -350,7 +350,24 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
         if not source:
             # Products-only mode: --ntatlas-dir must already be a prepared atlas
             # (e.g. from `lacuna fetch ntatlas`); this invocation just adds
-            # the expensive per-lens products to it.
+            # the expensive per-lens products to it. Build-mode flags are
+            # rejected rather than silently ignored.
+            ignored = [
+                flag
+                for flag, value in (
+                    ("--atlas-name", getattr(args, "atlas_name", None)),
+                    ("--parcellation", getattr(args, "parcellation", None)),
+                    ("--space", getattr(args, "space", None)),
+                )
+                if value
+            ]
+            if ignored:
+                raise RefmapError(
+                    f"{', '.join(ignored)} only apply when building an atlas "
+                    "from --reference-maps; without a source, --ntatlas-dir "
+                    "must point at an existing atlas and these flags have "
+                    "nothing to act on."
+                )
             if not (output_dir / PROVENANCE_FILENAME).exists():
                 raise RefmapError(
                     f"{output_dir} is not a prepared atlas (no provenance.json) "
@@ -364,7 +381,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
             _warn_on_normalize_mismatch(refset.name, output_dir, refset, normalize)
         else:
             kind = _classify_source(source)
-            name = getattr(args, "set_name", None) or _default_name(source, kind)
+            name = getattr(args, "atlas_name", None) or _default_name(source, kind)
             _validate_set_name(name, source)
 
             parcellation_spec = getattr(args, "parcellation", None)

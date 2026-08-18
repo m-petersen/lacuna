@@ -1128,21 +1128,21 @@ def _add_prepare_ntf_args(p) -> None:
             "The atlas source: a bundled collection name (e.g. 'nt'), a "
             "directory of NIfTI maps, or a ROI-table *.tsv (requires "
             "--parcellation). The atlas name (bundled name / directory "
-            "basename / table stem, or --set-name if given) becomes the "
+            "basename / table stem, or --atlas-name if given) becomes the "
             "'refmap-<name>' entity in 'lacuna run ntf' output filenames and "
             "must be a plain alphanumeric slug (no '_', '-', '.'); use "
-            "--set-name to override a source whose default name isn't."
+            "--atlas-name to override a source whose default name isn't."
         ),
     )
     g_io.add_argument(
-        "--set-name",
-        dest="set_name",
+        "--atlas-name",
+        dest="atlas_name",
         metavar="NAME",
         help=(
-            "Explicit name for the atlas built from --reference-maps. "
-            "Overrides the default name (bundled name / directory basename / "
-            "table stem) -- required when that default is not a plain "
-            "alphanumeric slug."
+            "Explicit name for the atlas built from --reference-maps "
+            "(build mode only). Overrides the default name (bundled name / "
+            "directory basename / table stem) -- required when that default "
+            "is not a plain alphanumeric slug."
         ),
     )
     g_io.add_argument(

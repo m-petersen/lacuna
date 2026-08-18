@@ -160,7 +160,7 @@ class TestNtfPassesReportProgress:
                 str(maps_dir),
                 "--ntatlas-dir",
                 str(tmp_path / "refmaps"),
-                "--set-name",
+                "--atlas-name",
                 "maps",
             ]
         )
