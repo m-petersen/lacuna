@@ -19,13 +19,22 @@ way:
   every record through ``tqdm.write`` so the bar is torn down and redrawn
   around it. Callers get that for free -- there is nothing extra to remember
   at the call site.
+- **Off-TTY is not silent.** The pass that most needs progress reporting is
+  the hour-long one running under ``nohup``/redirect, which by the first rule
+  can never show a bar. There :func:`progress_bar` emits a periodic log line
+  instead (item count, description, elapsed), rate-limited to one per
+  ``log_interval`` seconds so short loops stay quiet.
 """
 
 from __future__ import annotations
 
+import logging
 import sys
+import time
 from collections.abc import Iterable, Iterator
 from typing import TypeVar
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -48,6 +57,7 @@ def progress_bar(
     total: int | None = None,
     enabled: bool = True,
     leave: bool = True,
+    log_interval: float = 60.0,
 ) -> Iterator[T]:
     """Iterate *iterable* behind a ``tqdm`` bar, disabled outside a TTY.
 
@@ -62,9 +72,13 @@ def progress_bar(
     total : int, optional
         Item count when *iterable* has no ``__len__``.
     enabled : bool, default True
-        Caller-side switch; see :func:`progress_enabled`.
+        Caller-side switch; see :func:`progress_enabled`. When False,
+        nothing is reported anywhere -- no bar, no log fallback.
     leave : bool, default True
         Keep the finished bar on screen. Pass False for inner/nested bars.
+    log_interval : float, default 60.0
+        Off-TTY fallback cadence: at most one progress log line per this
+        many seconds (see the module docstring).
 
     Yields
     ------
@@ -75,6 +89,14 @@ def progress_bar(
     from tqdm.contrib.logging import logging_redirect_tqdm
 
     disable = not progress_enabled(enabled)
+    if disable:
+        if enabled:
+            yield from _logged_iter(
+                iterable, desc=desc, unit=unit, total=total, log_interval=log_interval
+            )
+        else:
+            yield from iterable
+        return
     bar = tqdm(
         iterable,
         desc=desc,
@@ -82,13 +104,49 @@ def progress_bar(
         total=total,
         leave=leave,
         file=sys.stderr,
-        disable=disable,
+        disable=False,
     )
-    if disable:
-        yield from bar
-        return
     with logging_redirect_tqdm():
         yield from bar
+
+
+def _logged_iter(
+    iterable: Iterable[T],
+    *,
+    desc: str,
+    unit: str,
+    total: int | None,
+    log_interval: float,
+) -> Iterator[T]:
+    """Off-TTY fallback for :func:`progress_bar`: periodic log lines.
+
+    Emits at most one INFO record per *log_interval* seconds, after the
+    item that crossed the interval -- so a loop faster than the interval
+    logs nothing, and a slow pass reports at a bounded rate however slow
+    its items are.
+    """
+    if total is None:
+        try:
+            total = len(iterable)  # type: ignore[arg-type]
+        except TypeError:
+            pass
+    of_total = f"/{total}" if total is not None else ""
+
+    started = time.monotonic()
+    last_logged = started
+    for count, item in enumerate(iterable, start=1):
+        yield item
+        now = time.monotonic()
+        if now - last_logged >= log_interval:
+            last_logged = now
+            logger.info(
+                "%s: %d%s %s(s) done (%s elapsed)",
+                desc,
+                count,
+                of_total,
+                unit,
+                format_duration(now - started),
+            )
 
 
 def format_duration(seconds: float) -> str:
