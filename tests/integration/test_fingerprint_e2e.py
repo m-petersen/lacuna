@@ -254,6 +254,8 @@ def ntf_pipeline(tmp_path_factory):
             "focal",
             "structural",
             "functional",
+            "--structural-score",
+            "both",
         ]
     )
     assert result == 0, "lacuna run ntf failed"
@@ -263,7 +265,7 @@ def ntf_pipeline(tmp_path_factory):
 
 def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:
     # functional carries its method desc; structural carries its aggregate
-    # (default --structural-score both -> desc-mean is the mean file, with a
+    # (--structural-score both in this pipeline -> desc-mean is the mean file, with a
     # desc-share sibling checked separately below).
     suffix = {"functional": "_desc-temporal", "structural": "_desc-mean"}.get(lens, "")
     return (

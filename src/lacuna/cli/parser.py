@@ -866,17 +866,32 @@ def _build_ntf_parser(subparsers) -> None:
     )
     g_ntf.add_argument(
         "--structural-score",
-        choices=["both", "mean", "share"],
-        default="both",
+        choices=["mean", "share", "both"],
+        default="mean",
         help=(
             "Which structural aggregates to emit. 'mean': per-streamline mean "
             "weight over the interrupted streamlines (size-independent -- what "
             "kind of streamlines were cut). 'share': disconnected-weight share, "
             "the fraction of the tractogram's total weight for the target "
             "carried by the interrupted streamlines (size-coupled -- how much "
-            "of the target's connectivity was cut). 'both' (default) writes "
-            "one desc-mean and one desc-share fingerprint file; each also "
-            "carries both aggregates as TSV columns."
+            "of the target's connectivity was cut). 'both' writes one "
+            "desc-mean and one desc-share fingerprint file. Default: mean; "
+            "every file carries both aggregates as TSV columns."
+        ),
+    )
+    g_ntf.add_argument(
+        "--functional-score",
+        choices=["temporal", "spatial", "both"],
+        default="temporal",
+        help=(
+            "How the functional lens scores the lesion. 'temporal' (default): "
+            "correlate the lesion's seed timecourse with each target's stage-1 "
+            "reference timeseries per connectome subject (needs "
+            "--func-connectome-path). 'spatial': read the prepared per-target "
+            "functional network maps under the lesion (mean of in-lesion "
+            "values; sum of positive values rides along as a sumpos column) "
+            "-- no connectome needed at run time. 'both' emits one "
+            "fingerprint per method (desc-temporal / desc-spatial)."
         ),
     )
     g_ntf.add_argument(

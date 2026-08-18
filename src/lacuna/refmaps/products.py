@@ -619,15 +619,35 @@ def iter_connectome_subject_keys(connectome_path: str | Path) -> Iterator[str]:
 def read_batch_timeseries(path: Path) -> np.ndarray:
     """Read the ``timeseries`` dataset of one connectome batch file.
 
-    The single I/O choke point for connectome batch reads, shared by the
-    prepare-time product build and by the run-time functional fingerprint
-    lens. Both are expected to read each batch file exactly once per pass
-    regardless of how many reference-map sets (or lesions) they process, and
-    routing every read through here lets tests assert that by monkeypatching
-    one function.
+    The single I/O choke point for whole-batch connectome reads (the
+    prepare-time product build). Each batch file is expected to be read
+    exactly once per pass regardless of how many reference-map sets are
+    processed, and routing every read through here lets tests assert that
+    by monkeypatching one function. The run-time functional lens must NOT
+    use this — a full gsp1000 chunk is ~5.5 GB in RAM; it streams via
+    :func:`iter_batch_subject_timeseries` instead.
     """
     with h5py.File(path, "r") as hf:
         return hf["timeseries"][:]
+
+
+def iter_batch_subject_timeseries(path: Path):
+    """Yield ``(n_subjects, subject_timeseries)`` per subject of one batch file.
+
+    Streaming counterpart of :func:`read_batch_timeseries` for the run-time
+    functional fingerprint lens: batch files are chunked one subject per
+    HDF5 chunk, so per-subject slices read sequentially at full speed while
+    peak memory stays at one ``(n_timepoints, n_voxels)`` slice (~110 MB for
+    gsp1000) instead of the whole batch (~5.5 GB). Yields tuples of the
+    batch's subject count (constant per file, available before the first
+    full slice is needed) and the subject's ``(n_timepoints, n_voxels)``
+    array, in subject order.
+    """
+    with h5py.File(path, "r") as hf:
+        dset = hf["timeseries"]
+        n_subjects = int(dset.shape[0])
+        for s in range(n_subjects):
+            yield n_subjects, dset[s]
 
 
 # ----------------------------------------------------------------------
