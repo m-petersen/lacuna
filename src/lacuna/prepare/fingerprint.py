@@ -144,7 +144,6 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                 f"lacuna fetch ntatlas --output-dir {output_dir}"
             )
         refset = load_set(output_dir)
-        print(f"[prepare ntf] using atlas '{refset.name}' at {output_dir}.")
 
         connectome_path = getattr(args, "func_connectome_path", None)
         tractogram_path = getattr(args, "struct_connectome_path", None)
