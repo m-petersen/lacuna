@@ -215,9 +215,12 @@ lacuna run snm /bids /output \
 ## `lacuna run ntf` — Neurotransmitter Fingerprinting
 
 Relates a lesion to the reference-map set prepared under `--refmaps-dir` through up to
-three lenses: focal overlap, structural streamline endpoints, and functional temporal
-regression against a normative connectome. The set and its per-lens products must be
-prepared first with [`lacuna prepare ntf`](04-prepare.md#lacuna-prepare-ntf).
+three lenses: focal overlap, structural streamline endpoint-product weights, and
+per-target temporal correlation against a normative connectome. Every target is scored
+independently at every stage — no joint fit anywhere — following the univariate
+recommendation of Lawn et al. (2026, bioRxiv 10.64898/2026.06.10.731385). The set and
+its per-lens products must be prepared first with
+[`lacuna prepare ntf`](04-prepare.md#lacuna-prepare-ntf).
 
 !!! note "One set per `--refmaps-dir`"
     This command is the neurotransmitter target and exposes no set selection: it scores
@@ -228,12 +231,14 @@ prepared first with [`lacuna prepare ntf`](04-prepare.md#lacuna-prepare-ntf).
 
 !!! warning "Cross-lens magnitude is not comparable"
     The three lenses agree on fingerprint *shape* (which targets rank high/low for a
-    given lesion) but their *magnitudes* are not comparable — the structural lens
-    shrinks as streamline count grows while the functional lens grows with seed SNR, so
-    the two are anti-correlated across lesions (rho -0.36 to -0.56). Standardize each
-    lens's fingerprint within lesion before combining lenses in downstream models. See
+    given lesion) but their *magnitudes* are not comparable: each lens's scale is set
+    by a different mechanism (in-lesion map values; per-streamline weights z-scored
+    across the tractogram; Fisher-z correlations across connectome subjects).
+    Standardize each lens's fingerprint within lesion before combining lenses in
+    downstream models. See
     [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#5-how-the-three-lenses-relate-and-the-magnitude-incomparability-warning)
-    for the numbers behind this.
+    for measurements of how the lenses relate (note those numbers were taken under the
+    earlier joint-fit/endpoint-mean pipeline).
 
 ### Fingerprint options
 

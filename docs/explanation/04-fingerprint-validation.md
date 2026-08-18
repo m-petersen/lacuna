@@ -12,10 +12,22 @@ outputs be combined?
 
 These aren't hypothetical concerns — the `Fingerprint` class docstring, the
 `_MIN_RELIABLE_STREAMLINES` threshold, and the `lacuna run ntf --help` text all state
-concrete numbers (VIF thresholds, correlation values, a minimum streamline count) that
-came from five validation experiments run against real data on branch `013-fingerprint`.
-This page is the provenance for those numbers: what was measured, what it means
-practically, and — for one of the five — a correction to an earlier, wrong conclusion.
+concrete numbers (correlation values, a minimum streamline count) that came from five
+validation experiments run against real data on branch `013-fingerprint`. This page is
+the provenance for those numbers: what was measured, what it means practically, and —
+where later evidence reversed a conclusion — the correction.
+
+!!! note "The pipeline these experiments ran against"
+    The experiments below were run when the functional lens **jointly regressed** all
+    of a set's reference maps at once and the structural lens averaged the two
+    **normalized endpoint values** per streamline. Both designs have since changed:
+    the functional lens is now fully **univariate** (each target correlated on its
+    own, at both stages — see §1 for why), and the structural lens now uses
+    Koch-style **endpoint-product weights** (the product of the two raw endpoint
+    densities, z-scored across the tractogram). Findings that concern the reference
+    data itself (map collinearity, normalization domains, ROI-vs-voxel fidelity)
+    are unaffected by that switch; findings that characterize a specific estimator
+    are flagged in place.
 
 The raw output of each experiment (tables, per-lesion breakdowns, verbatim `RESULTS.md`)
 is preserved in [`validation-data/`](validation-data/README.md) next to this page — see
@@ -33,13 +45,43 @@ Unless stated otherwise, every experiment below shares:
 | Structural tractogram | A 10% subsample of dTOR-985 (1,182,000 streamlines) |
 | Reference maps | The bundled 22-target NT PET collection (NiSpace-data), `MNI152NLin6Asym`, 2 mm |
 
-## 1. Joint vs. marginal regression — and why the functional lens always fits jointly
+## 1. Joint vs. marginal regression — measured, then reversed
 
-The functional lens regresses the lesion's seed timecourse **jointly** on all of a
-set's reference timeseries at once (`score_functional_temporal`), never one reference
-map at a time. The concern with fitting jointly is the flip side of collinearity: if two
-reference maps are highly correlated, does the joint fit correctly credit the one that
-actually carries the signal, or does it — or a naive alternative — get confused?
+!!! warning "This section's conclusion was reversed"
+    The experiment below is kept as a faithful record, but its practical conclusion
+    ("always fit jointly") no longer describes lacuna. The functional lens is now
+    fully **univariate**: each target is scored on its own at both stages
+    (`_stage1_timeseries` correlates each BOLD frame with one map at a time;
+    `score_functional_temporal` correlates the lesion seed with one target
+    timeseries at a time). The reversal follows Lawn, Nakuci, Williams, Turkheimer &
+    Mehta (2026, bioRxiv `10.64898/2026.06.10.731385`) — the original REACT authors'
+    own re-evaluation — who measured the cost of multivariate partialling across
+    spatially overlapping PET maps on real data and found it degraded reliability
+    and, in an LSD dataset, attenuated a known pharmacological effect below
+    detection. Their recommendation, and lacuna's behaviour, is univariate modelling
+    by default; they further note the problem "cannot be resolved by restricting the
+    receptor set."
+
+    What reconciles the two results: the synthetic experiment below shows the joint
+    fit's *selectivity* is real **when the model is correctly specified and the noise
+    is well behaved**. Lawn et al. show that on real BOLD, the price of that
+    partialling (variance inflation of unstable coefficients between near-collinear
+    maps) is paid in reliability, and it cannot be diagnosed away. The univariate
+    value is an *upper bound* — all variance co-distributed with the target,
+    including what it shares with overlapping systems — so, in their words:
+    *"Receptor selectivity cannot therefore be established at the subject level and
+    must emerge from the pattern of results across systems at the group level."*
+    `lacuna prepare ntf` accordingly reports strongly correlated target pairs at
+    prepare time (interpretive, not a model diagnostic), and the marginal-fit rows
+    in the table below are a fair picture of how a univariate fingerprint loads
+    collinear partners together.
+
+The original question: the functional lens used to regress the lesion's seed
+timecourse **jointly** on all of a set's reference timeseries at once, never one
+reference map at a time. The concern with fitting jointly is the flip side of
+collinearity: if two reference maps are highly correlated, does the joint fit
+correctly credit the one that actually carries the signal, or does it — or a naive
+alternative — get confused?
 
 **Setup.** A synthetic signal (`y = z(D23) + noise`, SNR≈1, spatially autocorrelated
 noise at 6mm FWHM — realistic for BOLD residuals) was planted in target `D23`, D23's
@@ -74,21 +116,31 @@ What rescues the pipeline's actual estimator is that it never uses a within-data
 it fits one point-estimate beta per connectome subject and only computes a t-statistic
 across ~100+ subjects afterward, which is a much better-behaved standard error.
 
-**Practical guidance.** Trust the functional lens's joint-fit betas as the default —
-across-subject group statistics are the reason collinearity in the reference set does
-not translate into false positives the way a naive single-dataset regression would.
-This is also why the functional lens's design *always* fits every target jointly rather
-than offering a per-target marginal mode.
+**Practical guidance (current pipeline).** Read a univariate fingerprint as a
+*profile*, not as per-target claims: strongly correlated maps (the pair report at
+prepare time names them) will load together, by construction. Selectivity is a
+group-level, cross-system inference. The group aggregation itself remains the
+across-connectome-subject form validated above: one value per connectome subject,
+summarized afterwards (now as Fisher-z mean/t/sd rather than beta/t/p — no
+within-dataset standard error is ever used).
 
-## 2. Collinearity in the bundled NT set, and how to read the VIF diagnostics
+## 2. Collinearity in the bundled NT set
 
-Fitting jointly only works as advertised if the design is reasonably well-conditioned.
-`lacuna` computes per-target Variance Inflation Factors (VIF) and a condition number at
-prepare time (`_check_stage1_collinearity`) and stores them on the functional product's
-metadata (`vif`, `max_vif`, `condition_number`), surfaced on the fingerprint result.
-**The per-target VIF is the primary diagnostic**; the condition number is a companion
-signal, and — see "Reading the diagnostic" below — it is the condition number of the
-design's *correlation* matrix, not of `XᵀX`.
+!!! note "The VIF/condition-number machinery described here has been removed"
+    With every target modelled independently, nothing is inverted: there is no
+    design matrix to condition and no coefficient whose variance can be inflated,
+    so VIF and condition number no longer describe anything the pipeline does. They
+    were deleted along with the joint fit. What replaced them is an **interpretive**
+    report at prepare time: `lacuna prepare ntf` logs every target pair whose
+    spatial correlation over the stage-1 mask exceeds |r| = 0.7, as a reading aid —
+    those targets' fingerprint entries will co-vary, and a single one of them should
+    not be read as evidence about that target specifically. The measurements below
+    remain valid as a description of the bundled set's *geometry*, which is exactly
+    what the pair report surfaces.
+
+The bundled set's collinearity was measured while the joint fit existed, with
+per-target Variance Inflation Factors (VIF) and the correlation-matrix condition
+number of the stage-1 design:
 
 **Setup.** The bundled 22-target set, z-scored, regressed on the pipeline's actual
 stage-1 design (the intersection of all 22 maps' nonzero support — 96,961 of 902,629
@@ -107,51 +159,33 @@ The worst pairwise correlations cluster in the dopamine system (`D23`–`FDOPA` 
 `D1`–`FDOPA` r=0.916, `D1`–`D23` r=0.894) and in a few cross-system pairs driven by
 shared coarse spatial gradients rather than shared biology (`FDOPA`–`VAChT` r=0.898).
 
-**Reading the diagnostic.** A high VIF does not mean the joint fit is wrong — §1 shows
-group-level joint regression still correctly isolates the true target even at r=0.95
-collinearity. It means that if a target *with* high VIF (`D23`, `FDOPA`, `D1`, `VAChT`,
-`M1`, `5HT2a` — the six with VIF > 10) comes back with a significant beta, that
-attribution is comparatively fragile: which of two nearly-collinear maps "wins" can
-depend on the exact residual structure of a given dataset, so it is worth checking the
-correlated neighbors (via the full matrix in
-[`validation-data/correlation_matrix.tsv`](validation-data/correlation_matrix.tsv), or
-the reported VIF itself) before treating a single map as the specific pharmacological
-story. This matters most for the dopamine and acetylcholine clusters, where several
-targets share VIF > 10.
+**Reading the numbers today.** The dopamine cluster (`D23`, `FDOPA`, `D1`) and a few
+cross-system pairs share most of their spatial structure — under a univariate model
+their fingerprint entries will move together, which the prepare-time pair report
+states directly (the full matrix is in
+[`validation-data/correlation_matrix.tsv`](validation-data/correlation_matrix.tsv)).
+This is a property of the reference data, not of any estimator, which is why the
+measurement outlived the diagnostic it was made for. Under the removed joint fit the
+same geometry showed up as fragile attribution between near-collinear maps — which of
+two such maps "won" a beta could depend on a dataset's residual structure — and per
+Lawn et al. it cannot be repaired by subsetting the reference set.
 
-**What `condition_number` in the sidecar actually is.** It is the condition number of
-the stage-1 design's **correlation** matrix — *not* of `XᵀX`. The distinction is the
-whole point: `cond(XᵀX)` is not scale-invariant, so two designs that are statistically
-identical (per-target affine transforms of each other, hence *identical* VIFs) can
-report several-fold different condition numbers purely because their columns happen to
-be scaled differently. That is not hypothetical — in the ROI-vs-voxel experiment
-([`validation-data/roi-vs-voxel-v2.md`](validation-data/roi-vs-voxel-v2.md) §2.8) two
-such arms measured 465.5 vs. 2164.6, and an earlier `cond(XᵀX) > 1000` warning fired on
-the *better*-conditioned of the two. That warning was removed. The correlation matrix is
-scale-free by construction, so the reported number cannot be moved by rescaling a map.
-
-`lacuna` warns when it exceeds **100** — the level that empirically accompanies
-per-target VIFs in the tens, i.e. the same regime as the `VIF > 10` warning. It exists
-to catch designs whose collinearity is *spread across many targets* rather than
-concentrated in a few, where no single VIF need cross its own threshold. **VIF remains
-the primary diagnostic**; treat the condition number as a companion signal, not an
-independent verdict.
-
-Two conditions are hard failures rather than warnings, because betas from them are
-meaningless rather than merely fragile: a target map that is **constant** over the
-stage-1 mask (zero variance, undefined VIF), and a **rank-deficient** centred design
-(target maps that are exact linear combinations of each other — guaranteed, for
-instance, when an ROI table has more target columns than the parcellation has parcels).
-Both errors name the set and the offending target(s).
+One condition remains a hard failure: a target map that is **constant** over the
+stage-1 mask has no spatial pattern to correlate, so `lacuna prepare ntf` rejects the
+set up front, naming the set and the offending target(s). Rank deficiency, by
+contrast, stopped being an error when the design matrix disappeared: a painted set
+with more targets than parcels — guaranteed rank-deficient, and rejected, under the
+joint fit — is now legal, and each of its targets simply scores through the same
+univariate path as any other map.
 
 ## 3. ROI-level vs. voxel-level reference data
 
 Reference maps don't always exist as volumes — sometimes only a `parcels × targets`
 table is available (transcriptomic atlases, published regional summaries). `lacuna`
-supports building a reference set from such a table (`build_set_from_roi_table`) and
-uses parcel-weighted regression for the functional lens's fast path. Three questions:
-how much fidelity does that cost, does the parcellation's granularity matter, and does
-how the lesion/streamlines/BOLD are *weighted* by parcel matter?
+supports building a reference set from such a table (`build_set_from_roi_table`);
+painted maps then flow through the same univariate voxel path as any other map. Three
+questions: how much fidelity does the table cost, does the parcellation's granularity
+matter, and does how the lesion/streamlines/BOLD are *weighted* by parcel matter?
 
 **Setup.** The same 23 lesions, scored two ways: **VOXEL** (reference truth — full
 voxel-resolution reference maps) and **ROI-native** (no voxel reference map ever
@@ -192,11 +226,13 @@ from adding subcortical coverage (0.828 at the 454-parcel cortex+subcortex atlas
 voxels, not just cortex.
 
 **Painting itself is (almost) free once weighting and normalization are right.** For a
-parcel-constant ("painted") reference map, voxel-space ordinary least squares is
-*algebraically identical* to parcel-space weighted least squares with voxel-count
-weights — measured at 1e-15 relative difference, not merely close. So a parcel-space
-fast path is a legitimate speed optimization (2–6× faster on the regression step), not
-an approximation.
+parcel-constant ("painted") reference map, voxel-space ordinary least squares was
+measured *algebraically identical* to parcel-space weighted least squares with
+voxel-count weights (1e-15 relative difference, not merely close). A parcel-space fast
+path built on that identity existed while stage 1 was a joint regression; with the
+switch to univariate correlation the special case was deleted — painted maps now take
+the exact same voxel path as native maps, so there is no second code path whose
+fidelity needs arguing at all.
 
 !!! warning "A corrected conclusion: the first ROI-vs-voxel comparison was wrong about *why*"
     An earlier version of this experiment
@@ -240,8 +276,10 @@ is a real, consequential choice, not a formality.
 **Setup.** The raw bundled NT PET maps ship min-max scaled to [1e-6, 1], and each map's
 nonzero support differs substantially — from 107,162 voxels (`5HT4`) to 201,360 voxels
 (`5HT1a`) at 2 mm; the intersection of all 22 supports is 96,961 voxels. `lacuna`'s
-stage-1 regression always runs over that intersection (`common-support`) regardless of
-how the maps were normalized. Two normalization domains were compared: **own-support**
+stage-1 correlation always operates over that intersection (`common-support`) — under
+the univariate model this shared domain is a *comparability* choice, keeping every
+target on the same voxels, rather than a requirement of any fit — regardless of how
+the maps were normalized. Two normalization domains were compared: **own-support**
 (each map z-scored over its own nonzero voxels — the previous behavior) and
 **common-support** (every map z-scored over the same, shared 96,961-voxel intersection
 — the current `DEFAULT_NORMALIZE`).
@@ -261,15 +299,17 @@ bias signature is the same **re-referencing** pattern found in §3: maps whose s
 sits outside the shared intersection get inflated under own-support normalization,
 broad-support maps get suppressed.
 
-**Why the functional lens is unaffected.** The stage-1 regression column-demeans the
-design and `score_functional_temporal` standardizes every reference timeseries to unit
-variance before fitting, which exactly cancels a per-target affine rescaling. This was
-verified numerically to 1e-15/1e-16, not just approximately.
+**Why the functional lens is unaffected.** Pearson correlation is invariant to
+per-target affine rescaling by construction: both stages z-score their inputs, so a
+map's normalization cancels exactly. (Measured at 1e-15/1e-16 under the earlier
+regression form, where the same cancellation held via column-demeaning and
+standardization; under the correlation form it is an identity.)
 
-**Why `common-support` is the default.** It matches the domain the stage-1 regression
-already uses, and it makes normalization an explicit, set-level property instead of an
-accident of each map's individual field of view — adding one new low-support map to a
-set no longer silently re-references every other map's fingerprint.
+**Why `common-support` is the default.** It matches the domain the stage-1
+correlation already operates on, and it makes normalization an explicit, set-level
+property instead of an accident of each map's individual field of view — adding one
+new low-support map to a set no longer silently re-references every other map's
+fingerprint.
 
 **Practical guidance.**
 
@@ -285,8 +325,15 @@ set no longer silently re-references every other map's fingerprint.
 ## 5. How the three lenses relate, and the magnitude-incomparability warning
 
 Focal, structural, and functional read the same lesion through genuinely different
-computations (a masked mean, a mean over streamline endpoints, a per-subject temporal
-regression). Are they redundant, or complementary?
+computations (a masked mean, a mean of per-streamline weights, a per-subject temporal
+correlation). Are they redundant, or complementary?
+
+!!! note "Measured under the previous estimators"
+    This experiment ran with the joint-regression functional lens and the
+    endpoint-mean structural lens. The qualitative conclusions — three complementary
+    lenses, magnitudes set by unrelated mechanisms, standardize before combining —
+    are expected to carry over, but the specific correlations below have not been
+    re-measured under the univariate/product-weight pipeline.
 
 **Setup.** All 23 lesions, all three lenses, voxel-native ingestion, `common-support`
 normalization (ingestion held fixed so only the lens varies).
@@ -324,12 +371,14 @@ not — it is actively **anti-correlated** between lenses:
 | structural ~ functional | −0.36 |
 | **focal ~ functional** | **−0.56** |
 
-This is mechanistic, not noise: the structural lens's endpoint mean regresses toward
-the reference maps' grand mean as the number of intersecting streamlines grows (larger,
-better-connected lesions get a *more muted* structural fingerprint), while the
-functional lens's beta grows with the seed timecourse's signal-to-noise — driven by
-streamline/network connectivity, not by NT extremity. A lesion with an extreme focal or
-structural fingerprint therefore tends to have a muted functional one, and vice versa.
+This is mechanistic, not noise: the structural lens's per-streamline mean regresses
+toward the tractogram-wide average as the number of intersecting streamlines grows
+(larger, better-connected lesions get a *more muted* structural fingerprint — true of
+the endpoint mean measured here and equally of the z-scored product weights, whose
+tractogram-wide mean is 0), while the functional lens's magnitude tracks the seed
+timecourse's signal-to-noise — driven by streamline/network connectivity, not by NT
+extremity. A lesion with an extreme focal or structural fingerprint therefore tends
+to have a muted functional one, and vice versa.
 
 The structural lens also has a reliability floor worth restating here: a lesion with
 only 43 intersecting streamlines agreed with its own functional fingerprint at rho =

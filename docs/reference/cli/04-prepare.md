@@ -103,7 +103,7 @@ Required if any `--reference-maps` source is a `*.tsv` table.
 
 | Option | Description |
 |--------|-------------|
-| `--normalize DOMAIN` | Normalization domain for every set built by this call (default: `common-support`). `common-support` z-scores each map over the intersection of all maps' nonzero supports (the domain the stage-1 regression uses); `own-support` z-scores each map over its own nonzero voxels; `none` leaves values as provided. Pass `none` for a ROI table whose values were already summarized from normalized maps — re-normalizing those over the parcellation footprint re-references every target. See [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#4-normalization-domain-and-why-common-support-is-the-default) for why `common-support` is the default. |
+| `--normalize DOMAIN` | Normalization domain for every set built by this call (default: `common-support`). `common-support` z-scores each map over the intersection of all maps' nonzero supports (the domain the stage-1 correlation operates on); `own-support` z-scores each map over its own nonzero voxels; `none` leaves values as provided. Pass `none` for a ROI table whose values were already summarized from normalized maps — re-normalizing those over the parcellation footprint re-references every target. See [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#4-normalization-domain-and-why-common-support-is-the-default) for why `common-support` is the default. |
 | `--overwrite` | Overwrite existing sets/products instead of skipping them. |
 | `-v`, `--verbose` | Increase verbosity (`-v`=INFO, `-vv`=DEBUG). |
 
@@ -131,8 +131,17 @@ lacuna prepare ntf \
 │                             #   per-target mean/SD), source
 ├── <target>.nii.gz           # one normalized NIfTI per target
 ├── functional_timeseries.h5  # stage-1 reference timeseries product (if --connectome-path given)
-└── structural_endpoints.h5   # per-streamline endpoint-value product (if --tractogram-path given)
+├── structural_endpoints.h5   # per-streamline endpoint-value product (if --tractogram-path given)
+├── target-<target>_lens-functional_networkmap.nii.gz  # per target, with --connectome-path
+└── target-<target>_lens-structural_networkmap.nii.gz  # per target, with --tractogram-path + MRtrix3
 ```
+
+The **network maps** are prepare-only, interpretive volumes — `lacuna run ntf` never
+reads them. The functional one is each voxel's temporal correlation with the target's
+stage-1 reference timeseries, averaged across connectome subjects, on the connectome
+grid. The structural one is a weighted track-density map (`tckmap -tck_weights_in`)
+using the target's per-streamline endpoint-product weights, on the set's grid; it
+requires MRtrix3 and is skipped with a warning when MRtrix3 is not installed.
 
 The structural product stores the **raw** (pre-normalization) reference value at *each* of a
 streamline's two endpoints, together with the set's per-target normalization parameters, so

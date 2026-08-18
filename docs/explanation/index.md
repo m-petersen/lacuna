@@ -27,7 +27,7 @@ Background concepts and design decisions behind Lacuna.
     ---
 
     The validation experiments behind the fingerprint analysis's design choices —
-    joint regression, collinearity, ROI vs. voxel data, normalization, and how the
-    three lenses relate.
+    why the model is univariate, reference-map collinearity, ROI vs. voxel data,
+    normalization, and how the three lenses relate.
 
 </div>
