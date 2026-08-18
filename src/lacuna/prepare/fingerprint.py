@@ -43,6 +43,7 @@ from lacuna.refmaps.products import (
 from lacuna.refmaps.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
 from lacuna.refmaps.types import ReferenceMapSet
 from lacuna.utils.progress import format_duration
+from lacuna.viz.ntatlas import NTATLAS_REPORT_FILENAME
 
 _CAUGHT_ERRORS = (FileExistsError, RefmapError, FileNotFoundError, ValueError, KeyError)
 
@@ -60,8 +61,11 @@ def _build_product_if_missing(
     product_filename: str,
     build_fn,
     label: str,
-) -> None:
+) -> bool:
     """Build a product unless it already exists (then note the skip).
+
+    Returns True when the product was actually (re)built -- the caller uses
+    this to decide whether the atlas report needs refreshing.
 
     Emits a line with the elapsed time of the build: these are the
     multi-minute-to-multi-hour steps of ``lacuna prepare ntf``, and a user
@@ -74,13 +78,14 @@ def _build_product_if_missing(
             f"[prepare ntf] {label} product already exists at {path}; "
             "skipping (use --overwrite to rebuild)."
         )
-        return
+        return False
 
     print(f"[prepare ntf] building {label} product for atlas '{refset.name}' ...")
     started = time.perf_counter()
     build_fn(refset)
     elapsed = format_duration(time.perf_counter() - started)
     print(f"[prepare ntf] built {label} product -> {path} in {elapsed}.")
+    return True
 
 
 def build_bundled_ntatlas(
@@ -159,8 +164,9 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                 "product) and/or --struct-connectome-path (structural product)."
             )
 
+        built_any = False
         if connectome_path:
-            _build_product_if_missing(
+            built_any |= _build_product_if_missing(
                 refset,
                 output_dir,
                 overwrite,
@@ -176,7 +182,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
             )
 
         if tractogram_path:
-            _build_product_if_missing(
+            built_any |= _build_product_if_missing(
                 refset,
                 output_dir,
                 overwrite,
@@ -188,6 +194,26 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                     overwrite=overwrite,
                 ),
                 label="structural",
+            )
+
+        # Atlas report: NT map | functional network map | structural network
+        # map per target, grouped by NT system. Regenerated whenever a
+        # product changed (or the report is missing); a fully-cached rerun
+        # skips it like everything else.
+        report_path = output_dir / NTATLAS_REPORT_FILENAME
+        if built_any or overwrite or not report_path.exists():
+            from lacuna.viz.ntatlas import build_ntatlas_report
+
+            print("[prepare ntf] building atlas report ...")
+            started = time.perf_counter()
+            build_ntatlas_report(output_dir)
+            elapsed = format_duration(time.perf_counter() - started)
+            print(f"[prepare ntf] built atlas report -> {report_path} in {elapsed}.")
+            print(f"[prepare ntf] view it with: lacuna view {output_dir}")
+        else:
+            print(
+                f"[prepare ntf] atlas report already exists at {report_path}; "
+                "skipping (use --overwrite to rebuild)."
             )
     except _CAUGHT_ERRORS as e:
         print(f"Error: {e}", file=sys.stderr)

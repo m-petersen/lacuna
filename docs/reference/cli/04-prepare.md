@@ -124,8 +124,19 @@ lacuna prepare ntf --ntatlas-dir /data/ntatlas/ \
 ├── functional_timeseries.h5  # stage-1 reference timeseries product (if --func-connectome-path given)
 ├── structural_endpoints.h5   # per-streamline endpoint-value product (if --struct-connectome-path given)
 ├── target-<target>_lens-functional_networkmap.nii.gz  # per target, with --func-connectome-path
-└── target-<target>_lens-structural_networkmap.nii.gz  # per target, with --struct-connectome-path + MRtrix3
+├── target-<target>_lens-structural_networkmap.nii.gz  # per target, with --struct-connectome-path + MRtrix3
+└── report.html               # atlas report (see below)
 ```
+
+Every invocation ends with a self-contained **atlas report** (`report.html`): one row
+per target showing the NT map, the functional network map, and the structural network
+map side by side, grouped by NT system (targets alphabetical within each system);
+panels whose product is not built yet show a placeholder with the command that would
+build them. Open it with `lacuna view <ntatlas-dir>` or straight from disk.
+
+`lacuna prepare ntf` is **idempotent**: each product, and the report, is skipped with
+a note when it already exists (pass `--overwrite` to rebuild) — re-running a fully
+prepared atlas computes nothing.
 
 The **network maps** are prepare-only, interpretive volumes — `lacuna run ntf` never
 reads them. The functional one is each voxel's temporal correlation with the target's

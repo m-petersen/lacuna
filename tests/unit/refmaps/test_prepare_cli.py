@@ -221,6 +221,76 @@ class TestPrepareProducts:
         )
         assert rc == 0
 
+    def test_report_built_after_products(self, atlas_dir, tmp_path, monkeypatch):
+        """prepare ntf ends by writing the atlas report (report.html)."""
+        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.viz.ntatlas as viz_mod
+
+        monkeypatch.setattr(fp_mod, "build_functional_product", lambda refset, **kw: None)
+        calls = []
+
+        def fake_report(atlas_path, **kw):
+            calls.append(Path(atlas_path))
+            report = Path(atlas_path) / "report.html"
+            report.write_text("<html></html>")
+            return report
+
+        monkeypatch.setattr(viz_mod, "build_ntatlas_report", fake_report)
+        rc = run_prepare_fingerprint_cli(
+            _args(ntatlas_dir=atlas_dir, func_connectome_path=tmp_path / "conn")
+        )
+        assert rc == 0
+        assert calls == [atlas_dir]
+
+    def test_everything_present_computes_nothing(self, atlas_dir, tmp_path, monkeypatch, capsys):
+        """Both products + report already on disk: the invocation is a
+        cheap no-op that says so, per product and for the report."""
+        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.viz.ntatlas as viz_mod
+
+        (atlas_dir / FUNCTIONAL_PRODUCT_FILENAME).write_bytes(b"stub")
+        (atlas_dir / STRUCTURAL_PRODUCT_FILENAME).write_bytes(b"stub")
+        (atlas_dir / "report.html").write_text("<html></html>")
+
+        def fail_if_called(*_a, **_kw):
+            raise AssertionError("nothing should be recomputed")
+
+        monkeypatch.setattr(fp_mod, "build_functional_product", fail_if_called)
+        monkeypatch.setattr(fp_mod, "build_structural_product", fail_if_called)
+        monkeypatch.setattr(viz_mod, "build_ntatlas_report", fail_if_called)
+
+        rc = run_prepare_fingerprint_cli(
+            _args(
+                ntatlas_dir=atlas_dir,
+                func_connectome_path=tmp_path / "conn",
+                struct_connectome_path=tmp_path / "trk.tck",
+            )
+        )
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert out.count("already exists") == 3  # both products + report
+
+    def test_report_built_when_missing_even_if_products_skipped(
+        self, atlas_dir, tmp_path, monkeypatch
+    ):
+        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.viz.ntatlas as viz_mod
+
+        (atlas_dir / FUNCTIONAL_PRODUCT_FILENAME).write_bytes(b"stub")
+
+        def fail_if_called(*_a, **_kw):
+            raise AssertionError("product must not be rebuilt")
+
+        monkeypatch.setattr(fp_mod, "build_functional_product", fail_if_called)
+        calls = []
+        monkeypatch.setattr(viz_mod, "build_ntatlas_report", lambda p, **kw: calls.append(Path(p)))
+
+        rc = run_prepare_fingerprint_cli(
+            _args(ntatlas_dir=atlas_dir, func_connectome_path=tmp_path / "conn")
+        )
+        assert rc == 0
+        assert calls == [atlas_dir]
+
     def test_overwrite_rebuilds_existing_product(self, atlas_dir, tmp_path, monkeypatch):
         import lacuna.prepare.fingerprint as fp_mod
 

@@ -91,11 +91,18 @@ def serve(directory: str | Path, port: int = 0, open_browser: bool = True) -> No
         print(f"Serving {directory} at {base_url}")
 
         index = directory / "reports" / "index.html"
+        atlas_report = directory / "report.html"
         if index.is_file():
             url = f"{base_url}/reports/index.html"
+        elif atlas_report.is_file():
+            # An ntatlas directory: open the prepare-time atlas report.
+            url = f"{base_url}/report.html"
         else:
             url = base_url
-            print("No reports found — generate them with: lacuna report <dir>")
+            print(
+                "No reports found — generate them with: lacuna report <dir> "
+                "(derivatives) or lacuna prepare ntf (atlas)"
+            )
 
         if open_browser:
             print(f"Opening {url}")

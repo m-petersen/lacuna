@@ -131,6 +131,54 @@ class TestViewBrowserBehavior:
         assert opened == []
         assert "Stopped." in capsys.readouterr().out
 
+    def test_derivatives_reports_take_precedence_over_atlas_report(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """A derivatives tree (run ntf / statistics ntf -> lacuna report ->
+        reports/index.html) wins over an atlas-style report.html in the same
+        directory: the subject/statistics index is the richer entry point."""
+        from lacuna.cli import view as view_module
+
+        root = tmp_path / "both"
+        (root / "reports").mkdir(parents=True)
+        (root / "reports" / "index.html").write_text("<html></html>")
+        (root / "report.html").write_text("<html></html>")
+
+        def _raise_immediately(self):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(
+            view_module.http.server.ThreadingHTTPServer, "serve_forever", _raise_immediately
+        )
+        opened = []
+        monkeypatch.setattr(view_module.webbrowser, "open", lambda url: opened.append(url))
+
+        assert main(["view", str(root)]) == 0
+        assert opened == [opened[0]]
+        assert opened[0].endswith("/reports/index.html")
+
+    def test_opens_atlas_report_when_pointed_at_an_ntatlas_dir(self, tmp_path, monkeypatch, capsys):
+        from lacuna.cli import view as view_module
+
+        atlas = tmp_path / "ntatlas"
+        atlas.mkdir()
+        (atlas / "report.html").write_text("<html></html>")
+
+        def _raise_immediately(self):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(
+            view_module.http.server.ThreadingHTTPServer, "serve_forever", _raise_immediately
+        )
+        opened = []
+        monkeypatch.setattr(view_module.webbrowser, "open", lambda url: opened.append(url))
+
+        exit_code = main(["view", str(atlas)])
+
+        assert exit_code == 0
+        assert len(opened) == 1
+        assert opened[0].endswith("/report.html")
+
     def test_default_opens_browser_at_report_index(self, derivatives, monkeypatch, capsys):
         from lacuna.cli import view as view_module
         from lacuna.viz.report.build import build_reports
