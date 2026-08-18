@@ -708,6 +708,15 @@ class TestFetchNtatlas:
         monkeypatch.setattr(fp_mod, "default_bundled_cache_dir", lambda name: cache_dir)
         monkeypatch.setattr(fp_mod, "ensure_nt_collection", fake_ensure)
 
+    def test_fetch_list_includes_ntatlas(self, capsys):
+        from lacuna.cli.fetch_cmd import handle_fetch_command
+
+        args = Namespace(list=True, interactive=False, clean=False, clean_all=False)
+        assert handle_fetch_command(args) == 0
+        out = capsys.readouterr().out
+        assert "ntatlas" in out
+        assert "neurotransmitter" in out.lower()
+
     def test_parser_accepts_ntatlas_target(self, tmp_path):
         parser = build_parser()
         args = parser.parse_args(["fetch", "ntatlas", "--output-dir", str(tmp_path / "atlas")])

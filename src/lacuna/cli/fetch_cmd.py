@@ -87,7 +87,6 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
 
         output_dir = get_data_dir() / "ntatlas" / "nt"
 
-    normalize = getattr(args, "normalize", None)
     force = getattr(args, "force", False)
 
     print("Fetching the bundled neurotransmitter atlas...")
@@ -95,10 +94,7 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
     print()
 
     try:
-        kwargs = {"overwrite": force}
-        if normalize:
-            kwargs["normalize"] = normalize
-        build_bundled_ntatlas(output_dir, **kwargs)
+        build_bundled_ntatlas(output_dir, overwrite=force)
     except (RefmapError, OSError, ValueError) as e:
         print(f"Error: {e}")
         return 1
@@ -122,6 +118,17 @@ def _handle_list() -> int:
         print(f"    Type: {source.type}")
         print(f"    Size: ~{source.estimated_size_gb:.1f} GB")
         print()
+
+    # Not a connectome, but fetched the same way: the bundled reference-map
+    # atlas (registered here by hand -- CONNECTOME_SOURCES describes
+    # remote connectome downloads, which the atlas is not).
+    print("  ntatlas")
+    print(
+        "    Bundled neurotransmitter PET atlas (22 maps, normalized, ready for 'lacuna run ntf')"
+    )
+    print("    Type: reference maps")
+    print("    Size: <0.1 GB")
+    print()
 
     return 0
 

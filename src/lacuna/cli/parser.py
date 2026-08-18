@@ -268,19 +268,6 @@ def _build_fetch_parser(subparsers) -> None:
         help="Remove original .zip file and extracted tracts after merging to .tck",
     )
 
-    # NT atlas options
-    g_nt = fetch_parser.add_argument_group("ntatlas options")
-    g_nt.add_argument(
-        "--normalize",
-        type=str,
-        choices=list(NORMALIZE_CHOICES),
-        metavar="DOMAIN",
-        help=(
-            "Normalization domain of the atlas (default: common-support; see "
-            "'lacuna prepare ntf --help')."
-        ),
-    )
-
 
 def _build_run_parser(subparsers) -> None:
     """
