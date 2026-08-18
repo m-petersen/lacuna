@@ -143,6 +143,12 @@ grid. The structural one is a weighted track-density map (`tckmap -tck_weights_i
 using the target's per-streamline endpoint-product weights, on the set's grid; it
 requires MRtrix3 and is skipped with a warning when MRtrix3 is not installed.
 
+**Measured cost** (bundled 22-target `nt` set; full GSP1000, 1000 subjects / 96 GB;
+full dTOR985, 11.8M streamlines / 12.5 GB): base set ~2 s; functional product +
+network maps ~23 min; structural product + network maps ~23 min (`tckmap` re-reads
+the tractogram once per target); **~47 min total, ~11.3 GB peak RAM**. This runs once
+per reference set × connectome/tractogram — never per subject.
+
 The structural product stores the **raw** (pre-normalization) reference value at *each* of a
 streamline's two endpoints, together with the set's per-target normalization parameters, so
 the endpoint combination rule is a run-time choice rather than something baked in at prepare
