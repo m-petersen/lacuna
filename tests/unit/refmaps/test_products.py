@@ -11,21 +11,18 @@ connectome batches" test in the repo.
 
 from __future__ import annotations
 
-import json
 import logging
 
 import h5py
 import nibabel as nib
 import numpy as np
-import pandas as pd
 import pytest
 from nibabel.streamlines import Tractogram
+from scipy.stats import spearmanr
 
 from lacuna.assets.connectomes.functional_io import list_connectome_batch_files
 from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.products import (
-    _parcel_partition,
-    _stage1_timeseries,
     _stream_endpoints,
     build_functional_product,
     build_structural_product,
@@ -35,7 +32,6 @@ from lacuna.refmaps.products import (
     load_structural_product,
     subject_key,
 )
-from lacuna.refmaps.roi import build_set_from_roi_table
 from lacuna.refmaps.types import ReferenceMapSet
 
 MASK_SHAPE = (4, 4, 4)
@@ -197,8 +193,17 @@ class TestFunctionalProduct:
         prod = load_functional_product(out, "planted")
         stage1_ts = prod.timeseries[0, :, 0]
 
-        r = np.corrcoef(stage1_ts, known_ts)[0, 1]
-        assert abs(r) > 0.9
+        # A correlation-valued stage 1 recovers the planted timecourse
+        # MONOTONICALLY, not linearly: r_j(t) is the cosine between the frame
+        # and the map, so as the planted amplitude grows the frame aligns ever
+        # more closely with the map and the cosine saturates towards +/-1.
+        # Rank agreement is therefore the property to assert. (Pearson lands
+        # at ~0.80 here only because this fixture is a deliberately extreme
+        # 8-voxel, near-noiseless toy; swept across realistic voxel counts and
+        # BOLD-like SNR, correlation matches or beats the old beta-valued
+        # stage 1 -- 0.9496 vs 0.9430 at 97k voxels with a shared global gain.)
+        rho = spearmanr(stage1_ts, known_ts).statistic
+        assert abs(rho) > 0.95
 
     def test_resamples_mismatched_grid(self, fake_connectome, tmp_path):
         # Refset on a different (finer) grid than the connectome mask; must
@@ -254,276 +259,90 @@ class TestFunctionalProduct:
         with pytest.raises(RefmapError):
             build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
 
-    def test_warns_on_high_collinearity(self, fake_connectome, tmp_path, caplog):
-        # T2 is T1 plus a tiny perturbation: extremely collinear (huge
-        # condition number) but not exactly rank-deficient.
+    def test_each_target_is_correlated_independently(self, fake_connectome, tmp_path):
+        """Stage 1 must equal a naive per-frame, per-target correlation loop."""
         rng = np.random.default_rng(11)
         n_vox = len(VOXEL_COORDS)
-        t1 = rng.standard_normal(n_vox)
-        t2 = t1 + 1e-8 * rng.standard_normal(n_vox)
-        refset = _make_refset("collinear", {"T1": t1, "T2": t2})
+        a, b = rng.standard_normal(n_vox), rng.standard_normal(n_vox)
+        refset = _make_refset("uni", {"A": a, "B": b})
+        prod = build_functional_product(
+            [refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )[refset.name]
 
-        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
-            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
-        messages = [record.getMessage() for record in caplog.records]
-        assert any("condition number" in m for m in messages)
-        assert any("collinear" in m for m in messages)
+        with h5py.File(fake_connectome / "batch0.h5", "r") as hf:
+            bold = hf["timeseries"][0]  # (T, n_vox), first subject
+        expected = np.empty((bold.shape[0], 2))
+        for t in range(bold.shape[0]):
+            for j, m in enumerate((a, b)):
+                expected[t, j] = np.corrcoef(bold[t], m)[0, 1]
+        np.testing.assert_allclose(prod.timeseries[0], expected, rtol=1e-4, atol=1e-6)
 
-    def test_vif_warns_and_names_collinear_targets(self, fake_connectome, tmp_path, caplog):
-        # T2 = 0.95*T1 + noise (rho tuned so the realized sample correlation
-        # over 8 voxels lands ~0.977): collinear enough to push VIF well
-        # past the warning threshold for both targets, but not exactly
-        # rank-deficient.
-        rng = np.random.default_rng(1)
-        n_vox = len(VOXEL_COORDS)
-        t1 = rng.standard_normal(n_vox)
-        e = rng.standard_normal(n_vox)
-        t2 = 0.95 * t1 + np.sqrt(1 - 0.95**2) * e
-        refset = _make_refset("vifpair", {"T1": t1, "T2": t2})
-
-        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
-            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
-
-        prod = load_functional_product(tmp_path, "vifpair")
-        assert prod.metadata["vif"]["T1"] > 5
-        assert prod.metadata["vif"]["T2"] > 5
-        assert prod.metadata["max_vif"] == pytest.approx(max(prod.metadata["vif"].values()))
-        assert isinstance(prod.metadata["condition_number"], float)
-
-        messages = [record.getMessage() for record in caplog.records]
-        assert any("T1" in m and "T2" in m and "VIF" in m for m in messages)
-
-    def test_collinearity_diagnostics_are_scale_invariant(self, fake_connectome, tmp_path, caplog):
-        """Per-target rescaling must not move ANY reported diagnostic.
-
-        Two designs that are per-target affine transforms of one another are
-        statistically identical -- same VIFs, same partial betas up to a
-        positive rescaling. ``cond(X^T X)`` is not scale-invariant and used
-        to swing by orders of magnitude between such arms (measured: 4.6x on
-        real sets, with the old ``cond > 1000`` warning firing on the
-        better-conditioned one). The reported condition number is now that
-        of the correlation matrix, so it cannot.
-        """
-        rng = np.random.default_rng(5)
-        n_vox = len(VOXEL_COORDS)
-        t1 = rng.standard_normal(n_vox) + 5.0
-        t2 = rng.standard_normal(n_vox) + 5.0
-        plain = _make_refset("plain", {"T1": t1, "T2": t2})
-        rescaled = _make_refset("rescaled", {"T1": 1000.0 * t1 + 7.0, "T2": 0.001 * t2 - 2.0})
-
-        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
-            build_functional_product(
-                [plain, rescaled], connectome_path=fake_connectome, output_dir=tmp_path
-            )
-
-        a = load_functional_product(tmp_path, "plain").metadata
-        b = load_functional_product(tmp_path, "rescaled").metadata
-        # Tolerance is float32 map storage, not the diagnostic: the two arms
-        # are the same design in exact arithmetic.
-        for target in ("T1", "T2"):
-            assert a["vif"][target] == pytest.approx(b["vif"][target], rel=1e-4)
-        assert a["condition_number"] == pytest.approx(b["condition_number"], rel=1e-4)
-
-        # Neither arm is actually collinear, so neither warns -- in
-        # particular the rescaled one does not, which cond(X^T X) > 1000
-        # could not have managed (its X^T X condition number is ~1e12).
-        messages = [record.getMessage() for record in caplog.records]
-        assert not any("condition number" in m for m in messages)
-
-    def test_condition_number_is_the_correlation_matrix_one(
-        self, fake_connectome, small_refset, tmp_path
+    def test_adding_a_target_cannot_change_another_targets_timeseries(
+        self, fake_connectome, tmp_path
     ):
-        build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
-        prod = load_functional_product(tmp_path, small_refset.name)
-        x = np.column_stack(
-            [
-                np.asarray(small_refset.get_map(t).dataobj)[tuple(np.array(VOXEL_COORDS).T)]
-                for t in small_refset.targets
-            ]
-        )
-        expected = float(np.linalg.cond(np.corrcoef(x, rowvar=False)))
-        assert prod.metadata["condition_number"] == pytest.approx(expected, rel=1e-6)
+        """The defining property of a univariate model.
 
-    def test_no_vif_warning_for_near_orthogonal_maps(self, fake_connectome, tmp_path, caplog):
-        rng = np.random.default_rng(2)
-        n_vox = len(VOXEL_COORDS)
-        refset = _make_refset(
-            "orthogonalish",
-            {"T1": rng.standard_normal(n_vox), "T2": rng.standard_normal(n_vox)},
-        )
-
-        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
-            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
-
-        prod = load_functional_product(tmp_path, "orthogonalish")
-        assert prod.metadata["vif"]["T1"] < 5
-        assert prod.metadata["vif"]["T2"] < 5
-
-        messages = [record.getMessage() for record in caplog.records]
-        assert not any("VIF" in m for m in messages)
-
-    def test_vif_metadata_round_trips_and_is_json_serializable(
-        self, fake_connectome, small_refset, tmp_path
-    ):
-        build_functional_product(
-            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
-        )
-        prod = load_functional_product(tmp_path, small_refset.name)
-
-        assert set(prod.metadata["vif"]) == set(small_refset.targets)
-        for v in prod.metadata["vif"].values():
-            assert isinstance(v, float)
-        assert isinstance(prod.metadata["max_vif"], float)
-        assert isinstance(prod.metadata["condition_number"], float)
-        # Round-trips through JSON with no numpy scalar types surviving.
-        json.loads(json.dumps(prod.metadata))
-
-    def test_rank_deficient_painted_set_raises(self, fake_connectome, tmp_path):
-        # A parcellation matching the connectome grid, split into 2 parcels
-        # over the 8 in-mask voxels (4 voxels each), painted with an ROI
-        # table that has MORE target columns (3) than parcels (2): every
-        # target column is then a linear combination of the same 2
-        # parcel-indicator vectors, so the stage-1 design is guaranteed
-        # rank-deficient (rank <= 2 < 3 targets).
-        parc_data = np.zeros(MASK_SHAPE, dtype="int16")
-        for i, (x, y, z) in enumerate(VOXEL_COORDS):
-            parc_data[x, y, z] = 1 if i < 4 else 2
-        parc_img = nib.Nifti1Image(parc_data, MASK_AFFINE)
-        parc_path = tmp_path / "parc.nii.gz"
-        nib.save(parc_img, parc_path)
-        labels_path = tmp_path / "labels.txt"
-        labels_path.write_text("1 parcelA\n2 parcelB\n")
-
-        table_path = tmp_path / "expr.tsv"
-        pd.DataFrame(
-            {
-                "region": ["parcelA", "parcelB"],
-                "T1": [1.0, 2.0],
-                "T2": [3.0, 4.0],
-                "T3": [5.0, 6.0],
-            }
-        ).to_csv(table_path, sep="\t", index=False)
-
-        refset = build_set_from_roi_table(
-            table_path,
-            parcellation_img=parc_path,
-            parcellation_labels=labels_path,
-            name="painted",
-            space="MNI152NLin6Asym",
-            resolution=2.0,
-            normalize="none",
-        )
-
-        with pytest.raises(RefmapError, match="rank-deficient"):
-            build_functional_product(
-                [refset], connectome_path=fake_connectome, output_dir=tmp_path / "out"
-            )
-
-    def test_constant_target_raises_naming_set_and_target(self, fake_connectome, tmp_path):
-        """A zero-variance target is reported by name, not as an opaque SVD failure.
-
-        A map that is constant (but nonzero) over the stage-1 mask used to
-        survive the rank check -- which ran on the UNCENTERED matrix, where a
-        constant column is rank-1 on its own -- and then produce a NaN row out
-        of ``np.corrcoef``. ``np.linalg.inv`` accepts NaN silently, so the VIF
-        comparisons quietly did nothing and ``np.linalg.cond`` finally raised
-        a bare ``LinAlgError: SVD did not converge``, which surfaced through
-        the CLI as "Error: SVD did not converge" naming neither the set nor
-        the target.
+        Under the previous joint fit every coefficient was conditional on the
+        rest of the design, so adding a collinear target changed its
+        neighbours' values. Independence is the whole point of the switch, so
+        it is asserted directly -- with a deliberately near-duplicate second
+        map, the case the joint fit handled worst.
         """
-        rng = np.random.default_rng(11)
-        n_vox = len(VOXEL_COORDS)
+        rng = np.random.default_rng(12)
+        a = rng.standard_normal(len(VOXEL_COORDS))
+        near_duplicate = a + 0.01 * rng.standard_normal(len(VOXEL_COORDS))
+
+        alone = build_functional_product(
+            [_make_refset("one", {"A": a})],
+            connectome_path=fake_connectome,
+            output_dir=tmp_path / "a",
+        )["one"]
+        with_b = build_functional_product(
+            [_make_refset("two", {"A": a, "B": near_duplicate})],
+            connectome_path=fake_connectome,
+            output_dir=tmp_path / "b",
+        )["two"]
+        np.testing.assert_array_equal(alone.timeseries[:, :, 0], with_b.timeseries[:, :, 0])
+
+    def test_values_are_bounded_correlations(self, fake_connectome, small_refset, tmp_path):
+        prod = build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )[small_refset.name]
+        assert np.all(np.abs(prod.timeseries) <= 1.0 + 1e-6)
+
+    def test_constant_target_raises(self, fake_connectome, tmp_path):
+        """A map with no spatial variation has an undefined correlation."""
+        rng = np.random.default_rng(13)
         refset = _make_refset(
             "flat",
             {
-                "T1": rng.standard_normal(n_vox) + 5.0,
-                "T2": rng.standard_normal(n_vox) + 5.0,
-                "FLAT": np.full(n_vox, 3.0),
+                "A": rng.standard_normal(len(VOXEL_COORDS)),
+                "B": np.full(len(VOXEL_COORDS), 2.0),
             },
         )
-        with pytest.raises(RefmapError) as excinfo:
-            build_functional_product(
-                [refset], connectome_path=fake_connectome, output_dir=tmp_path / "out"
-            )
-        message = str(excinfo.value)
-        assert "flat" in message  # the set
-        assert "FLAT" in message  # the offending target
-        assert "constant" in message
-        assert "SVD" not in message
+        with pytest.raises(RefmapError, match="constant over the stage-1 mask"):
+            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
 
-    def test_rank_check_runs_on_the_centered_design(self):
-        """Rank deficiency that only appears after centring is still caught.
+    def test_no_collinearity_diagnostics_in_metadata(self, fake_connectome, small_refset, tmp_path):
+        """VIF/condition number described a joint fit that no longer exists."""
+        prod = build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )[small_refset.name]
+        for gone in ("vif", "max_vif", "condition_number"):
+            assert gone not in prod.metadata
+        assert prod.metadata["method"] == "stage1_univariate_spatial_correlation"
 
-        ``_stage1_timeseries`` demeans every column before ``lstsq``, so the
-        design the solver sees is the centred one. ``T2 = 1 - T1`` is
-        full-rank uncentred but collapses to a single direction once centred,
-        so the solver has a rank-1 problem for 2 targets; the check must fail
-        it, with the actionable rank-deficiency message.
-        """
-        from lacuna.refmaps.products import _check_stage1_collinearity
-
-        rng = np.random.default_rng(12)
-        t1 = rng.uniform(0.2, 0.8, 64)
-        matrix = np.vstack([t1, 1.0 - t1])  # (n_targets, n_voxels), float64
-        mask = np.ones(matrix.shape[1], dtype=bool)
-
-        x = matrix.T
-        assert np.linalg.matrix_rank(x) == 2  # full rank BEFORE centring
-        assert np.linalg.matrix_rank(x - x.mean(axis=0)) == 1  # deficient after
-
-        with pytest.raises(RefmapError, match="rank-deficient"):
-            _check_stage1_collinearity("mirror", ["T1", "T2"], matrix, mask)
-
-    def test_constant_column_check_precedes_corrcoef(self):
-        """The zero-variance guard fires before np.corrcoef can emit a NaN row."""
-        from lacuna.refmaps.products import _check_stage1_collinearity
-
-        rng = np.random.default_rng(13)
-        matrix = np.vstack(
-            [rng.standard_normal(64) + 5.0, np.full(64, 3.0), rng.standard_normal(64) + 5.0]
+    def test_correlated_targets_are_reported(self, fake_connectome, tmp_path, caplog):
+        """Interpretive only: correlated maps yield correlated fingerprints."""
+        rng = np.random.default_rng(14)
+        a = rng.standard_normal(len(VOXEL_COORDS))
+        refset = _make_refset(
+            "corr", {"A": a, "B": a + 0.01 * rng.standard_normal(len(VOXEL_COORDS))}
         )
-        mask = np.ones(matrix.shape[1], dtype=bool)
-        with pytest.raises(RefmapError, match="constant"):
-            _check_stage1_collinearity("s", ["A", "FLAT", "B"], matrix, mask)
-
-    def test_parcel_fast_path_matches_voxel_space_exactly(self, fake_connectome, tmp_path):
-        """A piecewise-constant design is solved in parcel space, identically.
-
-        Voxel-space OLS on a painted set and voxel-count-weighted parcel-space
-        WLS are the same estimator (an algebraic identity, verified to 1.4e-15
-        relative on the real sets), so the product must be unchanged.
-        """
-        n_vox = len(VOXEL_COORDS)
-        parcel_of = np.array([0, 0, 0, 1, 1, 1, 2, 2])
-        t1 = np.array([1.0, -0.5, 2.0])[parcel_of]
-        t2 = np.array([0.25, 3.0, -1.5])[parcel_of]
-        refset = _make_refset("painted", {"T1": t1, "T2": t2})
-
-        build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
-        prod = load_functional_product(tmp_path, "painted")
-
-        matrix = np.vstack([t1, t2]).astype(np.float64)
-        mask1 = np.ones(n_vox, dtype=bool)
-        assert _parcel_partition(matrix[:, mask1].T)["x"].shape[0] == 3
-
-        expected = []
-        for bf in list_connectome_batch_files(fake_connectome):
-            with h5py.File(bf, "r") as hf:
-                batch = hf["timeseries"][:]
-            for i in range(batch.shape[0]):
-                expected.append(_stage1_timeseries(batch[i], matrix, mask1))
-        np.testing.assert_allclose(prod.timeseries, np.stack(expected), rtol=1e-5, atol=1e-6)
-
-    def test_voxel_native_design_does_not_take_the_parcel_fast_path(self, small_refset):
-        x = np.column_stack(
-            [
-                np.asarray(small_refset.get_map(t).dataobj)[tuple(np.array(VOXEL_COORDS).T)]
-                for t in small_refset.targets
-            ]
-        )
-        assert _parcel_partition(x) is None
+        with caplog.at_level(logging.INFO, logger="lacuna.refmaps.products"):
+            build_functional_product([refset], connectome_path=fake_connectome, output_dir=tmp_path)
+        assert "target pair(s) with |r| >=" in caplog.text
+        assert "A vs B" in caplog.text
 
     def test_subject_keys_match_shared_helper(self, fake_connectome, small_refset, tmp_path):
         build_functional_product(

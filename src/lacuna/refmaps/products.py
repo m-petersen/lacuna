@@ -6,8 +6,10 @@ ntf`` precomputes once so ``lacuna run ntf`` never has to touch the raw
 connectome or tractogram at analysis time:
 
 - :class:`FunctionalProduct` -- for each connectome subject, a stage-1
-  (REACT-descended) timeseries per reference-map target, obtained by
-  regressing each timepoint's BOLD pattern onto the set's target maps.
+  timeseries per reference-map target, obtained by correlating each
+  timepoint's BOLD pattern with that target's map ALONE. Each target is
+  modelled independently; adding or removing targets cannot change another
+  target's timeseries.
   Consumed by the functional lens together with a subject's lesion
   timeseries via :func:`lacuna.refmaps.scoring.score_functional_temporal`.
 - :class:`StructuralProduct` -- for every streamline in a tractogram, the
@@ -98,11 +100,14 @@ from lacuna.utils.progress import progress_bar
 
 logger = logging.getLogger(__name__)
 
+#: v2 holds UNIVARIATE per-target spatial correlations; v1 held jointly
+#: fitted regression coefficients, a different quantity entirely.
+#:
 #: Schema versions are per product, not shared: the two products change for
 #: unrelated reasons and a bump forces a rebuild of that product only. That
 #: matters here -- the functional product costs a full connectome pass
 #: (hours for GSP1000), and a structural-only change must not invalidate it.
-FUNCTIONAL_PRODUCT_SCHEMA_VERSION = 1
+FUNCTIONAL_PRODUCT_SCHEMA_VERSION = 2
 #: v2 stores RAW per-endpoint values plus the set's normalization parameters
 #: (v1 stored the mean of the two ALREADY-normalized endpoint values).
 STRUCTURAL_PRODUCT_SCHEMA_VERSION = 2
@@ -301,17 +306,24 @@ def _stage1_timeseries(
 ) -> np.ndarray:
     """Extract a stage-1 target-weighted timeseries from one subject's BOLD.
 
-    Reimplements the 010-nt-mapping branch's ``ace_stage1`` (Dipasquale et
-    al., 2019, NeuroImage; REACT) with :func:`numpy.linalg.lstsq` instead of
-    ``sklearn.linear_model.LinearRegression`` -- scikit-learn is not a
-    lacuna dependency (see module docstring). For demeaned ``x``/``y``,
-    ``lstsq`` gives coefficients identical to a fitted-intercept OLS on the
-    original (non-demeaned) data.
+    **Univariate**: each target map is correlated with each BOLD frame on its
+    own, with no other target entering the computation. A target's timeseries
+    is therefore a property of that target alone -- adding or removing targets
+    from the set cannot change it.
 
-    At each timepoint, voxels (restricted to *stage1_mask*) are the
-    observations and the set's target maps are the predictors: the
-    resulting per-timepoint coefficient vector is this subject's stage-1
-    timeseries.
+    This follows Lawn, Nakuci, Williams, Turkheimer & Mehta (2026, bioRxiv
+    10.64898/2026.06.10.731385), in which the original REACT authors measure
+    the cost of multivariate fitting across spatially overlapping PET maps and
+    recommend univariate modelling as the default. Their univariate pipeline
+    models each target independently at *both* stages; so does lacuna's.
+
+    Spatial **correlation** rather than a regression coefficient: for a single
+    regressor ``beta_j(t) = r_j(t) * ||y_t|| * const_j``, where ``||y_t||`` is
+    the spatial SD of the BOLD frame at time *t*. That factor varies over time
+    and is identical across targets, so a beta-valued timeseries carries a
+    shared time-varying gain that inflates the mutual correlation of the
+    targets' timeseries for reasons unrelated to the maps. Correlating removes
+    it, and makes stage 1 and stage 2 the same operation.
 
     Parameters
     ----------
@@ -323,106 +335,48 @@ def _stage1_timeseries(
         Shape ``(n_targets, n_voxels)``, the set's target maps sampled onto
         the same voxel grid/ordering as *bold_data*.
     stage1_mask : np.ndarray
-        Boolean, shape ``(n_voxels,)`` -- voxels to regress over (from
-        :func:`_stage1_mask`).
+        Boolean, shape ``(n_voxels,)`` -- voxels to correlate over (from
+        :func:`_stage1_mask`). Under a univariate model this common support
+        is a *comparability* choice, keeping every target on the same voxel
+        domain, rather than a requirement of the fit.
 
     Returns
     -------
     np.ndarray
-        Shape ``(n_timepoints, n_targets)``, float32.
+        Shape ``(n_timepoints, n_targets)``, float32. Entries are Pearson
+        correlations in ``[-1, 1]``.
+
+    Raises
+    ------
+    RefmapError
+        If a target map is constant over the stage-1 mask, which leaves its
+        correlation undefined.
     """
     x = refset_matrix[:, stage1_mask].T.astype(np.float64)  # (n_vox_s1, n_targets)
     y = bold_data[:, stage1_mask].T.astype(np.float64)  # (n_vox_s1, n_timepoints)
+    n_vox = x.shape[0]
 
-    x = x - x.mean(axis=0, keepdims=True)
-    y = y - y.mean(axis=0, keepdims=True)
+    x_sd = x.std(axis=0)
+    if np.any(x_sd == 0):
+        raise RefmapError(
+            "Reference map(s) are constant over the stage-1 mask, so their "
+            "spatial correlation with the BOLD signal is undefined "
+            f"(target index/indices {np.flatnonzero(x_sd == 0).tolist()}). "
+            "This usually means a map is empty or near-empty on the "
+            "connectome's voxel grid."
+        )
+    xz = (x - x.mean(axis=0)) / x_sd
 
-    beta, *_ = np.linalg.lstsq(x, y, rcond=None)  # (n_targets, n_timepoints)
-    return beta.T.astype(np.float32)  # (n_timepoints, n_targets)
+    # A BOLD frame that is spatially constant (e.g. a dropped or scrubbed
+    # volume) has no pattern to correlate against. Report 0 for that frame
+    # rather than NaN, which would poison the subject's whole timeseries.
+    y_sd = y.std(axis=0)
+    flat = y_sd == 0
+    yz = (y - y.mean(axis=0)) / np.where(flat, 1.0, y_sd)
+    yz[:, flat] = 0.0
 
-
-#: Use the parcel-space fast path only when the design collapses to at most
-#: this fraction of its voxels. A voxel-native set collapses to ~1.0 (every
-#: voxel is its own group) and gains nothing; an ROI-painted set collapses to
-#: n_parcels / n_voxels (~0.003 for 400 parcels over 130k voxels).
-_PARCEL_FASTPATH_MAX_FRACTION = 0.5
-
-
-def _parcel_partition(x_masked: np.ndarray) -> dict[str, np.ndarray] | None:
-    """Group stage-1 voxels by identical design row, if that is a big win.
-
-    A set painted from an ROI table is piecewise-constant over its
-    parcellation: every target column takes one value per parcel, so the
-    stage-1 design has only ``n_parcels`` distinct rows among its ~10^5
-    voxels. Voxel-space OLS on such a design is *identical* to parcel-space
-    WLS with voxel-count weights -- an algebraic identity, since for
-    piecewise-constant regressors
-
-        sum_v (y_v - x_p(v).b)^2
-          = sum_p [within-parcel SS] + sum_p n_p (ybar_p - X_p.b)^2
-
-    and the first term does not depend on ``b``. Solving the second form
-    costs a 400x22 least squares instead of a 130000x22 one (measured
-    2.2-5.7x faster on the real sets, see
-    ``docs/explanation/validation-data/roi-vs-voxel-v2.md`` §2.9, agreeing
-    with the voxel path to 1.4e-15 relative). It is an
-    optimisation, not a method: unweighted parcel regression is a genuinely
-    different estimator and is NOT what this does.
-
-    Returns
-    -------
-    dict or None
-        ``None`` when the design does not collapse enough to be worth it
-        (any voxel-native set). Otherwise ``{"x", "counts", "order"}``:
-        the unique design rows, their voxel counts, and the permutation
-        that sorts the stage-1 voxels into contiguous groups.
-    """
-    n_vox = x_masked.shape[0]
-    if n_vox == 0:
-        return None
-    unique_rows, inverse = np.unique(x_masked, axis=0, return_inverse=True)
-    inverse = np.asarray(inverse).ravel()
-    n_groups = unique_rows.shape[0]
-    if n_groups > _PARCEL_FASTPATH_MAX_FRACTION * n_vox:
-        return None
-    return {
-        "x": unique_rows,
-        "counts": np.bincount(inverse, minlength=n_groups).astype(np.float64),
-        "order": np.argsort(inverse, kind="stable"),
-    }
-
-
-def _stage1_timeseries_parcel(
-    bold_data: np.ndarray,
-    partition: dict[str, np.ndarray],
-    columns: np.ndarray,
-) -> np.ndarray:
-    """Stage-1 for a piecewise-constant design, solved in parcel space.
-
-    Returns exactly what :func:`_stage1_timeseries` returns for the same
-    inputs (see :func:`_parcel_partition` for why), at the cost of a
-    ``(n_parcels, n_targets)`` solve rather than a ``(n_voxels, n_targets)``
-    one. *columns* are the stage-1 voxel columns of *bold_data* already
-    permuted into contiguous groups, so the masked read and the grouping
-    gather are one fancy-index instead of two full-size copies.
-    """
-    weights = partition["counts"]
-    starts = np.concatenate(([0], np.cumsum(weights)[:-1])).astype(np.intp)
-    total = float(weights.sum())
-
-    y = bold_data[:, columns].T.astype(np.float64)  # (n_vox_s1, n_timepoints)
-    group_sums = np.add.reduceat(y, starts, axis=0)  # (n_groups, n_timepoints)
-    del y
-    y_bar = group_sums / weights[:, None]
-
-    # Weighted centring: the voxel-space mean of a piecewise-constant column
-    # IS the voxel-count-weighted mean of its parcel values.
-    x_c = partition["x"] - (weights @ partition["x"]) / total
-    y_c = y_bar - (weights @ y_bar) / total
-
-    sqrt_w = np.sqrt(weights)[:, None]
-    beta, *_ = np.linalg.lstsq(x_c * sqrt_w, y_c * sqrt_w, rcond=None)
-    return beta.T.astype(np.float32)  # (n_timepoints, n_targets)
+    r = (yz.T @ xz) / n_vox  # (n_timepoints, n_targets)
+    return r.astype(np.float32)
 
 
 def _refset_matrix_on_grid(
@@ -459,198 +413,57 @@ def _refset_matrix_on_grid(
     return np.vstack(rows)
 
 
-_VIF_WARN_THRESHOLD = 10.0
-
-#: Companion threshold on the CORRELATION-matrix condition number. Unlike
-#: ``cond(X^T X)``, this is scale-invariant, and ~100 is the level that
-#: accompanies per-target VIFs in the tens (the ``_VIF_WARN_THRESHOLD``
-#: regime). VIF stays the primary signal; this catches designs whose
-#: collinearity is spread across many targets rather than concentrated in a
-#: few, where no single VIF need cross its threshold.
-_CORR_COND_WARN_THRESHOLD = 100.0
+#: Report target pairs above this absolute spatial correlation. Purely
+#: interpretive: under a univariate model nothing is inverted, so correlated
+#: targets do not destabilise any estimate -- they simply produce correlated
+#: fingerprint entries, which is what a reader needs to know before treating a
+#: single target's value as a claim about that target specifically.
+_TARGET_CORR_REPORT_THRESHOLD = 0.7
 
 
-def _check_stage1_collinearity(
+def _log_target_correlations(
     set_name: str, targets: list[str], refset_matrix: np.ndarray, stage1_mask: np.ndarray
-) -> dict[str, Any]:
-    """Warn on high collinearity; hard-fail on a rank-deficient stage-1 design.
+) -> None:
+    """Report strongly correlated target pairs over the stage-1 mask.
 
-    Descended from the 010-nt-mapping branch's inline collinearity check in
-    ``compute_ace_atlas`` (``git show 010-nt-mapping:src/lacuna/atlas/ace.py``),
-    which warned when ``cond(X^T X)`` exceeded 1000.
+    This replaced a VIF / condition-number check that guarded a joint stage-1
+    solve. With every target modelled independently there is no design matrix
+    to condition and no coefficient whose variance can be inflated, so those
+    diagnostics no longer describe anything the pipeline does.
 
-    Rank deficiency matters more here than in the NT branch: ROI-painted
-    sets have a voxel-matrix rank bounded by the number of distinct parcels
-    (every target column is piecewise-constant over the same partition of
-    voxels), so a table with more target columns than parcels is
-    *guaranteed* rank-deficient -- ``lstsq`` would silently return a
-    minimum-norm solution with no meaningful per-target interpretation. That
-    case is a hard failure, not a warning.
-
-    Short of that, the primary diagnostic is the **per-target variance
-    inflation factor (VIF)**, because it is scale-invariant: it is computed
-    from the correlation matrix, so rescaling a target map cannot change it.
-    ``cond(X^T X)`` is not, and that is not a theoretical concern -- in the
-    ROI-vs-voxel experiment
-    (``docs/explanation/validation-data/roi-vs-voxel-v2.md`` §2.8) two
-    designs that were per-target affine transforms of each other, hence
-    statistically identical with *identical* VIFs, had condition numbers
-    differing by 4.6x (465.5 vs 2164.6), and the old ``cond > 1000`` warning
-    fired on the better-conditioned arm. That warning is gone. The condition
-    number reported and thresholded here is that of the **correlation**
-    matrix, which is scale-free and consistent with the VIF rule (a
-    correlation-matrix condition number above ~100 accompanies VIFs in the
-    tens); it is a companion signal only, and VIF remains primary.
-
-    Both hard-failure checks run on the **column-centred** design, because
-    that is what the solver actually sees: :func:`_stage1_timeseries` (and its
-    parcel-space twin) demeans every column before ``lstsq``. Checking the
-    uncentred matrix instead lets a *constant* target column look full-rank --
-    it is rank-1 on its own, but contributes nothing once centred -- and that
-    column then reaches :func:`numpy.corrcoef` as a zero-variance divide,
-    producing a NaN row that ``np.linalg.inv`` accepts silently (so the VIF
-    comparisons below quietly do nothing) until ``np.linalg.cond`` finally
-    dies with a bare ``LinAlgError: SVD did not converge``, naming neither the
-    set nor the target. Zero-variance columns are therefore detected up front
-    and reported by name, before the correlation matrix is formed.
-
-    Parameters
-    ----------
-    set_name : str
-        Named in the warning/error for actionability.
-    targets : list[str]
-        Target names, same order as *refset_matrix*'s rows.
-    refset_matrix : np.ndarray
-        Shape ``(n_targets, n_voxels)``.
-    stage1_mask : np.ndarray
-        Boolean, shape ``(n_voxels,)``.
-
-    Returns
-    -------
-    dict
-        ``{"vif": dict[str, float], "max_vif": float, "condition_number": float}``
-        -- diagnostics to persist on the resulting product's metadata.
-        ``condition_number`` is that of the design's CORRELATION matrix
-        (scale-invariant), not of ``X^T X``.
-
-    Raises
-    ------
-    RefmapError
-        If any target map is constant over the stage-1 mask (zero variance,
-        hence no contribution to the regression and an undefined VIF), if the
-        centred stage-1 design matrix is exactly rank-deficient
-        (``matrix_rank < n_targets``), or if its correlation matrix is
-        numerically singular (targets collinear to the point that VIF is
-        undefined -- effectively the same failure mode by a different
-        route).
+    What remains true, and worth surfacing, is that spatially overlapping maps
+    yield overlapping fingerprints. Lawn et al. (2026) put the consequence
+    plainly: receptor selectivity cannot be established at the subject level
+    and must emerge from the pattern of results across systems at the group
+    level.
     """
-    x_check = refset_matrix[:, stage1_mask].T  # (n_vox_s1, n_targets)
-    n_targets = x_check.shape[1]
-
-    # Centre first: this is the design the solver sees (see docstring).
-    x_check = x_check - x_check.mean(axis=0, keepdims=True)
-
-    constant = [t for t, sd in zip(targets, x_check.std(axis=0), strict=True) if sd == 0.0]
-    if constant:
-        raise RefmapError(
-            f"Set '{set_name}': target map(s) {', '.join(constant)} are constant "
-            "over the stage-1 mask (the intersection of all target maps' nonzero "
-            "support within the connectome mask), so they carry no variance for "
-            "the stage-1 regression to fit and their variance inflation factors "
-            "are undefined. A constant map contributes nothing to the "
-            "fingerprint: remove it from the set and rebuild "
-            "('lacuna prepare ntf --overwrite'), or check the map for a masking "
-            "or resampling error that flattened it."
-        )
-
-    rank = int(np.linalg.matrix_rank(x_check))
-    if rank < n_targets:
-        raise RefmapError(
-            f"Set '{set_name}': stage-1 regressor matrix is rank-deficient "
-            f"(rank {rank} < {n_targets} targets) within the connectome mask, "
-            "after the column-centring the stage-1 solver applies. "
-            "This happens when target maps are exact linear combinations of "
-            "each other -- e.g. an ROI table with more targets than parcels. "
-            "Betas from a rank-deficient design are not meaningful; reduce "
-            "the target set or review map construction."
-        )
-
-    if n_targets < 2:
-        # VIF measures collinearity with OTHER targets; with a single
-        # target there is nothing to be collinear with, so it is
-        # trivially 1.0 (R^2 = 0) and np.corrcoef's degenerate
-        # single-column case (division by zero -> NaN) never comes up.
-        # A 1x1 correlation matrix is [[1.0]], condition number 1.0.
-        vif = {targets[0]: 1.0}
-        corr = np.ones((1, 1))
-        cond = 1.0
-    else:
-        corr = np.corrcoef(x_check, rowvar=False)
-        try:
-            inv_corr = np.linalg.inv(corr)
-        except np.linalg.LinAlgError as exc:
-            raise RefmapError(
-                f"Set '{set_name}': stage-1 regressor correlation matrix is "
-                "numerically singular, even though voxel-space rank "
-                f"({rank}) is nominally full ({n_targets} targets). This means "
-                "variance inflation factors are undefined -- targets are "
-                "collinear to the point of exact linear dependence. Betas from "
-                "such a design are not meaningful; reduce the target set or "
-                "review map construction."
-            ) from exc
-        vif = {t: float(v) for t, v in zip(targets, np.diag(inv_corr), strict=True)}
-        cond = float(np.linalg.cond(corr))
-
-    max_vif = max(vif.values())
-    median_vif = float(np.median(list(vif.values())))
-
+    if len(targets) < 2:
+        return
+    x = refset_matrix[:, stage1_mask].T
+    sd = x.std(axis=0)
+    if np.any(sd == 0):
+        return  # _stage1_timeseries raises on this; nothing useful to report here
+    corr = np.corrcoef(((x - x.mean(axis=0)) / sd).T)
+    iu = np.triu_indices(len(targets), k=1)
+    strong = [
+        (abs(corr[i, j]), targets[i], targets[j], corr[i, j])
+        for i, j in zip(*iu, strict=True)
+        if abs(corr[i, j]) >= _TARGET_CORR_REPORT_THRESHOLD
+    ]
+    if not strong:
+        return
+    strong.sort(reverse=True)
+    shown = ", ".join(f"{a} vs {b} (r={r:+.3f})" for _, a, b, r in strong[:5])
     logger.info(
-        "Set '%s': stage-1 collinearity summary -- max VIF %.2f, median VIF "
-        "%.2f, correlation-matrix condition number %.1f.",
+        "Set '%s': %d target pair(s) with |r| >= %.2f over the stage-1 mask: %s%s. "
+        "Their fingerprint entries will co-vary; read a single target's value as "
+        "part of a profile, not as evidence about that target alone.",
         set_name,
-        max_vif,
-        median_vif,
-        cond,
+        len(strong),
+        _TARGET_CORR_REPORT_THRESHOLD,
+        shown,
+        "" if len(strong) <= 5 else f" (+{len(strong) - 5} more)",
     )
-
-    offenders = sorted(
-        ((t, v) for t, v in vif.items() if v > _VIF_WARN_THRESHOLD),
-        key=lambda kv: kv[1],
-        reverse=True,
-    )
-    if offenders:
-        abs_corr = np.abs(corr)
-        np.fill_diagonal(abs_corr, 0.0)
-        i, j = np.unravel_index(np.argmax(abs_corr), abs_corr.shape)
-        offender_str = ", ".join(f"{t}={v:.1f}" for t, v in offenders)
-        logger.warning(
-            "Set '%s': %d target(s) with high collinearity (VIF > %.0f): %s. "
-            "Worst correlated pair: %s vs %s (r=%.3f). Partial betas for "
-            "these targets are conditional on strongly overlapping maps; "
-            "consider a curated hypothesis-driven subset.",
-            set_name,
-            len(offenders),
-            _VIF_WARN_THRESHOLD,
-            offender_str,
-            targets[i],
-            targets[j],
-            float(corr[i, j]),
-        )
-
-    if cond > _CORR_COND_WARN_THRESHOLD:
-        logger.warning(
-            "Set '%s': stage-1 design correlation matrix is ill-conditioned "
-            "(condition number %.1f > %.0f). This is the scale-free companion "
-            "to the per-target VIF check (max VIF %.1f): the target maps span "
-            "fewer effective directions than there are targets. Consider a "
-            "curated hypothesis-driven subset.",
-            set_name,
-            cond,
-            _CORR_COND_WARN_THRESHOLD,
-            max_vif,
-        )
-
-    return {"vif": vif, "max_vif": max_vif, "condition_number": cond}
 
 
 def subject_key(batch_file: str | Path, index: int) -> str:
@@ -754,8 +567,8 @@ def build_functional_product(
     RefmapError
         If *sets* is empty, has duplicate names, a set's stage-1 mask
         (intersection of nonzero voxels across its target maps, within the
-        connectome mask) is empty, or a set's stage-1 regressor matrix is
-        exactly rank-deficient (see :func:`_check_stage1_collinearity`).
+        connectome mask) is empty, or a target map is constant over that
+        mask (see :func:`_stage1_timeseries`).
     FileExistsError
         If an output file exists and *overwrite* is False.
     """
@@ -787,28 +600,13 @@ def build_functional_product(
                 f"Set '{refset.name}': stage-1 mask is empty (no voxel is nonzero across "
                 "all target maps within the connectome mask)."
             )
-        collinearity = _check_stage1_collinearity(refset.name, refset.targets, matrix, mask1)
-        partition = _parcel_partition(matrix[:, mask1].T)
-        columns = None
-        if partition is not None:
-            columns = np.flatnonzero(mask1)[partition["order"]]
-            logger.info(
-                "Set '%s': stage-1 design is piecewise-constant over %d group(s) "
-                "of %d voxel(s); solving in parcel space (identical result, "
-                "smaller solve).",
-                refset.name,
-                partition["x"].shape[0],
-                int(mask1.sum()),
-            )
+        _log_target_correlations(refset.name, refset.targets, matrix, mask1)
         prepared.append(
             {
                 "refset": refset,
                 "matrix": matrix,
                 "mask1": mask1,
                 "rows": [],
-                "collinearity": collinearity,
-                "partition": partition,
-                "columns": columns,
             }
         )
 
@@ -831,11 +629,7 @@ def build_functional_product(
             subject_keys.append(subject_key(bf, i))
             bold = batch_ts[i]  # (n_timepoints, n_voxels)
             for item in prepared:
-                if item["partition"] is not None:
-                    ts = _stage1_timeseries_parcel(bold, item["partition"], item["columns"])
-                else:
-                    ts = _stage1_timeseries(bold, item["matrix"], item["mask1"])
-                item["rows"].append(ts)
+                item["rows"].append(_stage1_timeseries(bold, item["matrix"], item["mask1"]))
         del batch_ts
 
     if not subject_keys:
@@ -846,7 +640,6 @@ def build_functional_product(
     for item in prepared:
         refset: ReferenceMapSet = item["refset"]
         stacked = np.stack(item["rows"], axis=0).astype(np.float32)  # (n_sub, T, k)
-        collinearity = item["collinearity"]
         prod = FunctionalProduct(
             set_name=refset.name,
             targets=list(refset.targets),
@@ -857,12 +650,9 @@ def build_functional_product(
                 "batch_files": [bf.name for bf in batch_files],
                 "n_subjects": len(subject_keys),
                 "n_timepoints": int(stacked.shape[1]),
-                "method": "stage1_ols",
+                "method": "stage1_univariate_spatial_correlation",
                 "created_at": created_at,
                 "lacuna_version": __version__,
-                "vif": collinearity["vif"],
-                "max_vif": collinearity["max_vif"],
-                "condition_number": collinearity["condition_number"],
             },
         )
         save_functional_product(prod, output_dir, overwrite=True)

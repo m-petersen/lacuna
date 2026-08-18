@@ -814,7 +814,7 @@ class Fingerprint(BaseAnalysis):
     def _compute_functional_stats(
         self, mask_imgs: list[nib.Nifti1Image], set_names: list[str]
     ) -> list[dict[str, dict[str, dict[str, float]]]]:
-        """ONE pass over the connectome for ALL lesions; per set: beta_mean/t/z/p.
+        """ONE pass over the connectome for ALL lesions; per set: value/t/sd.
 
         Loop order is ``for connectome batch file: for connectome subject:
         for lesion:`` -- deliberately, and this is the whole point of the
@@ -970,38 +970,52 @@ class Fingerprint(BaseAnalysis):
                 )
 
     @staticmethod
-    def _group_stats(targets: list[str], betas: np.ndarray) -> dict[str, dict[str, float]]:
-        """Across-subject mean/t/z/p per target (FNM's t/p convention).
+    def _group_stats(targets: list[str], values: np.ndarray) -> dict[str, dict[str, float]]:
+        """Aggregate per-connectome-subject correlations into the fingerprint.
 
-        t = mean / (sd / sqrt(n)) with sample sd (ddof=1); two-sided p from
-        the t distribution with n-1 df; z is the standard-normal deviate
-        matching that p, signed like t (see module docstring).
+        *values* holds one Pearson correlation per (connectome subject,
+        target). Correlations are Fisher-z transformed (``arctanh``) before
+        averaging: r is bounded and its sampling distribution is skewed near
+        the extremes, so a raw mean is biased toward zero, while z is
+        approximately normal and its mean is the quantity a t-statistic
+        legitimately describes.
+
+        Reported per target:
+
+        ``value``
+            Mean Fisher z across connectome subjects -- the fingerprint.
+        ``t``
+            ``mean / (sd / sqrt(n))`` with sample sd (ddof=1). This measures
+            how *consistent* the coupling is across the normative connectome,
+            NOT whether it is significant for the lesion: the connectome
+            subjects are the reference sample, not a sample of patients, so
+            with n in the hundreds almost any non-zero mean yields a large t.
+            Read it as a stability indicator alongside ``value``.
+        ``sd``
+            Spread of the per-subject Fisher z. Redundant with ``t`` and
+            ``value`` by construction (``sd = value * sqrt(n) / t``), kept
+            because it is the directly interpretable quantity.
+
+        No p-value is reported: there is no null hypothesis about the lesion
+        that a test across normative connectome subjects would address.
         """
-        from scipy import stats as sp_stats
+        n = values.shape[0]
+        # Guard the arctanh asymptote: a subject-level |r| of exactly 1 is a
+        # degenerate fit, not infinite evidence.
+        z_per_subject = np.arctanh(np.clip(values, -1.0 + 1e-12, 1.0 - 1e-12))
 
-        n = betas.shape[0]
-        mean = betas.mean(axis=0)
-        if n > 1:
-            sd = betas.std(axis=0, ddof=1)
-        else:
-            sd = np.zeros_like(mean)
+        mean = z_per_subject.mean(axis=0)
+        sd = z_per_subject.std(axis=0, ddof=1) if n > 1 else np.zeros_like(mean)
 
         with np.errstate(divide="ignore", invalid="ignore"):
             se = sd / np.sqrt(n)
             t = np.where(se > 0, mean / np.where(se > 0, se, 1.0), 0.0)
-
-        if n > 1:
-            p = 2 * sp_stats.t.sf(np.abs(t), n - 1)
-        else:
-            p = np.ones_like(t)
-        p = np.clip(np.nan_to_num(p, nan=1.0), np.finfo(float).tiny, 1.0)
-        z = np.sign(t) * sp_stats.norm.isf(p / 2)
+        t = np.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0)
 
         return {
-            "beta_mean": {tg: float(v) for tg, v in zip(targets, mean, strict=True)},
+            "value": {tg: float(v) for tg, v in zip(targets, mean, strict=True)},
             "t": {tg: float(v) for tg, v in zip(targets, t, strict=True)},
-            "z": {tg: float(v) for tg, v in zip(targets, z, strict=True)},
-            "p": {tg: float(v) for tg, v in zip(targets, p, strict=True)},
+            "sd": {tg: float(v) for tg, v in zip(targets, sd, strict=True)},
             "n_subjects": int(n),
         }
 
@@ -1011,10 +1025,9 @@ class Fingerprint(BaseAnalysis):
             "set": set_name,
             "lens": "functional",
             "method": "temporal",
-            "beta_mean": stats["beta_mean"],
+            "value": stats["value"],
             "t": stats["t"],
-            "z": stats["z"],
-            "p": stats["p"],
+            "sd": stats["sd"],
             "n_subjects": stats["n_subjects"],
             "connectome_path": str(self.connectome_path),
             "refmaps_dir": str(self.refmaps_dir),
@@ -1031,7 +1044,7 @@ class Fingerprint(BaseAnalysis):
             metadata["condition_number"] = prod.metadata.get("condition_number")
         return ParcelData(
             name=f"fingerprint_{set_name}_functional",
-            data=dict(stats["beta_mean"]),
+            data=dict(stats["value"]),
             region_labels=list(prod.targets),
             aggregation_method="temporal_regression",
             metadata=metadata,

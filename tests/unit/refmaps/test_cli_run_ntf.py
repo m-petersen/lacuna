@@ -416,8 +416,7 @@ class TestFunctionalExtraColumns:
                 "lens": "functional",
                 "method": "temporal",
                 "t": {"C": 9.9, "A": 2.1, "B": -1.0},
-                "z": {"B": -0.9, "C": 8.8, "A": 2.0},
-                "p": {"A": 0.03, "C": 0.5, "B": 0.4},
+                "sd": {"B": 0.9, "C": 8.8, "A": 2.0},
                 "n_subjects": 12,
             },
         )
@@ -428,16 +427,13 @@ class TestFunctionalExtraColumns:
             desc="method-ntf_refmap-testset_lens-functional_desc-temporal_fingerprint",
         )
         df = pd.read_csv(tsv_path, sep="\t")
-        assert list(df.columns) == ["element", "value", "t", "z", "p"]
+        assert list(df.columns) == ["element", "value", "t", "sd"]
         assert df.loc[df["element"] == "A", "t"].item() == pytest.approx(2.1)
-        assert df.loc[df["element"] == "A", "z"].item() == pytest.approx(2.0)
-        assert df.loc[df["element"] == "A", "p"].item() == pytest.approx(0.03)
+        assert df.loc[df["element"] == "A", "sd"].item() == pytest.approx(2.0)
         assert df.loc[df["element"] == "B", "t"].item() == pytest.approx(-1.0)
-        assert df.loc[df["element"] == "B", "z"].item() == pytest.approx(-0.9)
-        assert df.loc[df["element"] == "B", "p"].item() == pytest.approx(0.4)
+        assert df.loc[df["element"] == "B", "sd"].item() == pytest.approx(0.9)
         assert df.loc[df["element"] == "C", "t"].item() == pytest.approx(9.9)
-        assert df.loc[df["element"] == "C", "z"].item() == pytest.approx(8.8)
-        assert df.loc[df["element"] == "C", "p"].item() == pytest.approx(0.5)
+        assert df.loc[df["element"] == "C", "sd"].item() == pytest.approx(8.8)
 
     def test_focal_result_has_no_extra_columns(self, tmp_path):
         from lacuna.core.data_types import ParcelData

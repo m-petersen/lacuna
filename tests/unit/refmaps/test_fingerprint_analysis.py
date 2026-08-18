@@ -556,40 +556,28 @@ class TestFunctionalLens:
         result = analysis.run(_lesion_subject())
         parcel = result.results["Fingerprint"]["fingerprint_planted_functional"]
 
-        beta_a = parcel.data["A"]
-        beta_b = parcel.data["B"]
-        assert beta_a > 0.5
-        assert beta_a > 5 * abs(beta_b)
+        val_a = parcel.data["A"]
+        val_b = parcel.data["B"]
+        # Univariate: the planted target ranks first, but a correlated
+        # partner also loads. Selectivity is a property of the ranking, not
+        # of one target dominating -- see score_functional_temporal.
+        assert val_a > 0.5
+        assert val_a > val_b
 
         meta = parcel.metadata
         assert meta["lens"] == "functional"
         assert meta["method"] == "temporal"
         assert meta["n_subjects"] == N_SUBJECTS
-        for key in ("t", "z", "p"):
+        for key in ("t", "sd"):
             assert set(meta[key]) == {"A", "B"}
         # Strong planted effect: large positive t/z, small p for A.
         assert meta["t"]["A"] > 5
-        assert meta["z"]["A"] > 3
-        assert meta["p"]["A"] < 0.01
+        assert meta["t"]["A"] > 3
+        # sd is the directly interpretable spread; it is redundant with
+        # value and t by construction (sd = value * sqrt(n) / t).
+        assert meta["sd"]["A"] > 0
         # value == mean beta across connectome subjects
-        assert parcel.data["A"] == pytest.approx(meta["beta_mean"]["A"])
-
-    def test_metadata_carries_vif_dict(self, tmp_path, planted_connectome):
-        from lacuna.analysis.fingerprint import Fingerprint
-
-        conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
-        save_set(refset, root / "sets" / refset.name)
-        build_functional_product([refset], connectome_path=conn_dir, output_dir=root)
-
-        analysis = Fingerprint(refmaps_dir=root, lenses=["functional"], connectome_path=conn_dir)
-        result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_planted_functional"]
-
-        assert set(parcel.metadata["vif"]) == {"A", "B"}
-        assert all(isinstance(v, float) for v in parcel.metadata["vif"].values())
-        assert isinstance(parcel.metadata["max_vif"], float)
-        assert isinstance(parcel.metadata["condition_number"], float)
+        assert parcel.data["A"] == pytest.approx(meta["value"]["A"])
 
     def test_missing_vif_in_older_product_skipped_gracefully(self, tmp_path, planted_connectome):
         import json
@@ -774,9 +762,9 @@ class TestCohortFunctionalLens:
             parcel = result.results["Fingerprint"]["fingerprint_planted_functional"]
             for target in ("A", "B"):
                 assert parcel.data[target] == pytest.approx(
-                    expected["beta_mean"][target], abs=1e-12, rel=0
+                    expected["value"][target], abs=1e-12, rel=0
                 )
-                for key in ("t", "z", "p"):
+                for key in ("t", "sd"):
                     assert parcel.metadata[key][target] == pytest.approx(
                         expected[key][target], abs=1e-12, rel=0
                     )
@@ -873,7 +861,7 @@ class TestCohortFunctionalLens:
             expected = _reference_functional_stats(root, conn_dir, "planted", subject.mask_img)
             for target in ("A", "B"):
                 assert parcel.data[target] == pytest.approx(
-                    expected["beta_mean"][target], abs=1e-12, rel=0
+                    expected["value"][target], abs=1e-12, rel=0
                 )
 
     def test_cohort_key_mismatch_still_raises(self, tmp_path, planted_connectome):
