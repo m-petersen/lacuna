@@ -458,6 +458,14 @@ def _load_parcel_data(path: Path, name: str, token: str) -> ParcelData:
     import pandas as pd
 
     df = pd.read_csv(path, sep="\t")
+    missing = [col for col in ("element", "value") if col not in df.columns]
+    if missing:
+        found = ", ".join(df.columns)
+        raise ValueError(
+            f"{path.name} has no {missing[0]!r} column (found: {found}). "
+            "This file was written by an older lacuna; re-run the analysis "
+            "(e.g. 'lacuna run ntf') to regenerate it."
+        )
     data = dict(zip(df["element"], df["value"], strict=True))
     return ParcelData(name=name, data=data, parcel_names=[token], aggregation_method="percent")
 

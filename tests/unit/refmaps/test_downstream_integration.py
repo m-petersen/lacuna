@@ -135,6 +135,30 @@ class TestStatisticsDiscovery:
 class TestReportBuild:
     """Per-subject report pages need a folded fingerprint table per set x lens."""
 
+    def test_stale_region_column_gets_an_actionable_note(self, ntf_derivatives):
+        """A TSV from an older lacuna (label column 'region', not 'element')
+        must surface as a clear note naming the file and the fix, not as
+        "unexpected renderer error: 'element'" (a leaked KeyError)."""
+        import pandas as pd
+
+        from lacuna.viz.report.build import build_reports
+
+        stale = (
+            ntf_derivatives
+            / "sub-01"
+            / "anat"
+            / "sub-01_label-lesion_method-ntf_refmap-gsp1000_lens-focal_fingerprint.tsv"
+        )
+        df = pd.read_csv(stale, sep="\t").rename(columns={"element": "region"})
+        df.to_csv(stale, sep="\t", index=False)
+
+        result = build_reports(ntf_derivatives, overwrite=True)
+        html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
+        combined = " ".join(result.warnings) + html
+        assert "no 'element' column" in combined
+        assert "older lacuna" in combined
+        assert "unexpected renderer error: 'element'" not in combined
+
     def test_ntf_sections_carry_a_radar_figure_per_lens(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
 
