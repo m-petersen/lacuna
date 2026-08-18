@@ -731,6 +731,29 @@ def _feature_section(
             return {"heading": heading, "body_html": _error_card(load_result["error"])}, None
         container = load_result["value"]
 
+        # ntf fingerprints get a radar figure (axes ordered by NT system,
+        # colored per system) above the folded table; the radar also serves
+        # as the section thumbnail on the index.
+        radar_html = ""
+        if feature.analysis == "ntf":
+            from lacuna.viz.ntatlas import render_fingerprint_radar
+
+            radar_path = (
+                image_root / subject_name / f"{feature.analysis}_{_feature_id(feature)}_radar.png"
+            )
+            radar_result = _safe_render(
+                warnings,
+                f"{slot} radar",
+                render_fingerprint_radar,
+                container.data,
+                title=f"{heading} fingerprint",
+                output_path=radar_path,
+            )
+            if radar_result["ok"]:
+                fig = {"ok": True, "src": _to_src(radar_result["value"], reports_dir, bundle)}
+                radar_html = _img_html(fig, f"{feature.analysis} / {heading} radar")
+                thumb = fig["src"]
+
         # ntf values are signed beta/t-like profiles (can be negative), so
         # they get the diverging "stat" semantic like SNM's non-load
         # parcel features; every other analysis's parcel table is
@@ -746,7 +769,7 @@ def _feature_section(
             semantic=table_semantic,
         )
         if not table_result["ok"]:
-            body = _error_card(table_result["error"])
+            body = radar_html + _error_card(table_result["error"])
         else:
             total = len(container.data)
             summary = f"{heading} — {total} elements"
@@ -757,7 +780,7 @@ def _feature_section(
                     f'<p class="table-note">full data in '
                     f'<a href="{html.escape(href)}">the TSV</a></p>'
                 )
-            body = (
+            body = radar_html + (
                 '<details class="roi-fold">'
                 f"<summary>{html.escape(summary)}</summary>"
                 f'<div class="parcel-table-wrap">{table_result["value"]}</div>'

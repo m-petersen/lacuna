@@ -211,3 +211,122 @@ def build_ntatlas_report(atlas_dir: str | Path, output_path: str | Path | None =
     parts.append("</body></html>")
     output_path.write_text("\n".join(parts))
     return output_path
+
+
+# ----------------------------------------------------------------------
+# Fingerprint radar (used by `lacuna report` for run-ntf outputs)
+# ----------------------------------------------------------------------
+
+#: One color per NT system (Okabe-Ito-derived, dark enough for text on
+#: white). 'Other' is the neutral fallback for targets outside the bundled
+#: collection's systems.
+SYSTEM_COLORS = {
+    "Acetylcholine": "#E69F00",
+    "Dopamine": "#D55E00",
+    "Endocannabinoids": "#009E73",
+    "GABA": "#56B4E9",
+    "Glutamate": "#0072B2",
+    "Histamine": "#CC79A7",
+    "Noradrenaline": "#B8860B",
+    "Opioids": "#7B52AE",
+    "Serotonin": "#C2185B",
+    "Other": "#7F7F7F",
+}
+
+
+def fingerprint_axis_order(targets) -> list[str]:
+    """Targets ordered by NT system (alphabetical, 'Other' last), then name."""
+    systems = _target_systems()
+
+    def key(target: str):
+        system = systems.get(target, "Other")
+        return (system == "Other", system, target)
+
+    return sorted(targets, key=key)
+
+
+def render_fingerprint_radar(values, *, title: str, output_path: Path) -> Path:
+    """One fingerprint as a radar PNG: axes ordered by NT system, colored per
+    system, values as a filled outline with per-target markers.
+
+    NaN values (e.g. a focal lens outside the set's support, or a structural
+    lens with no intersecting streamlines) break the outline and get no
+    marker, leaving a visible gap rather than a fabricated 0.
+    """
+    import warnings as _warnings
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    systems = _target_systems()
+    targets = fingerprint_axis_order(values)
+    data = np.array([float(values[t]) for t in targets])
+    n = len(targets)
+    angles = np.pi / 2 - np.arange(n) * 2 * np.pi / n  # clockwise from top
+
+    finite = data[np.isfinite(data)]
+    lo = min(0.0, float(finite.min())) if finite.size else 0.0
+    hi = max(0.0, float(finite.max())) if finite.size else 1.0
+    pad = 0.12 * (hi - lo or 1.0)
+
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore")
+        fig, ax = plt.subplots(figsize=(6.6, 5.4), subplot_kw={"projection": "polar"})
+        ax.set_theta_zero_location("N")
+        ax.set_theta_direction(-1)
+
+        closed = np.append(data, data[0])
+        theta = np.append(angles, angles[0])
+        ax.plot(theta, closed, color="#2F3B4C", linewidth=1.6, zorder=3)
+        ax.fill(theta, np.nan_to_num(closed, nan=lo - pad), color="#2F3B4C", alpha=0.10, zorder=1)
+
+        for angle, value, target in zip(angles, data, targets, strict=True):
+            if np.isfinite(value):
+                color = SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"])
+                ax.plot(angle, value, "o", markersize=5.5, color=color, zorder=4)
+
+        # zero reference ring when the profile crosses zero
+        if lo < 0.0 < hi:
+            ring = np.linspace(0, 2 * np.pi, 120)
+            ax.plot(
+                ring, np.zeros_like(ring), color="#AAAAAA", linewidth=0.8, linestyle="--", zorder=2
+            )
+
+        ax.set_ylim(lo - pad, hi + pad)
+        ax.set_xticks((np.pi / 2 - np.arange(n) * 2 * np.pi / n) % (2 * np.pi))
+        ax.set_xticklabels(targets, fontsize=8)
+        for label, target in zip(ax.get_xticklabels(), targets, strict=True):
+            label.set_color(SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"]))
+        ax.tick_params(axis="y", labelsize=7, colors="#888888")
+        ax.set_yticks(np.linspace(lo, hi, 4))
+        ax.grid(color="#DDDDDD", linewidth=0.6)
+        ax.spines["polar"].set_color("#CCCCCC")
+        ax.set_title(title, fontsize=11, pad=18, color="#2F3B4C")
+
+        present = []
+        for target in targets:
+            system = systems.get(target, "Other")
+            if system not in present:
+                present.append(system)
+        from matplotlib.lines import Line2D
+
+        handles = [
+            Line2D([], [], marker="o", linestyle="", color=SYSTEM_COLORS[s], label=s)
+            for s in present
+        ]
+        ax.legend(
+            handles=handles,
+            loc="center left",
+            bbox_to_anchor=(1.12, 0.5),
+            frameon=False,
+            fontsize=8,
+            handletextpad=0.4,
+        )
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
+        plt.close(fig)
+    return output_path

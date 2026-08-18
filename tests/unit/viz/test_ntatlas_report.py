@@ -95,3 +95,23 @@ class TestBuildNtatlasReport:
         # Embedded images, no file references a browser would have to fetch.
         assert "data:image/png;base64," in html
         assert 'src="target-' not in html
+
+
+class TestFingerprintRadar:
+    def test_axis_order_is_system_then_alphabet(self):
+        from lacuna.viz.ntatlas import fingerprint_axis_order
+
+        # Dopamine (D1, DAT) < Serotonin (5HT1a) alphabetically by system;
+        # unknown targets trail in 'Other'.
+        ordered = fingerprint_axis_order(["5HT1a", "FOO", "DAT", "D1"])
+        assert ordered == ["D1", "DAT", "5HT1a", "FOO"]
+
+    def test_radar_renders_png_with_nans(self, tmp_path):
+        from lacuna.viz.ntatlas import render_fingerprint_radar
+
+        values = {"D1": 0.4, "DAT": -0.2, "5HT1a": float("nan"), "FOO": 0.1}
+        out = render_fingerprint_radar(
+            values, title="functional lens", output_path=tmp_path / "radar.png"
+        )
+        assert out.exists()
+        assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

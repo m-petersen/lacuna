@@ -135,6 +135,17 @@ class TestStatisticsDiscovery:
 class TestReportBuild:
     """Per-subject report pages need a folded fingerprint table per set x lens."""
 
+    def test_ntf_sections_carry_a_radar_figure_per_lens(self, ntf_derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(ntf_derivatives)
+        html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
+        # one radar image per lens (focal + functional), served from the
+        # report's image tree
+        assert html.count("radar.png") >= 2
+        images = sorted((ntf_derivatives / "reports").rglob("*radar.png"))
+        assert len(images) >= 2
+
     def test_ntf_section_appears_under_ntf_analysis_group(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
 
