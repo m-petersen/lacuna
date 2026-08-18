@@ -153,6 +153,114 @@ class TestFunctionalProduct:
         # One read per batch file, regardless of the number of sets.
         assert len(calls) == n_batches
 
+    def test_networkmaps_written_per_target_in_the_same_pass(
+        self, fake_connectome, small_refset, tmp_path, monkeypatch
+    ):
+        """One networkmap per target, on the connectome grid, from ONE pass.
+
+        The maps are a prepare-only by-product of the batch loop; requiring a
+        second connectome read to produce them would double the cost of the
+        most expensive prepare step.
+        """
+        import lacuna.refmaps.products as products_mod
+
+        original = products_mod.read_batch_timeseries
+        calls = []
+
+        def counting_read(path):
+            calls.append(path)
+            return original(path)
+
+        monkeypatch.setattr(products_mod, "read_batch_timeseries", counting_read)
+
+        build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        assert len(calls) == len(list_connectome_batch_files(fake_connectome))
+
+        for target in small_refset.targets:
+            path = (
+                tmp_path
+                / "sets"
+                / small_refset.name
+                / f"target-{target}_lens-functional_networkmap.nii.gz"
+            )
+            assert path.exists()
+            img = nib.load(path)
+            assert img.shape == MASK_SHAPE
+            np.testing.assert_allclose(img.affine, MASK_AFFINE)
+            data = img.get_fdata()
+            # Mean correlations: bounded, and zero off the connectome mask.
+            assert np.all(np.abs(data) <= 1.0 + 1e-6)
+            off_mask = np.ones(MASK_SHAPE, dtype=bool)
+            for x, y, z in VOXEL_COORDS:
+                off_mask[x, y, z] = False
+            assert np.all(data[off_mask] == 0)
+
+    def test_networkmap_is_the_mean_voxel_correlation_oracle(
+        self, fake_connectome, small_refset, tmp_path
+    ):
+        """Each voxel's value = mean over subjects of corr(voxel BOLD, stage-1 ts)."""
+        prod = build_functional_product(
+            [small_refset], connectome_path=fake_connectome, output_dir=tmp_path
+        )[small_refset.name]
+
+        bolds = []
+        for batch in ("batch0.h5", "batch1.h5"):
+            with h5py.File(fake_connectome / batch, "r") as hf:
+                bolds.extend(hf["timeseries"][:])
+
+        for j, target in enumerate(small_refset.targets):
+            img = nib.load(
+                tmp_path
+                / "sets"
+                / small_refset.name
+                / f"target-{target}_lens-functional_networkmap.nii.gz"
+            )
+            data = img.get_fdata()
+            for v, (x, y, z) in enumerate(VOXEL_COORDS):
+                expected = np.mean(
+                    [
+                        np.corrcoef(bold[:, v], prod.timeseries[s, :, j])[0, 1]
+                        for s, bold in enumerate(bolds)
+                    ]
+                )
+                np.testing.assert_allclose(data[x, y, z], expected, rtol=1e-4, atol=1e-6)
+
+    def test_networkmap_peaks_where_the_signal_was_planted(self, tmp_path):
+        """A planted target timeseries lights up the voxels that carry it."""
+        rng = np.random.default_rng(21)
+        n_vox = len(VOXEL_COORDS)
+        mask_indices = np.array(VOXEL_COORDS).T
+
+        T = 120
+        known_ts = rng.standard_normal(T)
+        planted = np.zeros(n_vox, dtype=bool)
+        planted[:3] = True  # first three in-mask voxels carry the signal
+
+        # Map: strong on the planted voxels, small-but-nonzero elsewhere so
+        # the stage-1 mask still covers all 8 voxels.
+        map_pattern = np.where(planted, 3.0, 0.1) + 0.01 * rng.standard_normal(n_vox)
+        refset = _make_refset("net", {"T1": map_pattern})
+
+        bold = 0.3 * rng.standard_normal((T, n_vox))
+        bold[:, planted] += known_ts[:, None]
+
+        full_bold = np.zeros((1, T, n_vox), dtype=np.float32)
+        full_bold[0] = bold
+        conn_dir = tmp_path / "conn"
+        conn_dir.mkdir()
+        _write_connectome(conn_dir / "batch0.h5", full_bold, mask_indices, MASK_AFFINE, MASK_SHAPE)
+
+        out = tmp_path / "out"
+        build_functional_product([refset], connectome_path=conn_dir, output_dir=out)
+
+        img = nib.load(out / "sets" / "net" / "target-T1_lens-functional_networkmap.nii.gz")
+        data = img.get_fdata()
+        values = np.array([data[x, y, z] for x, y, z in VOXEL_COORDS])
+        assert values[planted].min() > values[~planted].max()
+        assert values[planted].min() > 0.8  # strongly coupled where planted
+
     def test_set_independence(self, fake_connectome, small_refset, second_refset, tmp_path):
         # Spec model-boundary rule: preparing set A alone vs. together with
         # set B must yield IDENTICAL timeseries for A (sets are separate

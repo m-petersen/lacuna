@@ -299,6 +299,81 @@ def _stage1_mask(refset_matrix: np.ndarray) -> np.ndarray:
     return np.all(refset_matrix != 0, axis=0)
 
 
+def _voxel_target_correlations(
+    bold_data: np.ndarray,
+    stage1_rows: np.ndarray,
+) -> np.ndarray:
+    """Correlate every voxel's timecourse with each target's stage-1 timeseries.
+
+    The per-subject building block of the functional network maps: for one
+    connectome subject, the temporal Pearson correlation between each in-mask
+    voxel's BOLD timecourse and each target's stage-1 reference timeseries.
+    One ``(n_voxels, T) @ (T, n_targets)`` matmul on z-scored inputs --
+    negligible next to reading the batch from disk.
+
+    Parameters
+    ----------
+    bold_data : np.ndarray
+        Shape ``(n_timepoints, n_voxels)`` -- the subject's masked BOLD.
+    stage1_rows : np.ndarray
+        Shape ``(n_timepoints, n_targets)`` -- that subject's stage-1
+        timeseries (the output of :func:`_stage1_timeseries`).
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(n_voxels, n_targets)``, float64. A voxel with a flat
+        timecourse (or a flat stage-1 timeseries) contributes 0.
+    """
+    n_t = bold_data.shape[0]
+
+    y = bold_data.astype(np.float64)
+    y_sd = y.std(axis=0)
+    flat_vox = y_sd == 0
+    yz = (y - y.mean(axis=0)) / np.where(flat_vox, 1.0, y_sd)
+    yz[:, flat_vox] = 0.0
+
+    x = stage1_rows.astype(np.float64)
+    x_sd = x.std(axis=0)
+    flat_tgt = x_sd == 0
+    xz = (x - x.mean(axis=0)) / np.where(flat_tgt, 1.0, x_sd)
+    xz[:, flat_tgt] = 0.0
+
+    return (yz.T @ xz) / n_t  # (n_voxels, n_targets)
+
+
+def _networkmap_path(output_dir: str | Path, set_name: str, target: str) -> Path:
+    return (
+        Path(output_dir) / "sets" / set_name / f"target-{target}_lens-functional_networkmap.nii.gz"
+    )
+
+
+def _write_functional_networkmaps(
+    refset: ReferenceMapSet,
+    mean_correlations: np.ndarray,
+    mask_indices: tuple[np.ndarray, np.ndarray, np.ndarray],
+    mask_affine: np.ndarray,
+    mask_shape: tuple[int, int, int],
+    output_dir: str | Path,
+) -> list[Path]:
+    """Write one mean voxel-correlation map per target, on the connectome grid.
+
+    Prepare-only outputs: nothing at run time reads them. They answer "which
+    voxels' BOLD tracks this target's reference timeseries", averaged across
+    the connectome's subjects -- the voxel-space picture behind the scalar
+    the functional lens later reports per lesion.
+    """
+    paths = []
+    for j, target in enumerate(refset.targets):
+        volume = np.zeros(tuple(mask_shape), dtype=np.float32)
+        volume[mask_indices[0], mask_indices[1], mask_indices[2]] = mean_correlations[:, j]
+        path = _networkmap_path(output_dir, refset.name, target)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        nib.save(nib.Nifti1Image(volume, np.asarray(mask_affine)), path)
+        paths.append(path)
+    return paths
+
+
 def _stage1_timeseries(
     bold_data: np.ndarray,
     refset_matrix: np.ndarray,
@@ -537,8 +612,14 @@ def build_functional_product(
     from that subject's already-in-memory BOLD before moving to the next
     subject (``for subject: for set:``). Per-set outputs are independent --
     preparing set A alone or alongside other sets yields identical A output
-    (the set-as-model-boundary rule: each set's stage-1 regression only
-    involves its own target maps).
+    (each target is univariate, so nothing outside a target's own map enters
+    its computation).
+
+    The same pass also accumulates one functional **network map** per target
+    (``target-<t>_lens-functional_networkmap.nii.gz`` in the set directory):
+    the mean across connectome subjects of each voxel's temporal correlation
+    with that target's stage-1 timeseries, on the connectome grid. These are
+    prepare-only, interpretive outputs -- the run-time lens never reads them.
 
     Parameters
     ----------
@@ -621,6 +702,10 @@ def build_functional_product(
                 "matrix": matrix,
                 "mask1": mask1,
                 "rows": [],
+                # Running sum of per-subject voxel-target correlations for
+                # the network maps -- accumulated during the same pass, so
+                # the maps cost no extra connectome read.
+                "netmap_sum": np.zeros((len(mask_indices[0]), len(refset.targets))),
             }
         )
 
@@ -643,7 +728,9 @@ def build_functional_product(
             subject_keys.append(subject_key(bf, i))
             bold = batch_ts[i]  # (n_timepoints, n_voxels)
             for item in prepared:
-                item["rows"].append(_stage1_timeseries(bold, item["matrix"], item["mask1"]))
+                rows = _stage1_timeseries(bold, item["matrix"], item["mask1"])
+                item["rows"].append(rows)
+                item["netmap_sum"] += _voxel_target_correlations(bold, rows)
         del batch_ts
 
     if not subject_keys:
@@ -654,6 +741,14 @@ def build_functional_product(
     for item in prepared:
         refset: ReferenceMapSet = item["refset"]
         stacked = np.stack(item["rows"], axis=0).astype(np.float32)  # (n_sub, T, k)
+        netmap_paths = _write_functional_networkmaps(
+            refset,
+            item["netmap_sum"] / len(subject_keys),
+            mask_indices,
+            mask_affine,
+            mask_shape,
+            output_dir,
+        )
         prod = FunctionalProduct(
             set_name=refset.name,
             targets=list(refset.targets),
@@ -665,6 +760,7 @@ def build_functional_product(
                 "n_subjects": len(subject_keys),
                 "n_timepoints": int(stacked.shape[1]),
                 "method": "stage1_univariate_spatial_correlation",
+                "networkmap_files": [p.name for p in netmap_paths],
                 "created_at": created_at,
                 "lacuna_version": __version__,
             },
