@@ -159,6 +159,73 @@ class TestReportBuild:
         assert "older lacuna" in combined
         assert "unexpected renderer error: 'element'" not in combined
 
+    def test_lens_specific_lesion_facets_follow_the_fingerprints(self, ntf_derivatives, tmp_path):
+        """With a sidecar-recorded atlas and a lesion mask, each lens's
+        sections are followed by the lesion outlined on THAT lens's maps
+        (focal -> NT maps; functional -> functional network maps). Lenses
+        whose map family is not built skip silently."""
+        import json as _json
+        from pathlib import Path
+
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.refmaps.store import save_set
+        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.viz.report.build import build_reports
+
+        affine = np.diag([2.0, 2.0, 2.0, 1.0])
+
+        def img(seed):
+            rng = np.random.default_rng(seed)
+            return nib.Nifti1Image(rng.standard_normal((5, 5, 5)).astype("float32"), affine)
+
+        atlas = tmp_path / "atlas"
+        refset = ReferenceMapSet(
+            name="gsp1000",
+            maps={r: img(i) for i, r in enumerate(REGIONS)},
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+            domain="neurotransmitter",
+        )
+        save_set(refset, atlas)
+        # functional network maps exist; structural ones deliberately absent
+        for r in REGIONS:
+            nib.save(img(10), atlas / f"target-{r}_lens-functional_networkmap.nii.gz")
+
+        anat = ntf_derivatives / "sub-01" / "anat"
+        for tsv in anat.glob("*_fingerprint.tsv"):
+            sidecar = Path(str(tsv)[: -len(".tsv")] + ".json")
+            sidecar.write_text(_json.dumps({"Metadata": {"ntatlas_dir": str(atlas)}}))
+        write_mask(anat / "sub-01_label-lesion_mask.nii.gz")
+
+        build_reports(ntf_derivatives, overwrite=True)
+        html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "lesion on the focal maps" in html
+        assert "lesion on the functional maps" in html
+        assert "lesion on the structural maps" not in html
+        # focal facet comes AFTER the focal fingerprint section
+        assert html.index("focal_lesion_facet") > html.index("focal_radar")
+
+    def test_ntf_tables_say_target_not_region(self, ntf_derivatives):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(ntf_derivatives)
+        html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "<th>target</th>" in html
+
+    def test_multi_lens_subjects_get_an_overlap_radar(self, ntf_derivatives):
+        """With >= 2 lenses for a set, the ntf group ends with one overlay
+        radar of all lenses (per-lens z-scored)."""
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(ntf_derivatives)
+        html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "lens overlap" in html
+        assert html.count("overlap_radar.png") >= 1
+        images = sorted((ntf_derivatives / "reports").rglob("sub-01/*overlap_radar.png"))
+        assert len(images) == 1
+
     def test_ntf_sections_carry_a_radar_figure_per_lens(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
 
@@ -189,11 +256,10 @@ class TestReportBuild:
         assert "<summary>gsp1000 — functional — 3 elements</summary>" in html
         assert 'class="parcel-table-wrap"' in html
 
-    def test_ntf_table_uses_stat_semantic_signed_sort(self, tmp_path):
-        # "stat" semantic ranks rows by |value| (like SNM/afnm stat
-        # features), not raw value like the default "load" semantic —
-        # confirm a large-magnitude negative value outranks a small
-        # positive one.
+    def test_ntf_table_ranks_by_signed_value(self, tmp_path):
+        # A fingerprint reads top-coupled to bottom-coupled: rows rank by
+        # SIGNED value descending, so a large negative sits at the bottom
+        # rather than outranking a small positive by magnitude.
         from lacuna.viz.report.build import build_reports
 
         root = tmp_path / "derivatives"
@@ -205,7 +271,7 @@ class TestReportBuild:
         )
         build_reports(root)
         html = (root / "reports" / "sub-01_report.html").read_text()
-        assert html.index("big_neg") < html.index("small_pos")
+        assert html.index("small_pos") < html.index("big_neg")
 
     def test_ntf_table_omits_t_z_p_columns_links_full_tsv(self, ntf_derivatives):
         # Deliberate scope decision (see build.py comment): the folded

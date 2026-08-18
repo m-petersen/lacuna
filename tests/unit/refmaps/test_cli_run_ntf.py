@@ -110,7 +110,7 @@ class TestParser:
         assert args.mask_space == "MNI152NLin6Asym"
         assert args.overwrite is True
         assert args.verbose_count == 1
-        assert args.structural_score == "mean"  # default
+        assert args.structural_score == "both"  # default
 
     def test_parses_structural_score(self):
         from lacuna.cli.parser import build_parser

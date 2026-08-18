@@ -262,7 +262,10 @@ def ntf_pipeline(tmp_path_factory):
 
 
 def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:
-    suffix = "_desc-temporal" if lens == "functional" else ""
+    # functional carries its method desc; structural carries its aggregate
+    # (default --structural-score both -> desc-mean is the mean file, with a
+    # desc-share sibling checked separately below).
+    suffix = {"functional": "_desc-temporal", "structural": "_desc-mean"}.get(lens, "")
     return (
         output_dir
         / sub
@@ -287,6 +290,11 @@ class TestOutputsExist:
         df = pd.read_csv(path, sep="\t")
         assert set(df["element"]) == set(TARGETS)
         assert np.isfinite(df["value"]).all()
+        if lens == "structural":
+            share_path = Path(str(path).replace("_desc-mean_", "_desc-share_"))
+            assert share_path.exists()
+            share_df = pd.read_csv(share_path, sep="\t")
+            assert np.isfinite(share_df["value"]).all()
         if lens == "functional":
             for col in ("t", "sd"):
                 assert col in df.columns

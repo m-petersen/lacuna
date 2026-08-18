@@ -20,20 +20,27 @@ def render_table(
     *,
     semantic: str = "load",
     top_n: int | None = None,
+    label_header: str = "region",
+    rank: str | None = None,
 ) -> str:
     """Sortable-friendly HTML table with inline CSS value bars.
 
-    For "stat" semantics (signed values), rows rank by magnitude
-    (``abs(value)``) so a large negative statistic outranks a small
-    positive one; other semantics rank by raw value. Non-finite values
-    (NaN) sort last and render a zero-width bar instead of poisoning the
-    peak computation.
+    Default ranking: for "stat" semantics (signed values), rows rank by
+    magnitude (``abs(value)``) so a large negative statistic outranks a
+    small positive one; other semantics rank by raw value. ``rank="value"``
+    forces signed-value descending instead (a fingerprint reads top-coupled
+    to bottom-coupled; a large negative belongs at the bottom). Non-finite
+    values (NaN) sort last and render a zero-width bar instead of poisoning
+    the peak computation. ``label_header`` names the label column ("region"
+    for parcel atlases, "target" for reference-map fingerprints).
     """
 
     def sort_key(kv: tuple[str, float]) -> float:
         value = kv[1]
         if not math.isfinite(value):
             return float("-inf")
+        if rank == "value":
+            return value
         return abs(value) if semantic == "stat" else value
 
     items = sorted(container.data.items(), key=sort_key, reverse=True)
@@ -53,6 +60,6 @@ def render_table(
         )
     return (
         "<table class='parcel-table'>"
-        "<thead><tr><th>region</th><th>value</th><th></th></tr></thead>"
+        f"<thead><tr><th>{html.escape(label_header)}</th><th>value</th><th></th></tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table>"
     )

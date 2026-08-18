@@ -767,6 +767,12 @@ def _feature_section(
         # parcel features; every other analysis's parcel table is
         # magnitude/percentage-like ("load").
         table_semantic = "stat" if feature.analysis == "ntf" else "load"
+        # ntf rows are reference-map targets, not atlas regions, and a
+        # fingerprint reads top-coupled to bottom-coupled: rank by signed
+        # value so a strong negative sits at the bottom, not the top.
+        table_kwargs = (
+            {"label_header": "target", "rank": "value"} if feature.analysis == "ntf" else {}
+        )
         table_result = _safe_render(
             warnings,
             f"{slot} table",
@@ -775,6 +781,7 @@ def _feature_section(
             "table",
             style,
             semantic=table_semantic,
+            **table_kwargs,
         )
         if not table_result["ok"]:
             body = radar_html + _error_card(table_result["error"])
@@ -796,6 +803,154 @@ def _feature_section(
             )
 
     return {"heading": heading, "body_html": body}, thumb
+
+
+def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | None:
+    """The atlas location recorded in any ntf sidecar's ``ntatlas_dir``."""
+    for feature in parcel_features:
+        if subject_name not in feature.files:
+            continue
+        path, _entities = feature.files[subject_name][0]
+        sidecar = Path(str(path)[: -len(".tsv")] + ".json")
+        if sidecar.exists():
+            try:
+                recorded = json.loads(sidecar.read_text()).get("Metadata", {}).get("ntatlas_dir")
+            except Exception:
+                recorded = None
+            if recorded and (Path(recorded) / "provenance.json").exists():
+                return Path(recorded)
+    return None
+
+
+def _with_ntf_lesion_facets(
+    subject_name: str,
+    parcel_features,
+    feature_sections: list[dict],
+    lesion_mask,
+    warnings: list[str],
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> list[dict]:
+    """Insert one lens-specific lesion facet after each lens's sections.
+
+    Each lens's fingerprint is followed by the lesion outlined on the maps
+    THAT lens reads: the NT maps for focal, the functional network maps for
+    functional, the structural network maps for structural (once per lens,
+    even when the structural lens contributes both aggregates). Missing map
+    families (network maps not built) skip silently -- the facet is
+    context, not data.
+    """
+    if lesion_mask is None or not parcel_features:
+        return feature_sections
+    atlas_dir = _ntf_atlas_dir_from_sidecars(subject_name, parcel_features)
+    if atlas_dir is None:
+        return feature_sections
+
+    from lacuna.viz.ntatlas import LENS_MAP_TEMPLATES, render_lesion_overlap_facet
+
+    # parcel_features and feature_sections are index-aligned (both built from
+    # the same sorted list); find the LAST section index of each lens.
+    last_index_by_lens: dict[str, int] = {}
+    for index, feature in enumerate(parcel_features):
+        if feature.token in LENS_MAP_TEMPLATES:
+            last_index_by_lens[feature.token] = index
+
+    out = list(feature_sections)
+    for lens in sorted(last_index_by_lens, key=last_index_by_lens.get, reverse=True):
+        slot = f"{subject_name}: ntf {lens} lesion facet"
+        out_path = image_root / subject_name / f"ntf_{lens}_lesion_facet.png"
+        result = _safe_render(
+            warnings,
+            slot,
+            render_lesion_overlap_facet,
+            atlas_dir,
+            lesion_mask,
+            output_path=out_path,
+            lens=lens,
+        )
+        if not result["ok"]:
+            if "missing from" not in str(result["error"]):
+                out.insert(
+                    last_index_by_lens[lens] + 1,
+                    {
+                        "heading": f"lesion on the {lens} maps",
+                        "body_html": _error_card(result["error"]),
+                    },
+                )
+            continue
+        fig = {"ok": True, "src": _to_src(result["value"], reports_dir, bundle)}
+        out.insert(
+            last_index_by_lens[lens] + 1,
+            {
+                "heading": f"lesion on the {lens} maps",
+                "body_html": _img_html(fig, f"{subject_name} lesion on {lens} maps"),
+            },
+        )
+    return out
+
+
+def _ntf_overlap_sections(
+    subject_name: str,
+    parcel_features,
+    warnings: list[str],
+    image_root: Path,
+    reports_dir: Path,
+    bundle: bool,
+) -> list[dict]:
+    """One lens-overlap radar per reference-map set with >= 2 lenses.
+
+    Appended after the per-lens ntf sections: every lens's fingerprint
+    z-scored within the subject and overlaid on one radar (same NT-system
+    axis ordering as the per-lens radars; lens color replaces the
+    per-target system markers).
+    """
+    from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
+
+    by_set: dict[str, dict[str, dict]] = {}
+    for feature in parcel_features:
+        if subject_name not in feature.files:
+            continue
+        path, _entities = feature.files[subject_name][0]
+        label = feature.token if not feature.desc else f"{feature.token} ({feature.desc})"
+        load_result = _safe_render(
+            warnings,
+            f"{subject_name}: ntf overlap load {label}",
+            _load_parcel_data,
+            path,
+            f"ntf-overlap-{_feature_id(feature)}",
+            feature.atlas or feature.token,
+        )
+        if load_result["ok"]:
+            by_set.setdefault(feature.atlas or "set", {})[label] = load_result["value"].data
+
+    sections: list[dict] = []
+    for set_name, values_by_lens in sorted(by_set.items()):
+        if len(values_by_lens) < 2:
+            continue
+        slot = f"{subject_name}: ntf {set_name} overlap radar"
+        out_path = image_root / subject_name / f"ntf_{set_name}_overlap_radar.png"
+        result = _safe_render(
+            warnings,
+            slot,
+            render_fingerprint_overlap_radar,
+            values_by_lens,
+            title=f"{set_name} — lens overlap",
+            output_path=out_path,
+        )
+        if not result["ok"]:
+            sections.append(
+                {"heading": f"{set_name} — lens overlap", "body_html": _error_card(result["error"])}
+            )
+            continue
+        fig = {"ok": True, "src": _to_src(result["value"], reports_dir, bundle)}
+        sections.append(
+            {
+                "heading": f"{set_name} — lens overlap",
+                "body_html": _img_html(fig, f"ntf / {set_name} lens overlap radar"),
+            }
+        )
+    return sections
 
 
 def _existing_subject_pages(reports_dir: Path) -> list[tuple[str, str]]:
@@ -1039,6 +1194,27 @@ def build_reports(
                     )
                     feature_sections.append(section)
                     thumb = thumb or sec_thumb
+                if analysis == "ntf":
+                    feature_sections = _with_ntf_lesion_facets(
+                        subject_name,
+                        parcel_features,
+                        feature_sections,
+                        getattr(subj, "lesion_mask", None),
+                        warnings,
+                        image_root,
+                        reports_dir,
+                        bundle,
+                    )
+                    feature_sections.extend(
+                        _ntf_overlap_sections(
+                            subject_name,
+                            parcel_features,
+                            warnings,
+                            image_root,
+                            reports_dir,
+                            bundle,
+                        )
+                    )
                 analysis_groups.append({"heading": analysis, "sections": feature_sections})
 
             page_html = env.get_template("subject.html").render(

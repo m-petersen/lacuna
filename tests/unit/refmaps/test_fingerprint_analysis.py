@@ -248,7 +248,7 @@ class TestStructuralLens:
             ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
 
         ids = _expected_intersecting_ids(tiny_tck, LESION_COORDS)
         assert len(ids) > 0  # fixture sanity: the lesion must catch streamlines
@@ -299,10 +299,12 @@ class TestStructuralLens:
 
         analysis = Fingerprint(ntatlas_dir=atlas, lenses=["structural"], tractogram_path=tck)
         result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_pos_structural"]
+        parcel = result.results["Fingerprint"]["fingerprint_pos_structural_mean"]
 
         share = parcel.metadata["share"]
         assert set(share) == set(prod.targets)
+        share_parcel = result.results["Fingerprint"]["fingerprint_pos_structural_share"]
+        assert share_parcel.data == pytest.approx(share, nan_ok=True)
         n_disc = parcel.metadata["n_streamlines"]
 
         ids = _expected_intersecting_ids(tck, LESION_COORDS)
@@ -317,9 +319,38 @@ class TestStructuralLens:
                 prod.combined_values("product")[ids, t_idx].mean(), rel=1e-5
             )
 
-    def test_structural_score_flag_selects_the_primary_readout(self, refmaps_dir, tmp_path):
-        """structural_score chooses which aggregate lands in `value`; both
-        aggregates are always present in the metadata under their own names."""
+    def test_default_emits_both_structural_aggregates(self, refmaps_dir, small_refset, tiny_tck):
+        """structural_score='both' (the default) produces one result per
+        aggregate: ..._structural_mean (value = per-streamline mean) and
+        ..._structural_share (value = disconnected-weight share)."""
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        prod = load_structural_product(refmaps_dir)
+
+        analysis = Fingerprint(
+            ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+        )
+        results = analysis.run(_lesion_subject()).results["Fingerprint"]
+        assert "fingerprint_small_structural_mean" in results
+        assert "fingerprint_small_structural_share" in results
+
+        mean_parcel = results["fingerprint_small_structural_mean"]
+        share_parcel = results["fingerprint_small_structural_share"]
+        ids = _expected_intersecting_ids(tiny_tck, LESION_COORDS)
+        for j, target in enumerate(prod.targets):
+            assert mean_parcel.data[target] == pytest.approx(
+                prod.combined_values("product")[ids, j].mean(), rel=1e-5
+            )
+        # share values equal the mean parcel's share metadata; both files are
+        # self-describing (mean + share dicts in both).
+        assert share_parcel.data == pytest.approx(mean_parcel.metadata["share"], nan_ok=True)
+        assert mean_parcel.metadata["method"] == "mean"
+        assert share_parcel.metadata["method"] == "share"
+
+    def test_structural_score_flag_selects_the_aggregates(self, refmaps_dir, tmp_path):
+        """Single modes emit exactly one aggregate result; both aggregates
+        are still present as metadata columns in every file."""
         from lacuna.analysis.fingerprint import Fingerprint
 
         rng = np.random.default_rng(37)
@@ -348,9 +379,10 @@ class TestStructuralLens:
                 tractogram_path=tck,
                 structural_score=score,
             )
-            parcel = analysis.run(_lesion_subject()).results["Fingerprint"][
-                "fingerprint_pos2_structural"
-            ]
+            run_results = analysis.run(_lesion_subject()).results["Fingerprint"]
+            structural_keys = [k for k in run_results if "_structural_" in k]
+            assert structural_keys == [f"fingerprint_pos2_structural_{score}"]
+            parcel = run_results[structural_keys[0]]
             assert parcel.metadata["structural_score"] == score
             assert set(parcel.metadata["mean"]) == {"P1"}
             assert set(parcel.metadata["share"]) == {"P1"}
@@ -394,7 +426,7 @@ class TestStructuralLens:
         )
         analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tck)
         result = analysis.run(lesion)
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
         assert all(np.isnan(v) for v in parcel.metadata["share"].values())
 
     def test_no_intersecting_streamlines_scores_nan(self, refmaps_dir, small_refset, tmp_path):
@@ -418,7 +450,7 @@ class TestStructuralLens:
 
         analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tck)
         result = analysis.run(lesion)
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
         assert parcel.metadata["n_streamlines"] == 0
         # NaN, not 0.0: there is no data, and 0.0 would place the lesion at
         # the set's mean and rank it as an ordinary result -- the same
@@ -457,7 +489,7 @@ class TestStructuralLens:
 
         analysis = Fingerprint(ntatlas_dir=atlas, lenses=["structural"], tractogram_path=tck)
         result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_known_structural"]
+        parcel = result.results["Fingerprint"]["fingerprint_known_structural_mean"]
 
         weights = np.repeat(np.array(known_values, dtype=np.float64) ** 2, 2)
         z_weights = (weights - weights.mean()) / weights.std()
@@ -482,7 +514,7 @@ class TestStructuralLens:
         with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
             result = analysis.run(_lesion_subject())
 
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
         assert parcel.metadata["n_streamlines"] < _MIN_RELIABLE_STREAMLINES
 
         messages = [r.getMessage() for r in caplog.records]
@@ -509,7 +541,7 @@ class TestStructuralLens:
         with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
             result = analysis.run(_lesion_subject())
 
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
         assert parcel.metadata["n_streamlines"] >= _MIN_RELIABLE_STREAMLINES
 
         messages = [r.getMessage() for r in caplog.records]
@@ -616,7 +648,7 @@ class TestStructuralLens:
             tractogram_path=tck_path,
         )
         result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_precision_test_structural"]
+        parcel = result.results["Fingerprint"]["fingerprint_precision_test_structural_mean"]
 
         # The computed mean should match the float64 reference very closely
         # (within ~1e-9 due to final conversion to float), not ~1e-5 due to
@@ -1078,8 +1110,12 @@ class TestCohortFunctionalLens:
         ]
 
         for single, batched in zip(singles, cohort, strict=True):
-            for lens in ("focal", "structural", "functional"):
-                key = f"fingerprint_small_{lens}"
+            for key in (
+                "fingerprint_small_focal",
+                "fingerprint_small_structural_mean",
+                "fingerprint_small_structural_share",
+                "fingerprint_small_functional",
+            ):
                 assert batched.results["Fingerprint"][key].data == pytest.approx(
                     single.results["Fingerprint"][key].data, nan_ok=True
                 )
@@ -1333,8 +1369,8 @@ class TestTractogramVoxelizationCache:
         assert len(calls) == 1
         # Both subjects still got real (differing lesions -> potentially
         # differing) structural results.
-        p1 = result_1.results["Fingerprint"]["fingerprint_small_structural"]
-        p2 = result_2.results["Fingerprint"]["fingerprint_small_structural"]
+        p1 = result_1.results["Fingerprint"]["fingerprint_small_structural_mean"]
+        p2 = result_2.results["Fingerprint"]["fingerprint_small_structural_mean"]
         assert p1.metadata["n_streamlines"] > 0
         assert set(p1.data) == set(p2.data)
 

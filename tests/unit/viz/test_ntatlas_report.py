@@ -115,3 +115,66 @@ class TestFingerprintRadar:
         )
         assert out.exists()
         assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+class TestOverlapRadar:
+    def test_overlap_radar_renders_png(self, tmp_path):
+        from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
+
+        values_by_lens = {
+            "focal": {"D1": 0.4, "DAT": -0.2, "5HT1a": 1.0},
+            "functional": {"D1": 0.1, "DAT": 0.3, "5HT1a": float("nan")},
+        }
+        out = render_fingerprint_overlap_radar(
+            values_by_lens, title="nt lens overlap", output_path=tmp_path / "overlap.png"
+        )
+        assert out.exists()
+        assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    def test_overlap_requires_at_least_two_lenses(self, tmp_path):
+        from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
+
+        with pytest.raises(ValueError, match="at least two"):
+            render_fingerprint_overlap_radar(
+                {"focal": {"D1": 1.0}}, title="x", output_path=tmp_path / "o.png"
+            )
+
+
+class TestNtfTableRendering:
+    def test_target_header_and_signed_value_ordering(self):
+        """ntf tables label the rows 'target' and rank by signed value
+        descending -- a large negative must sort last, not first."""
+        from lacuna.core.data_types import ParcelData
+        from lacuna.viz.renderers.parcel_data import render_table
+        from lacuna.viz.style import Style
+
+        container = ParcelData(
+            name="x",
+            data={"A": 0.2, "B": -5.0, "C": 1.0, "D": float("nan")},
+        )
+        html = render_table(
+            container, Style(), semantic="stat", label_header="target", rank="value"
+        )
+        assert "<th>target</th>" in html
+        assert "<th>region</th>" not in html
+        order = [html.index(f"<tr><td>{t}</td>") for t in ("C", "A", "B", "D")]
+        assert order == sorted(order)
+
+
+class TestLesionOverlapFacet:
+    def test_facet_renders_png(self, atlas_dir, tmp_path):
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.viz.ntatlas import render_lesion_overlap_facet
+
+        lesion = np.zeros(MASK_SHAPE, dtype="uint8")
+        lesion[1:3, 1:3, 2] = 1
+        lesion_path = tmp_path / "lesion.nii.gz"
+        nib.save(nib.Nifti1Image(lesion, MASK_AFFINE), lesion_path)
+
+        out = render_lesion_overlap_facet(
+            atlas_dir, lesion_path, output_path=tmp_path / "facet.png"
+        )
+        assert out.exists()
+        assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

@@ -965,12 +965,14 @@ def export_bids_derivatives(
                         ntf_metadata = value.metadata or {}
                         lens = ntf_metadata.get("lens")
                         # The functional lens records its method (e.g.
-                        # "temporal") in a desc entity so alternative methods
-                        # can coexist later without breaking naming or
-                        # discovery; focal/structural carry no desc.
+                        # "temporal") and the structural lens its aggregate
+                        # ("mean"/"share") in a desc entity, so alternative
+                        # methods and the two structural aggregates coexist
+                        # without breaking naming or discovery; focal carries
+                        # no desc.
                         desc = (
                             to_bids_label(str(ntf_metadata["method"]))
-                            if lens == "functional" and ntf_metadata.get("method")
+                            if lens in ("functional", "structural") and ntf_metadata.get("method")
                             else None
                         )
                         bf = BidsFilename(

@@ -122,16 +122,17 @@ class Fingerprint(BaseAnalysis):
         Tractogram (``.tck``) for the structural lens. Must be the same
         tractogram the structural product was built from (validated via
         streamline count).
-    structural_score : {"mean", "share"}, default "mean"
-        Which structural aggregate becomes the lens's primary ``value``
-        (the column downstream statistics consume). ``mean`` is the
+    structural_score : {"both", "mean", "share"}, default "both"
+        Which structural aggregates to emit as results. ``mean`` is the
         per-streamline mean weight over the interrupted streamlines
         (size-independent: what kind of streamlines were cut); ``share`` is
         the disconnected-weight share, the fraction of the tractogram's
         total weight for the target carried by the interrupted streamlines
         (size-coupled: how much of the target's connectivity was cut).
-        Both aggregates are always reported under their own names in the
-        result metadata and TSV regardless of this choice.
+        ``both`` (the default) emits one result per aggregate
+        (``..._structural_mean`` / ``..._structural_share``, exported as
+        ``desc-mean`` / ``desc-share`` fingerprint files). Each file also
+        carries both aggregates as ``mean``/``share`` TSV columns.
     verbose : bool, default False
         Print progress messages.
     keep_intermediate : bool, default False
@@ -184,7 +185,7 @@ class Fingerprint(BaseAnalysis):
     display_name = "Neurotransmitter fingerprinting"
 
     #: Structural aggregates the lens can report as its primary ``value``.
-    STRUCTURAL_SCORES = ("mean", "share")
+    STRUCTURAL_SCORES = ("both", "mean", "share")
 
     def __init__(
         self,
@@ -192,7 +193,7 @@ class Fingerprint(BaseAnalysis):
         lenses: list[str] | None = None,
         connectome_path: str | Path | None = None,
         tractogram_path: str | Path | None = None,
-        structural_score: str = "mean",
+        structural_score: str = "both",
         verbose: bool = False,
         keep_intermediate: bool = False,
     ) -> None:
@@ -482,12 +483,13 @@ class Fingerprint(BaseAnalysis):
             refset = self._refsets[name]
             for lens in lenses:
                 if lens == "focal":
-                    result = self._focal_result(refset, mask_data)
+                    lens_results = [self._focal_result(refset, mask_data)]
                 elif lens == "structural":
-                    result = self._structural_result(name, intersecting_ids, mask_data)
+                    lens_results = self._structural_results(name, intersecting_ids, mask_data)
                 else:
-                    result = self._functional_result(name, functional_stats[name])
-                results[result.name] = result
+                    lens_results = [self._functional_result(name, functional_stats[name])]
+                for result in lens_results:
+                    results[result.name] = result
         return results
 
     # ------------------------------------------------------------------
@@ -696,15 +698,16 @@ class Fingerprint(BaseAnalysis):
             per_streamline_hits[nonempty] = np.add.reduceat(hit, offsets[nonempty])
         return np.flatnonzero(per_streamline_hits > 0).astype(np.int64)
 
-    def _structural_result(
+    def _structural_results(
         self, set_name: str, intersecting_ids: np.ndarray, mask_data: SubjectData
-    ) -> ParcelData:
+    ) -> list[ParcelData]:
         """Aggregate per-streamline weights over the intersecting streamlines.
 
-        Two aggregates are reported per target, answering different
-        questions; ``structural_score`` chooses which one is the primary
-        ``value`` (what downstream statistics consume), and both always
-        appear under their own names in the metadata and as TSV columns:
+        Two aggregates answer different questions; ``structural_score``
+        selects which become results (``both``, the default, emits one
+        result per aggregate — exported as ``desc-mean`` / ``desc-share``
+        fingerprint files). Each result also carries both aggregates as
+        ``mean``/``share`` TSV columns, so either file is self-describing:
 
         ``mean`` -- the **per-streamline mean**: the mean weight per
         disconnected streamline (under the default ``product`` rule, the
@@ -786,19 +789,7 @@ class Fingerprint(BaseAnalysis):
                 _MIN_RELIABLE_STREAMLINES,
             )
 
-        metadata = {
-            "set": set_name,
-            "lens": "structural",
-            "method": "mean",
-            "structural_score": self.structural_score,
-            "n_streamlines": n_intersecting,
-            "se": se,
-            "endpoint_combine": _ENDPOINT_COMBINE,
-            "mean": scores,
-            "tractogram_path": str(self.tractogram_path),
-            "ntatlas_dir": str(self.ntatlas_dir),
-        }
-        primary = scores
+        aggregates: dict[str, dict[str, float]] = {"mean": scores}
         if _ENDPOINT_COMBINE == "product":
             # The disconnected-weight share (see the docstring), exact via
             # the whole-tractogram raw-weight statistics. NaN mirrors mean:
@@ -814,22 +805,43 @@ class Fingerprint(BaseAnalysis):
                     mean_w = stats["mean"][target]
                     sd_w = stats["sd"][target]
                     share[target] = float(n_intersecting * (scores[target] * sd_w + mean_w) / sum_w)
-            metadata["share"] = share
-            if self.structural_score == "share":
-                primary = share
-        elif self.structural_score == "share":
+            aggregates["share"] = share
+        elif self.structural_score in ("share", "both"):
             raise RefmapError(
-                "structural_score='share' requires the 'product' endpoint "
-                f"combination rule (got {_ENDPOINT_COMBINE!r}): the share is "
-                "defined on raw product weights."
+                f"structural_score={self.structural_score!r} requires the "
+                f"'product' endpoint combination rule (got {_ENDPOINT_COMBINE!r}): "
+                "the share is defined on raw product weights."
             )
-        return ParcelData(
-            name=f"fingerprint_{set_name}_structural",
-            data=dict(primary),
-            region_labels=list(prod.targets),
-            aggregation_method=self.structural_score,
-            metadata=metadata,
+
+        selected = (
+            ("mean", "share") if self.structural_score == "both" else (self.structural_score,)
         )
+        results = []
+        for aggregate in selected:
+            metadata = {
+                "set": set_name,
+                "lens": "structural",
+                "method": aggregate,
+                "structural_score": aggregate,
+                "n_streamlines": n_intersecting,
+                "se": se,
+                "endpoint_combine": _ENDPOINT_COMBINE,
+                "tractogram_path": str(self.tractogram_path),
+                "ntatlas_dir": str(self.ntatlas_dir),
+            }
+            # Both aggregates ride along as TSV columns in every file.
+            for agg_name, agg_values in aggregates.items():
+                metadata[agg_name] = agg_values
+            results.append(
+                ParcelData(
+                    name=f"fingerprint_{set_name}_structural_{aggregate}",
+                    data=dict(aggregates[aggregate]),
+                    region_labels=list(prod.targets),
+                    aggregation_method=aggregate,
+                    metadata=metadata,
+                )
+            )
+        return results
 
     # ------------------------------------------------------------------
     # Functional lens

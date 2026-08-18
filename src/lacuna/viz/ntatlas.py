@@ -265,7 +265,10 @@ def render_fingerprint_radar(values, *, title: str, output_path: Path) -> Path:
     targets = fingerprint_axis_order(values)
     data = np.array([float(values[t]) for t in targets])
     n = len(targets)
-    angles = np.pi / 2 - np.arange(n) * 2 * np.pi / n  # clockwise from top
+    # Plain increasing angles: with theta zero at N and direction -1 below,
+    # axis 0 (the alphabetically first system's first target) sits at the
+    # top and the order runs clockwise.
+    angles = np.arange(n) * 2 * np.pi / n
 
     finite = data[np.isfinite(data)]
     lo = min(0.0, float(finite.min())) if finite.size else 0.0
@@ -296,7 +299,7 @@ def render_fingerprint_radar(values, *, title: str, output_path: Path) -> Path:
             )
 
         ax.set_ylim(lo - pad, hi + pad)
-        ax.set_xticks((np.pi / 2 - np.arange(n) * 2 * np.pi / n) % (2 * np.pi))
+        ax.set_xticks(angles)
         ax.set_xticklabels(targets, fontsize=8)
         for label, target in zip(ax.get_xticklabels(), targets, strict=True):
             label.set_color(SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"]))
@@ -328,5 +331,205 @@ def render_fingerprint_radar(values, *, title: str, output_path: Path) -> Path:
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
+        plt.close(fig)
+    return output_path
+
+
+#: One color per lens for the overlap radar (extended cyclically for any
+#: extra entries, e.g. the two structural aggregates).
+LENS_COLORS = {
+    "focal": "#D55E00",
+    "structural": "#0072B2",
+    "functional": "#009E73",
+}
+_LENS_FALLBACK_COLORS = ("#CC79A7", "#E69F00", "#56B4E9", "#7B52AE")
+
+
+def render_fingerprint_overlap_radar(values_by_lens, *, title: str, output_path: Path) -> Path:
+    """All lenses of one subject overlaid on a single radar.
+
+    Cross-lens magnitudes are not comparable, so each lens's vector is
+    z-scored within the subject before plotting (NaN-aware) -- the overlay
+    compares SHAPES, exactly the quantity that is comparable across lenses.
+    Axis ordering matches the per-lens radars (NT system, then alphabet);
+    per-target system markers are deliberately omitted here -- color
+    distinguishes the lenses instead.
+    """
+    import warnings as _warnings
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    if len(values_by_lens) < 2:
+        raise ValueError(f"Overlap radar needs at least two lenses, got {len(values_by_lens)}.")
+
+    targets = fingerprint_axis_order(set().union(*(v.keys() for v in values_by_lens.values())))
+    n = len(targets)
+    angles = np.arange(n) * 2 * np.pi / n  # axis 0 at top, clockwise (see below)
+
+    def zscored(values) -> np.ndarray:
+        row = np.array([float(values.get(t, np.nan)) for t in targets])
+        finite = row[np.isfinite(row)]
+        if finite.size < 2 or finite.std() == 0:
+            return row - (finite.mean() if finite.size else 0.0)
+        return (row - finite.mean()) / finite.std()
+
+    profiles = {lens: zscored(values) for lens, values in values_by_lens.items()}
+    all_finite = np.concatenate([p[np.isfinite(p)] for p in profiles.values()])
+    lo = min(0.0, float(all_finite.min())) if all_finite.size else -1.0
+    hi = max(0.0, float(all_finite.max())) if all_finite.size else 1.0
+    pad = 0.12 * (hi - lo or 1.0)
+
+    fallback = iter(_LENS_FALLBACK_COLORS * 4)
+    theta = np.append(angles, angles[0])
+
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore")
+        fig, ax = plt.subplots(figsize=(6.6, 5.4), subplot_kw={"projection": "polar"})
+        ax.set_theta_zero_location("N")
+        ax.set_theta_direction(-1)
+
+        for lens, profile in profiles.items():
+            color = LENS_COLORS.get(lens.split(" ")[0], None) or next(fallback)
+            closed = np.append(profile, profile[0])
+            ax.plot(theta, closed, color=color, linewidth=1.7, label=lens, zorder=3)
+            ax.fill(theta, np.nan_to_num(closed, nan=lo - pad), color=color, alpha=0.06, zorder=1)
+
+        ring = np.linspace(0, 2 * np.pi, 120)
+        ax.plot(ring, np.zeros_like(ring), color="#AAAAAA", linewidth=0.8, linestyle="--", zorder=2)
+
+        ax.set_ylim(lo - pad, hi + pad)
+        ax.set_xticks(angles)
+        ax.set_xticklabels(targets, fontsize=8, color="#444444")
+        ax.tick_params(axis="y", labelsize=7, colors="#888888")
+        ax.set_yticks(np.linspace(lo, hi, 4))
+        ax.grid(color="#DDDDDD", linewidth=0.6)
+        ax.spines["polar"].set_color("#CCCCCC")
+        ax.set_title(
+            f"{title}\n(each lens z-scored within subject)", fontsize=10.5, pad=18, color="#2F3B4C"
+        )
+        ax.legend(
+            loc="center left",
+            bbox_to_anchor=(1.12, 0.5),
+            frameon=False,
+            fontsize=8,
+            handletextpad=0.6,
+        )
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
+        plt.close(fig)
+    return output_path
+
+
+#: Per-lens map family for the lesion facet: filename template within the
+#: atlas directory + the facet's title fragment.
+LENS_MAP_TEMPLATES = {
+    "focal": ("{target}.nii.gz", "NT maps"),
+    "functional": (
+        "target-{target}_lens-functional_networkmap.nii.gz",
+        "functional network maps",
+    ),
+    "structural": (
+        "target-{target}_lens-structural_networkmap.nii.gz",
+        "structural network maps",
+    ),
+}
+
+
+def render_lesion_overlap_facet(
+    atlas_dir: str | Path,
+    lesion_path: str | Path,
+    *,
+    output_path: Path,
+    lens: str = "focal",
+) -> Path:
+    """Small-multiples axial view: the lesion outlined on one lens's maps.
+
+    One shared axial slice (through the lesion's center of mass) across all
+    targets, ordered like the radars (NT system, then alphabet), each panel
+    just the map plus the lesion contour and a system-colored target label
+    -- minimal annotation by design. Per lens, the maps are the ones that
+    lens actually reads: the z-scored NT maps for focal, the functional
+    network maps for functional, the structural network maps for
+    structural. It answers the question a fingerprint reader has first:
+    WHICH of this lens's territories does the lesion actually sit in?
+
+    Raises FileNotFoundError when the lens's maps are not in the atlas
+    (network maps not built yet).
+    """
+    import warnings as _warnings
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import nibabel as nib
+    import numpy as np
+    from nilearn.image import resample_to_img
+
+    from lacuna.refmaps.store import load_set
+
+    atlas_dir = Path(atlas_dir)
+    refset = load_set(atlas_dir)
+    systems = _target_systems()
+    targets = fingerprint_axis_order(refset.targets)
+    del refset
+
+    template, _title_maps = LENS_MAP_TEMPLATES[lens]
+    map_paths = {t: atlas_dir / template.format(target=t) for t in targets}
+    missing = [t for t, mp in map_paths.items() if not mp.exists()]
+    if missing:
+        raise FileNotFoundError(
+            f"{len(missing)} {lens} map(s) missing from {atlas_dir} "
+            f"(e.g. {map_paths[missing[0]].name}); build them with "
+            "'lacuna prepare ntf'."
+        )
+    map_imgs = {t: nib.load(mp) for t, mp in map_paths.items()}
+
+    reference_img = map_imgs[targets[0]]
+    lesion_img = nib.load(lesion_path)
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore")
+        lesion_on_grid = resample_to_img(
+            lesion_img, reference_img, interpolation="nearest", force_resample=True
+        )
+    lesion = np.asarray(lesion_on_grid.dataobj) > 0
+    if lesion.any():
+        k = int(round(np.mean(np.nonzero(lesion)[2])))
+    else:
+        k = reference_img.shape[2] // 2
+
+    n = len(targets)
+    ncols = 6
+    nrows = -(-n // ncols)
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore")
+        fig, axes = plt.subplots(nrows, ncols, figsize=(1.55 * ncols, 1.8 * nrows))
+        vmax_all = (
+            max(float(np.abs(np.asarray(map_imgs[t].dataobj)[:, :, k]).max()) for t in targets)
+            or 1.0
+        )
+        for ax, target in zip(np.ravel(axes), targets, strict=False):
+            data = np.asarray(map_imgs[target].dataobj)[:, :, k].T
+            masked = np.ma.masked_where(data == 0, data)
+            ax.imshow(masked, origin="lower", cmap="RdBu_r", vmin=-vmax_all, vmax=vmax_all)
+            ax.contour(lesion[:, :, k].T, levels=[0.5], colors="#00E5CC", linewidths=1.1)
+            color = SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"])
+            ax.set_title(target, fontsize=8, color=color, pad=2)
+            ax.set_axis_off()
+        for ax in np.ravel(axes)[n:]:
+            ax.set_axis_off()
+        fig.suptitle(
+            f"lesion (outline) on the {_title_maps} -- axial z-index {k}",
+            fontsize=9,
+            color="#555555",
+        )
+        fig.tight_layout(rect=(0, 0, 1, 0.97))
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_path, dpi=150, facecolor="white")
         plt.close(fig)
     return output_path
