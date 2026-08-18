@@ -28,22 +28,22 @@ GROUP_A (x-index 0) and GROUP_B (x-index 1) -- the same corner-block pattern
 ``tests/unit/refmaps/test_products.py`` and ``test_fingerprint_analysis.py``
 use. Three target maps (TA/TB/TC) are painted so TA is large on GROUP_A and
 small on GROUP_B, TB is the mirror image, and TC is a neutral, group-balanced
-checkerboard (keeps the 3-target stage-1 design full rank without biasing
-either group).
+checkerboard (balances the groups without biasing either).
 
 A fake functional connectome's BOLD is synthesized as an exact linear mixture
 of three independent per-(connectome-)subject component timeseries weighted
-by TA/TB/TC's *raw* voxel values plus small noise. Because the stage-1
-regression in ``build_functional_product`` demeans across voxels before
-solving, and z-scoring a target map is just a per-column affine transform,
-the recovered per-target "reference timeseries" is (up to a positive scale)
-exactly the corresponding component timeseries -- see the reasoning inline
-below. A patient lesion sitting on GROUP_A therefore has a seed timecourse
-dominated by the TA component (weight 3.0) with only trace TB/TC leakage
-(weight 0.3/1.5), while a GROUP_B lesion has the opposite weighting -- so the
-functional lens's joint regression must recover a systematically higher beta
-on target TA for the GROUP_A patient than the GROUP_B patient, for every
-connectome subject and hence in the cross-subject mean too. The focal lens's
+by TA/TB/TC's *raw* voxel values plus small noise. Because the univariate
+stage-1 correlation in ``build_functional_product`` demeans across voxels,
+and z-scoring a target map is just a per-column affine transform, the
+recovered per-target "reference timeseries" tracks (monotonically, with
+positive association) the corresponding component timeseries -- see the
+reasoning inline below. A patient lesion sitting on GROUP_A therefore has a
+seed timecourse dominated by the TA component (weight 3.0) with only trace
+TB/TC leakage (weight 0.3/1.5), while a GROUP_B lesion has the opposite
+weighting -- so the functional lens's univariate correlation must recover a
+systematically higher value on target TA for the GROUP_A patient than the
+GROUP_B patient, for every connectome subject and hence in the cross-subject
+mean too. The focal lens's
 planted association is even more direct: it is just the mean z-scored TA map
 value under each lesion, and TA is high under GROUP_A by construction.
 
@@ -283,9 +283,13 @@ class TestOutputsExist:
         assert set(df["element"]) == set(TARGETS)
         assert np.isfinite(df["value"]).all()
         if lens == "functional":
-            for col in ("t", "z", "p"):
+            for col in ("t", "sd"):
                 assert col in df.columns
                 assert np.isfinite(df[col]).all()
+            # No p/z: a test across normative connectome subjects addresses
+            # no hypothesis about the lesion (see Fingerprint._group_stats).
+            assert "p" not in df.columns
+            assert "z" not in df.columns
 
 
 # ----------------------------------------------------------------------

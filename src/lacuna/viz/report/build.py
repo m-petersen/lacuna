@@ -711,18 +711,14 @@ def _feature_section(
         )
         thumb = fig["src"] if fig["ok"] else None
     else:  # parcel: full table, folded into a collapsed <details>
-        # NOTE on the ntf functional lens's extra t/z/p columns: _load_parcel_data
+        # NOTE on the ntf functional lens's extra t/sd columns: _load_parcel_data
         # only reads element/value (like every other parcel feature), so those
         # columns never reach this table. They are not lost — the "full data in
         # the TSV" link below points at the raw file, which has them — but they
-        # are deliberately not rendered as extra table columns here. Doing so
-        # would need a bespoke renderer (the generic ParcelData "table" mark is
-        # element/value only) and a p<0.05 significance highlight distinct from
-        # _render_group_vectorstats_table's group-level "pvalue"-substring
-        # convention (this is a literal "p" column, not that convention, and
-        # highlighting it would need its own rule). Given every other feature
-        # kind's per-subject table is element/value-only, keeping ntf consistent
-        # with that shape was judged more valuable than one-off richness here.
+        # are deliberately not rendered as extra table columns here: the
+        # generic ParcelData "table" mark is element/value only, and every
+        # other feature kind's per-subject table has that shape, so keeping
+        # ntf consistent was judged more valuable than one-off richness.
         load_result = _safe_render(
             warnings,
             f"{slot} load",
