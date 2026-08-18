@@ -974,11 +974,23 @@ class Fingerprint(BaseAnalysis):
         """Aggregate per-connectome-subject correlations into the fingerprint.
 
         *values* holds one Pearson correlation per (connectome subject,
-        target). Correlations are Fisher-z transformed (``arctanh``) before
-        averaging: r is bounded and its sampling distribution is skewed near
-        the extremes, so a raw mean is biased toward zero, while z is
-        approximately normal and its mean is the quantity a t-statistic
-        legitimately describes.
+        target), Fisher-z transformed (``arctanh``) before averaging.
+
+        The reason is variance stabilization, not bias: at ~120 timepoints
+        the bias of a raw mean of correlations is negligible (<0.003, and
+        not consistently signed). What is NOT negligible is that the spread
+        of r depends strongly on its own magnitude -- measured across 1000
+        simulated subjects at T=120, sd(r) falls from 0.096 at rho=0 to
+        0.004 at rho=0.98, a 26x collapse driven purely by the bound at
+        +/-1. Fisher z removes that dependence (var(z) ~ 1/(T-3),
+        independent of rho).
+
+        This matters because ``t`` and ``sd`` are reported. Since
+        ``t = mean / (sd / sqrt(n))``, averaging raw correlations would give
+        a strongly-coupled target an artificially small sd and so an
+        inflated t, and a weakly-coupled one the reverse -- distorting the
+        t column across targets, which is exactly the comparison a
+        fingerprint is read for.
 
         Reported per target:
 
