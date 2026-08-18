@@ -435,6 +435,36 @@ class TestFunctionalExtraColumns:
         assert df.loc[df["element"] == "C", "t"].item() == pytest.approx(9.9)
         assert df.loc[df["element"] == "C", "sd"].item() == pytest.approx(8.8)
 
+    def test_structural_share_added_as_column(self, tmp_path):
+        """The structural lens exports both readouts: value (per-streamline
+        mean) and share (disconnected-weight share)."""
+        from lacuna.core.data_types import ParcelData
+        from lacuna.io.bids import export_parcel_data
+
+        result = ParcelData(
+            name="fingerprint_testset_structural",
+            data={"A": 0.5, "B": -0.2},
+            region_labels=["A", "B"],
+            aggregation_method="mean",
+            metadata={
+                "set": "testset",
+                "lens": "structural",
+                "method": "mean",
+                "share": {"A": 0.012, "B": 0.003},
+                "n_streamlines": 42,
+            },
+        )
+        tsv_path = export_parcel_data(
+            result,
+            tmp_path,
+            subject_id="sub-01",
+            desc="method-ntf_refmap-testset_lens-structural_fingerprint",
+        )
+        df = pd.read_csv(tsv_path, sep="\t")
+        assert list(df.columns) == ["element", "value", "share"]
+        assert df.loc[df["element"] == "A", "share"].item() == pytest.approx(0.012)
+        assert df.loc[df["element"] == "B", "share"].item() == pytest.approx(0.003)
+
     def test_focal_result_has_no_extra_columns(self, tmp_path):
         from lacuna.core.data_types import ParcelData
         from lacuna.io.bids import export_parcel_data

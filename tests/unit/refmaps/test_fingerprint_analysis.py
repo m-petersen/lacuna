@@ -262,10 +262,15 @@ class TestStructuralLens:
         assert parcel.metadata["lens"] == "structural"
         assert parcel.metadata["endpoint_combine"] == "product"
 
-    def test_structural_extensive_score_recoverable_from_metadata(self, refmaps_dir, tmp_path):
-        """The intensive (mean over disconnected) value is reported; the
-        extensive share-of-total-weight score must be exactly recoverable
-        from the sidecar's extensive_conversion block."""
+    def test_structural_share_reported_alongside_the_mean(self, refmaps_dir, tmp_path):
+        """Both structural readouts are reported directly, per target.
+
+        ``value`` is the per-streamline mean weight over the disconnected
+        streamlines (size-independent); ``share`` is the disconnected-weight
+        share -- the fraction of the tractogram's total raw weight carried by
+        the disconnected streamlines (Koch's Percent analogue; grows with
+        lesion size). ``share`` must equal the direct raw-weight computation.
+        """
         from lacuna.analysis.fingerprint import Fingerprint
 
         rng = np.random.default_rng(31)
@@ -300,22 +305,45 @@ class TestStructuralLens:
         result = analysis.run(_lesion_subject())
         parcel = result.results["Fingerprint"]["fingerprint_pos_structural"]
 
-        conv = parcel.metadata["extensive_conversion"]
+        share = parcel.metadata["share"]
+        assert set(share) == set(prod.targets)
         n_disc = parcel.metadata["n_streamlines"]
-        assert conv["n_streamlines_total"] == prod.endpoint_values_raw.shape[0]
 
         ids = _expected_intersecting_ids(tck, LESION_COORDS)
         assert n_disc == len(ids) == 3
         for t_idx, target in enumerate(prod.targets):
             raw = prod.endpoint_values_raw[:, :, t_idx].astype(np.float64)
             w = raw[:, 0] * raw[:, 1]
-            extensive_direct = w[ids].sum() / w.sum()
-            reconstructed = (
-                n_disc
-                * (parcel.data[target] * conv["weight_sd"][target] + conv["weight_mean"][target])
-                / conv["sum_all_weights"][target]
+            share_direct = w[ids].sum() / w.sum()
+            assert share[target] == pytest.approx(share_direct, rel=1e-5)
+            # value stays the size-independent per-streamline mean.
+            assert parcel.data[target] == pytest.approx(
+                prod.combined_values("product")[ids, t_idx].mean(), rel=1e-5
             )
-            assert reconstructed == pytest.approx(extensive_direct, rel=1e-5)
+
+    def test_structural_share_is_nan_when_nothing_intersects(self, refmaps_dir, small_refset):
+        """Same NaN convention as value: no data is not a share of 0."""
+        from nibabel.streamlines import Tractogram as _Tractogram
+
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        streams = [np.array([[0.1, 0.1, 0.1], [0.5, 0.5, 0.5]], dtype=np.float32) for _ in range(4)]
+        tck = refmaps_dir / "far.tck"
+        nib.streamlines.save(_Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
+        build_structural_product([small_refset], tractogram_path=tck, output_dir=refmaps_dir)
+
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        data[3, 3, 3] = 1.0
+        lesion = SubjectData(
+            mask_img=nib.Nifti1Image(data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-02"},
+        )
+        analysis = Fingerprint(refmaps_dir=refmaps_dir, lenses=["structural"], tractogram_path=tck)
+        result = analysis.run(lesion)
+        parcel = result.results["Fingerprint"]["fingerprint_small_structural"]
+        assert all(np.isnan(v) for v in parcel.metadata["share"].values())
 
     def test_no_intersecting_streamlines_scores_nan(self, refmaps_dir, small_refset, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -1004,10 +1032,22 @@ class TestCohortFunctionalLens:
                 assert batched.results["Fingerprint"][key].data == pytest.approx(
                     single.results["Fingerprint"][key].data, nan_ok=True
                 )
-                assert (
-                    batched.results["Fingerprint"][key].metadata
-                    == single.results["Fingerprint"][key].metadata
-                )
+                # Metadata may hold NaN-valued per-target dicts (e.g. the
+                # structural share when nothing carries weight), so compare
+                # those approx with nan_ok rather than by strict equality.
+                single_meta = single.results["Fingerprint"][key].metadata
+                batched_meta = batched.results["Fingerprint"][key].metadata
+                assert set(batched_meta) == set(single_meta)
+                for mk, mv in single_meta.items():
+                    bv = batched_meta[mk]
+                    if (
+                        isinstance(mv, dict)
+                        and mv
+                        and all(isinstance(x, float) for x in mv.values())
+                    ):
+                        assert bv == pytest.approx(mv, nan_ok=True), mk
+                    else:
+                        assert bv == mv, mk
 
     def test_lesion_failing_preparation_is_dropped_not_fatal(self, refmaps_dir, monkeypatch):
         """One bad subject must not take the whole cohort down.

@@ -693,12 +693,12 @@ class TestStructuralProduct:
         np.testing.assert_allclose(floored, (0.0 - w.mean()) / w.std(), rtol=1e-5)
         assert floored.max() <= values[~out_of_support].min()
 
-    def test_extensive_score_recoverable_from_product_stats(
-        self, small_refset, in_support_tck, tmp_path
-    ):
-        """extensive (Koch 'Percent'-style share of total weight) must be
-        exactly recoverable from the reported intensive value:
-        ``extensive = n_disc * (intensive * sd + mean) / sum_all_weights``."""
+    def test_share_recoverable_from_product_stats(self, small_refset, in_support_tck, tmp_path):
+        """The disconnected-weight share (Koch 'Percent'-style fraction of the
+        tractogram's total weight) must follow exactly from the per-streamline
+        mean and the whole-tractogram weight stats:
+        ``share = n_disc * (mean_z * sd + mean) / sum`` -- the identity the
+        structural lens uses to report ``share`` without re-touching raw rows."""
         build_structural_product(
             [small_refset], tractogram_path=in_support_tck, output_dir=tmp_path
         )

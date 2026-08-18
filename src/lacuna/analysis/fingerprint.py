@@ -137,13 +137,15 @@ class Fingerprint(BaseAnalysis):
     Spearman correlations of 0.56-0.79 between lens pairs. Their *magnitudes*
     do not: the same experiment found the fingerprint L2 norm of the focal and
     functional lenses anti-correlated at rho = -0.555 across lesions (and
-    structural vs. functional at rho = -0.364). This is mechanistic, not
-    noise -- the structural lens's endpoint mean regresses toward the
-    reference maps' grand mean as the intersecting-streamline count grows
-    (shrinking magnitude), while the functional lens's beta grows with seed
-    signal-to-noise (largely streamline/network connectivity, not NT
-    extremity). Concretely: a lesion with an extreme focal or structural
-    fingerprint tends to have a muted functional one, and vice versa.
+    structural vs. functional at rho = -0.364; both measured under the
+    earlier joint-fit/endpoint-mean pipeline -- the mechanism carries over).
+    This is mechanistic, not noise -- the structural lens's per-streamline
+    mean regresses toward the tractogram-wide average as the
+    intersecting-streamline count grows (shrinking magnitude), while the
+    functional lens's magnitude grows with seed signal-to-noise (largely
+    streamline/network connectivity, not NT extremity). Concretely: a lesion
+    with an extreme focal or structural fingerprint tends to have a muted
+    functional one, and vice versa.
     Combining lenses for downstream modelling (e.g. concatenating
     ``fingerprint_<set>_focal``, ``_structural`` and ``_functional`` into one
     feature vector) therefore requires standardizing each lens's fingerprint
@@ -693,20 +695,24 @@ class Fingerprint(BaseAnalysis):
     ) -> ParcelData:
         """Score the mean per-streamline weight over the intersecting streamlines.
 
-        The reported value is **intensive**: the mean weight per disconnected
-        streamline (under the default ``product`` rule, the mean z-scored
-        endpoint-product weight). It deliberately does not scale with lesion
-        size -- measured across 1,654 simulated lesions, the corresponding
-        *extensive* score (share of the tractogram's total weight, Koch's
-        ``Percent``-style readout) correlates with lesion size at a median
-        r of 0.93 and is essentially a lesion-size measurement. The
-        extensive score stays exactly recoverable from the sidecar's
-        ``extensive_conversion`` block::
+        Two readouts are reported per target, answering different questions:
 
-            extensive = n_streamlines * (value * weight_sd + weight_mean)
-                        / sum_all_weights
+        ``value`` -- the **per-streamline mean**: the mean weight per
+        disconnected streamline (under the default ``product`` rule, the
+        mean z-scored endpoint-product weight). Deliberately insensitive to
+        lesion size: it characterizes *what kind* of streamlines were cut.
 
-        Alongside the per-target mean, emits a per-target standard error
+        ``share`` (sidecar and TSV column) -- the **disconnected-weight
+        share**: the fraction of the tractogram's total raw weight for that
+        target carried by the disconnected streamlines (Koch's
+        ``Percent``-style readout). It answers *how much* of the target's
+        connectivity was cut and grows with lesion size -- measured across
+        1,654 simulated lesions it correlates with lesion size at a median
+        r of 0.93, so read it as a size-coupled quantity, not a profile.
+        Computed from the whole-tractogram weight statistics as
+        ``n_streamlines * (value * sd_w + mean_w) / sum_w``, which is exact.
+
+        Alongside those, emits a per-target standard error
         (``std / sqrt(n)`` across the intersecting streamlines, float64) so
         callers can see how precisely each target is estimated -- this is
         free, since the per-streamline values are already in hand. When the
@@ -779,15 +785,21 @@ class Fingerprint(BaseAnalysis):
             "refmaps_dir": str(self.refmaps_dir),
         }
         if _ENDPOINT_COMBINE == "product":
-            # Everything needed to reconstruct the extensive score exactly
-            # (see the docstring): whole-tractogram raw-weight statistics.
+            # The disconnected-weight share (see the docstring), exact via
+            # the whole-tractogram raw-weight statistics. NaN mirrors value:
+            # no intersecting streamline (or a target with zero total
+            # weight) is "no data", not a share of 0.
             stats = prod.product_weight_stats()
-            metadata["extensive_conversion"] = {
-                "sum_all_weights": stats["sum"],
-                "weight_mean": stats["mean"],
-                "weight_sd": stats["sd"],
-                "n_streamlines_total": int(prod.endpoint_values_raw.shape[0]),
-            }
+            share: dict[str, float] = {}
+            for target in prod.targets:
+                sum_w = stats["sum"][target]
+                if n_intersecting == 0 or sum_w == 0:
+                    share[target] = float("nan")
+                else:
+                    mean_w = stats["mean"][target]
+                    sd_w = stats["sd"][target]
+                    share[target] = float(n_intersecting * (scores[target] * sd_w + mean_w) / sum_w)
+            metadata["share"] = share
         return ParcelData(
             name=f"fingerprint_{set_name}_structural",
             data=scores,

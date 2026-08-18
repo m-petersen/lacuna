@@ -580,15 +580,17 @@ def export_parcel_data(
     # files in `lacuna statistics` -- gives a row of a value vector.
     df = pd.DataFrame([{"element": k, "value": v} for k, v in parcel_data.data.items()])
 
-    # Fingerprint functional-lens extras: per-target t/sd dicts, added as
-    # extra columns alongside the required element/value pair. Statistics
-    # (vectorstats) and the report's parcel-table loader only read
-    # element/value and tolerate/ignore extra columns. No p-value: the
-    # across-connectome-subject statistic tests consistency of the normative
-    # reference, not a hypothesis about the lesion.
+    # Fingerprint per-lens extras, added as extra columns alongside the
+    # required element/value pair: t/sd for the functional lens (consistency
+    # across connectome subjects; no p-value -- that statistic tests the
+    # normative reference, not a hypothesis about the lesion) and share for
+    # the structural lens (the disconnected-weight share, the size-coupled
+    # companion to value's per-streamline mean). Statistics (vectorstats)
+    # and the report's parcel-table loader only read element/value and
+    # tolerate/ignore extra columns.
     metadata = parcel_data.metadata or {}
     if "set" in metadata and "lens" in metadata:
-        for extra_col in ("t", "sd"):
+        for extra_col in ("t", "sd", "share"):
             extra = metadata.get(extra_col)
             if isinstance(extra, dict) and set(extra) >= set(parcel_data.data):
                 df[extra_col] = df["element"].map(extra)

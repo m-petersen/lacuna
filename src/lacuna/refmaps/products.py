@@ -290,15 +290,17 @@ class StructuralProduct:
     def product_weight_stats(self) -> dict[str, dict[str, float]]:
         """Per-target sum/mean/sd of the RAW product weights, over ALL streamlines.
 
-        These three numbers make the extensive (Koch ``Percent``-style,
-        share-of-total-weight) score exactly recoverable from the intensive
-        value the structural lens reports::
+        These three numbers let the structural lens report the
+        **disconnected-weight share** (Koch ``Percent``-style: the fraction
+        of the tractogram's total raw weight carried by the disconnected
+        streamlines) exactly, without re-touching raw rows::
 
-            extensive = n_disc * (intensive * sd + mean) / sum
+            share = n_disc * (value * sd + mean) / sum
 
-        where ``intensive`` is the mean z-scored product weight over the
-        ``n_disc`` disconnected streamlines. ``sd`` is the population SD
-        (ddof=0), matching the z-scoring in :meth:`combined_values`.
+        where ``value`` is the per-streamline mean (the mean z-scored
+        product weight over the ``n_disc`` disconnected streamlines).
+        ``sd`` is the population SD (ddof=0), matching the z-scoring in
+        :meth:`combined_values`.
         """
         if self._product_stats_cache is not None:
             return self._product_stats_cache
