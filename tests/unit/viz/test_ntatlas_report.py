@@ -37,6 +37,13 @@ def atlas_dir(tmp_path):
         space="MNI152NLin6Asym",
         resolution=2.0,
         domain="neurotransmitter",
+        metadata={
+            # FOO deliberately absent: rows without provenance render fine.
+            "target_to_map_id": {
+                "D1": "target-D1_tracer-sch23390_n-13_dx-hc_pub-kaller2017",
+                "5HT1a": "target-5HT1a_tracer-way100635_n-35_dx-hc_pub-savli2012",
+            }
+        },
     )
     out = tmp_path / "atlas"
     save_set(refset, out)
@@ -66,6 +73,15 @@ class TestBuildNtatlasReport:
         # Missing panels are placeholders: D1 structural + 5HT1a func/struct
         # + FOO func/struct = 5.
         assert html.count("not built") == 5
+
+    def test_per_target_source_attribution_is_shown(self, atlas_dir):
+        """The NiSpace per-map provenance (tracer, n, publication) survives
+        the fetch and must be credited per target row."""
+        html = build_ntatlas_report(atlas_dir).read_text()
+        assert "sch23390" in html
+        assert "kaller2017" in html
+        assert "n = 13" in html
+        assert "savli2012" in html
 
     def test_captions_state_scale_and_masking(self, atlas_dir):
         html = build_ntatlas_report(atlas_dir).read_text()

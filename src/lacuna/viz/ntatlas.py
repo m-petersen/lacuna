@@ -50,7 +50,8 @@ body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 1400px;
 h1 { font-size: 1.5rem; } h2 { font-size: 1.2rem; margin-top: 2.5rem;
      border-bottom: 1px solid #ccc; padding-bottom: .3rem; }
 .target { margin: 1.2rem 0; }
-.target h3 { font-size: 1rem; margin: 0 0 .4rem 0; }
+.target h3 { font-size: 1rem; margin: 0 0 .1rem 0; }
+.target .source { font-size: .78rem; color: #777; margin: 0 0 .4rem 0; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; }
 .panel { flex: 1 1 380px; max-width: 460px; }
 .panel .caption { font-size: .8rem; color: #555; margin-bottom: .2rem; }
@@ -90,6 +91,33 @@ def _gm_mask_for(img):
     if not (mask_data & (np.asarray(img.dataobj) != 0)).any():
         return None
     return mask_data
+
+
+def _source_line(map_id: str | None) -> str:
+    """Human-readable per-map attribution from a NiSpace map id.
+
+    ``target-D1_tracer-sch23390_n-13_dx-hc_pub-kaller2017`` ->
+    ``tracer sch23390 &middot; n = 13 &middot; kaller2017``. Unknown keys
+    pass through as ``key value``; no map id -> empty string.
+    """
+    if not map_id:
+        return ""
+    parts = []
+    for chunk in map_id.split("_"):
+        key, _, value = chunk.partition("-")
+        if key == "target" or not value:
+            continue
+        if key == "tracer":
+            parts.append(f"tracer {value}")
+        elif key == "n":
+            parts.append(f"n = {value}")
+        elif key == "dx":
+            parts.append({"hc": "healthy controls"}.get(value, value))
+        elif key == "pub":
+            parts.append(value)
+        else:
+            parts.append(f"{key} {value}")
+    return " &middot; ".join(parts)
 
 
 def _render_panel_png(nifti_path: Path, gm_mask: bool) -> str:
@@ -140,6 +168,7 @@ def build_ntatlas_report(atlas_dir: str | Path, output_path: str | Path | None =
 
     refset = load_set(atlas_dir)
     systems = _target_systems()
+    map_ids = refset.metadata.get("target_to_map_id") or {}
 
     # {system: [targets]}, systems alphabetical with "Other" last, targets
     # alphabetical within each system.
@@ -163,7 +192,11 @@ def build_ntatlas_report(atlas_dir: str | Path, output_path: str | Path | None =
         if system != current_system:
             parts.append(f"<h2>{system}</h2>")
             current_system = system
-        parts.append(f"<div class='target'><h3>{target}</h3><div class='row'>")
+        parts.append(f"<div class='target'><h3>{target}</h3>")
+        source = _source_line(map_ids.get(target))
+        if source:
+            parts.append(f"<p class='source'>{source}</p>")
+        parts.append("<div class='row'>")
         for caption, template, hint, gm_mask in _PANELS:
             nifti_path = atlas_dir / template.format(target=target)
             parts.append(f"<div class='panel'><div class='caption'>{caption}</div>")
