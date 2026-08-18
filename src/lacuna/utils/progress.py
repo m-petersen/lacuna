@@ -21,20 +21,21 @@ way:
   at the call site.
 - **Off-TTY is not silent.** The pass that most needs progress reporting is
   the hour-long one running under ``nohup``/redirect, which by the first rule
-  can never show a bar. There :func:`progress_bar` emits a periodic log line
-  instead (item count, description, elapsed), rate-limited to one per
-  ``log_interval`` seconds so short loops stay quiet.
+  can never show a bar. There :func:`progress_bar` writes a periodic plain
+  line to stderr instead (item count, description, elapsed), rate-limited to
+  one per ``log_interval`` seconds so short loops stay quiet. Written
+  directly (like the bar it replaces), not via ``logging``: the bar needs no
+  logging configuration to be visible, so neither does its fallback -- INFO
+  records without a configured handler would go nowhere, which is exactly
+  what used to happen to a redirected ``lacuna prepare``.
 """
 
 from __future__ import annotations
 
-import logging
 import sys
 import time
 from collections.abc import Iterable, Iterator
 from typing import TypeVar
-
-logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -118,11 +119,11 @@ def _logged_iter(
     total: int | None,
     log_interval: float,
 ) -> Iterator[T]:
-    """Off-TTY fallback for :func:`progress_bar`: periodic log lines.
+    """Off-TTY fallback for :func:`progress_bar`: periodic stderr lines.
 
-    Emits at most one INFO record per *log_interval* seconds, after the
+    Writes at most one plain line per *log_interval* seconds, after the
     item that crossed the interval -- so a loop faster than the interval
-    logs nothing, and a slow pass reports at a bounded rate however slow
+    stays silent, and a slow pass reports at a bounded rate however slow
     its items are.
     """
     if total is None:
@@ -139,13 +140,11 @@ def _logged_iter(
         now = time.monotonic()
         if now - last_logged >= log_interval:
             last_logged = now
-            logger.info(
-                "%s: %d%s %s(s) done (%s elapsed)",
-                desc,
-                count,
-                of_total,
-                unit,
-                format_duration(now - started),
+            print(
+                f"{desc}: {count}{of_total} {unit}(s) done "
+                f"({format_duration(now - started)} elapsed)",
+                file=sys.stderr,
+                flush=True,
             )
 
 

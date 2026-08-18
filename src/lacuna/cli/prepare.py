@@ -38,6 +38,18 @@ def handle_prepare_command(args: argparse.Namespace) -> int:
     """
     target = getattr(args, "prepare_target", None)
 
+    # Same verbosity->level mapping as `lacuna collect`. Without this,
+    # logging is never configured on the prepare path and every INFO
+    # record (e.g. --verbose per-batch progress) is silently dropped.
+    import logging
+
+    log_level = max(25 - 5 * getattr(args, "verbose_count", 0), 10)
+    logging.basicConfig(
+        level=log_level,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
     if target == "afnm":
         from lacuna.prepare.parcellate import run_parcellate_functional_cli
 

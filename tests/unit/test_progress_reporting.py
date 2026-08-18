@@ -54,31 +54,39 @@ class TestProgressBar:
         list(progress_bar(range(3), desc="loud", unit="item"))
         assert "loud" in stream.getvalue()
 
-    def test_non_tty_emits_periodic_log_lines(self, monkeypatch, caplog):
+    def test_non_tty_emits_periodic_progress_lines(self, monkeypatch):
         """An hour-long pass under nohup must not be silent: off-TTY, the bar
-        is replaced by periodic log lines (item count and description)."""
-        monkeypatch.setattr(sys, "stderr", io.StringIO())
-        with caplog.at_level(logging.INFO, logger="lacuna.utils.progress"):
-            items = list(progress_bar(range(3), desc="slowpass", unit="item", log_interval=0.0))
+        is replaced by periodic plain stderr lines (item count, description).
+
+        Direct stderr writes, NOT log records: the bar this replaces needs no
+        logging configuration to be visible, so its fallback must not either
+        (`lacuna prepare` under nohup is exactly the case that motivated
+        this, and INFO records without a configured handler go nowhere).
+        """
+        stream = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", stream)
+        items = list(progress_bar(range(3), desc="slowpass", unit="item", log_interval=0.0))
         assert items == [0, 1, 2]
-        messages = [r.message for r in caplog.records]
-        assert any("slowpass" in m and "3/3" in m for m in messages)
+        out = stream.getvalue()
+        assert "slowpass" in out
+        assert "3/3" in out
+        assert "\r" not in out  # plain lines, no carriage-return bar noise
 
-    def test_non_tty_stays_quiet_within_the_log_interval(self, monkeypatch, caplog):
-        """Short loops must not spam logs: nothing is emitted before the
+    def test_non_tty_stays_quiet_within_the_log_interval(self, monkeypatch):
+        """Short loops must not spam: nothing is emitted before the
         (default 60 s) interval has elapsed."""
-        monkeypatch.setattr(sys, "stderr", io.StringIO())
-        with caplog.at_level(logging.INFO, logger="lacuna.utils.progress"):
-            list(progress_bar(range(3), desc="fast", unit="item"))
-        assert not caplog.records
+        stream = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", stream)
+        list(progress_bar(range(3), desc="fast", unit="item"))
+        assert stream.getvalue() == ""
 
-    def test_caller_disabled_emits_no_log_lines(self, monkeypatch, caplog):
+    def test_caller_disabled_emits_no_progress_lines(self, monkeypatch):
         """enabled=False means the caller wants no progress at all -- the
-        off-TTY log fallback must respect that too."""
-        monkeypatch.setattr(sys, "stderr", io.StringIO())
-        with caplog.at_level(logging.INFO, logger="lacuna.utils.progress"):
-            list(progress_bar(range(3), desc="off", unit="item", enabled=False, log_interval=0.0))
-        assert not caplog.records
+        off-TTY fallback must respect that too."""
+        stream = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", stream)
+        list(progress_bar(range(3), desc="off", unit="item", enabled=False, log_interval=0.0))
+        assert stream.getvalue() == ""
 
     def test_log_records_are_redirected_through_tqdm(self, monkeypatch):
         """With -v/-vv logging on, a record emitted inside the loop must go
