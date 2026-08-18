@@ -254,6 +254,17 @@ class TestReportBuild:
         # focal facet comes AFTER the focal fingerprint, inside its group
         assert html.index("focal_lesion_facet") > html.index("focal_radar")
 
+    def test_header_shows_the_lacuna_logo(self, ntf_derivatives):
+        """Every report page brands the upper-left header with the packaged
+        lacuna logo (inlined as a data URI so bundles stay self-contained)."""
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(ntf_derivatives)
+        for page in ("sub-01_report.html", "index.html"):
+            html = (ntf_derivatives / "reports" / page).read_text()
+            assert "brand-logo" in html
+            assert "data:image/svg+xml;base64," in html
+
     def test_ntf_tables_say_target_not_region(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
 

@@ -131,6 +131,18 @@ class TestOverlapRadar:
         assert out.exists()
         assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
+    def test_lens_variants_get_distinct_colors(self):
+        """'structural (mean)' and 'structural (share)' must not share a
+        color: the first variant of a lens keeps the lens color, later
+        variants take fallback colors."""
+        from lacuna.viz.ntatlas import LENS_COLORS, _overlap_colors
+
+        colors = _overlap_colors(["focal", "structural (mean)", "structural (share)"])
+        assert colors["focal"] == LENS_COLORS["focal"]
+        assert colors["structural (mean)"] == LENS_COLORS["structural"]
+        assert colors["structural (share)"] != colors["structural (mean)"]
+        assert len(set(colors.values())) == 3
+
     def test_overlap_requires_at_least_two_lenses(self, tmp_path):
         from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
 

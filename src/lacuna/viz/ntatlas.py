@@ -354,6 +354,25 @@ LENS_COLORS = {
 _LENS_FALLBACK_COLORS = ("#CC79A7", "#E69F00", "#56B4E9", "#7B52AE")
 
 
+def _overlap_colors(labels) -> dict[str, str]:
+    """One distinct color per overlap-radar entry.
+
+    The first entry of a lens keeps the lens color; further variants of the
+    same lens (e.g. 'structural (mean)' and 'structural (share)') and
+    unknown lenses take fallback colors, so no two entries share a color.
+    """
+    fallback = iter(_LENS_FALLBACK_COLORS * 4)
+    colors: dict[str, str] = {}
+    used: set[str] = set()
+    for label in labels:
+        color = LENS_COLORS.get(label.split(" ")[0])
+        if color is None or color in used:
+            color = next(c for c in fallback if c not in used)
+        colors[label] = color
+        used.add(color)
+    return colors
+
+
 def render_fingerprint_overlap_radar(values_by_lens, *, title: str, output_path: Path) -> Path:
     """All lenses of one subject overlaid on a single radar.
 
@@ -392,7 +411,7 @@ def render_fingerprint_overlap_radar(values_by_lens, *, title: str, output_path:
     hi = max(0.0, float(all_finite.max())) if all_finite.size else 1.0
     pad = 0.12 * (hi - lo or 1.0)
 
-    fallback = iter(_LENS_FALLBACK_COLORS * 4)
+    colors = _overlap_colors(profiles)
     theta = np.append(angles, angles[0])
 
     with _warnings.catch_warnings():
@@ -402,7 +421,7 @@ def render_fingerprint_overlap_radar(values_by_lens, *, title: str, output_path:
         ax.set_theta_direction(-1)
 
         for lens, profile in profiles.items():
-            color = LENS_COLORS.get(lens.split(" ")[0], None) or next(fallback)
+            color = colors[lens]
             closed = np.append(profile, profile[0])
             ax.plot(theta, closed, color=color, linewidth=1.7, label=lens, zorder=3)
             ax.fill(theta, np.nan_to_num(closed, nan=lo - pad), color=color, alpha=0.06, zorder=1)

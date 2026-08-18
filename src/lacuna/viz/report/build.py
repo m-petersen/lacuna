@@ -96,11 +96,21 @@ class ReportResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def _logo_data_uri() -> str:
+    """The packaged lacuna logo as a self-contained data URI (~10 KB), so
+    every page — bundled or not — can brand the header without an extra
+    asset file."""
+    svg = (_ASSETS / "logo.svg").read_bytes()
+    return "data:image/svg+xml;base64," + base64.b64encode(svg).decode("ascii")
+
+
 def _env() -> jinja2.Environment:
-    return jinja2.Environment(
+    env = jinja2.Environment(
         loader=jinja2.PackageLoader("lacuna.viz.report", "templates"),
         autoescape=jinja2.select_autoescape(["html"]),
     )
+    env.globals["logo_src"] = _logo_data_uri()
+    return env
 
 
 def _safe_render(warnings: list[str], slot: str, fn, *args, **kwargs):

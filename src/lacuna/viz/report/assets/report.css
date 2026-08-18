@@ -50,6 +50,15 @@ body {
   font-weight: 700;
   text-decoration: none;
   color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.brand-logo {
+  height: 1.6rem;
+  width: auto;
+  display: block;
 }
 
 main {
