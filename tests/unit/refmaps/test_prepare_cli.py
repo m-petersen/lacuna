@@ -50,7 +50,7 @@ def atlas_dir(tmp_path):
     for mid in _dopamine_map_ids():
         _write_nt_map(src, mid)
     out = tmp_path / "atlas"
-    refset = build_reference_set(src, name="mymaps", domain="custom")
+    refset = build_reference_set(src, name="mymaps", domain="neurotransmitter")
     save_set(refset, out)
     return out
 
@@ -175,6 +175,24 @@ class TestPrepareProducts:
         err = capsys.readouterr().err
         assert "--func-connectome-path" in err
         assert "--struct-connectome-path" in err
+
+    def test_non_nt_atlas_is_rejected(self, tmp_path, capsys):
+        """ntf is the neurotransmitter target: the engine underneath is
+        domain-agnostic, but this CLI target refuses other domains."""
+        src = tmp_path / "genes"
+        src.mkdir()
+        for mid in _dopamine_map_ids():
+            _write_nt_map(src, mid)
+        out = tmp_path / "gene_atlas"
+        save_set(build_reference_set(src, name="genes", domain="custom"), out)
+
+        rc = run_prepare_fingerprint_cli(
+            _args(ntatlas_dir=out, func_connectome_path=tmp_path / "conn")
+        )
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "neurotransmitter" in err
+        assert "custom" in err
 
     def test_missing_atlas_points_at_fetch(self, tmp_path, capsys):
         out = tmp_path / "nothing_here"

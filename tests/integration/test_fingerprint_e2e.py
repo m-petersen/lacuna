@@ -209,13 +209,15 @@ def ntf_pipeline(tmp_path_factory):
     bids_root = root / "bids"
     _make_bids_dataset(bids_root)
 
-    # 5. Build the atlas via the library (`prepare ntf` is products-only;
-    #    custom atlases are a Python-API concern), then `lacuna prepare ntf`
-    #    adds BOTH per-lens products.
+    # 5. Build the atlas via the library (`prepare ntf` is products-only and
+    #    NT-domain-gated; this synthetic atlas models the NT one), then
+    #    `lacuna prepare ntf` adds BOTH per-lens products.
     from lacuna.refmaps.store import build_reference_set, save_set
 
     refmaps_dir = root / "ntatlas"
-    refset = build_reference_set(refmap_source, name=REFSET_NAME, domain="custom", space=SPACE)
+    refset = build_reference_set(
+        refmap_source, name=REFSET_NAME, domain="neurotransmitter", space=SPACE
+    )
     save_set(refset, refmaps_dir)
 
     result = main(

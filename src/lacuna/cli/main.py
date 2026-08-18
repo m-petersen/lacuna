@@ -233,6 +233,29 @@ class RunConfig:
                     "(or --custom-parcellation), together with --matrix-path."
                 )
 
+        # ntf is the neurotransmitter fingerprinting target: refuse an atlas
+        # whose recorded domain is anything else. The Fingerprint engine
+        # itself is domain-agnostic; other domains are simply not exposed on
+        # this CLI target.
+        if self.analysis in ("ntf", "neurotransmitterfingerprinting"):
+            ntatlas_dir = self.analysis_options.get("ntatlas_dir")
+            if ntatlas_dir is not None:
+                provenance = Path(ntatlas_dir) / "provenance.json"
+                if provenance.exists():
+                    import json as _json
+
+                    domain = _json.loads(provenance.read_text()).get("domain")
+                    if domain != "neurotransmitter":
+                        raise ValueError(
+                            f"The atlas at {ntatlas_dir} has domain '{domain}', "
+                            "but 'lacuna run ntf' is the neurotransmitter "
+                            "fingerprinting target and only accepts a "
+                            "neurotransmitter atlas (from 'lacuna fetch "
+                            "ntatlas'). The reference-map engine underneath is "
+                            "domain-agnostic, but other domains are not "
+                            "exposed on this CLI target."
+                        )
+
         # Validate atlas names for RD and FNM (parcel_names list)
         if "parcel_names" in self.analysis_options:
             self.analysis_options["parcel_names"] = [

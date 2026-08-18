@@ -44,7 +44,9 @@ def _make_refset(name: str = "testset") -> ReferenceMapSet:
     for target in ("A", "B"):
         vals = rng.standard_normal(SHAPE).astype(np.float32)
         maps[target] = nib.Nifti1Image(vals, AFFINE)
-    return ReferenceMapSet(name=name, maps=maps, space=SPACE, resolution=2.0, domain="custom")
+    return ReferenceMapSet(
+        name=name, maps=maps, space=SPACE, resolution=2.0, domain="neurotransmitter"
+    )
 
 
 @pytest.fixture
@@ -307,6 +309,36 @@ class TestAtlasDirValidation:
         assert result != 0
         assert "provenance.json" in caplog.text
         assert "fetch ntatlas" in caplog.text
+
+    def test_non_nt_domain_atlas_is_rejected(self, bids_root, tmp_path, caplog):
+        """run ntf refuses an atlas whose domain is not 'neurotransmitter';
+        the domain-agnostic engine is not exposed on this CLI target."""
+        import logging
+        from dataclasses import replace
+
+        from lacuna.cli.main import main
+
+        atlas = tmp_path / "gene_atlas"
+        save_set(replace(_make_refset(), domain="custom"), atlas)
+
+        with caplog.at_level(logging.ERROR):
+            result = main(
+                [
+                    "run",
+                    "ntf",
+                    str(bids_root),
+                    str(tmp_path / "output"),
+                    "--ntatlas-dir",
+                    str(atlas),
+                    "--mask-space",
+                    SPACE,
+                    "--lenses",
+                    "focal",
+                ]
+            )
+        assert result != 0
+        assert "neurotransmitter" in caplog.text
+        assert "custom" in caplog.text
 
     def test_prepared_atlas_runs(self, bids_root, refmaps_dir, tmp_path, caplog):
         import logging

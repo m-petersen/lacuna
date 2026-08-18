@@ -226,7 +226,9 @@ its per-lens products must be prepared first with
     This command is the neurotransmitter target: the directory it points at IS the
     prepared atlas (flat layout — provenance, target maps, and per-lens products at
     the top level), so there is nothing to select. A directory that is not a prepared
-    atlas fails with the `lacuna prepare ntf` hint.
+    atlas fails with the `lacuna fetch ntatlas` hint, and an atlas whose recorded
+    domain is not `neurotransmitter` is refused — the reference-map engine underneath
+    is domain-agnostic, but other domains are not exposed on this CLI target.
 
 !!! warning "Cross-lens magnitude is not comparable"
     The three lenses agree on fingerprint *shape* (which targets rank high/low for a

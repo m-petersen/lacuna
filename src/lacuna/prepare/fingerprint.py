@@ -144,6 +144,15 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                 f"lacuna fetch ntatlas --output-dir {output_dir}"
             )
         refset = load_set(output_dir)
+        if refset.domain != "neurotransmitter":
+            raise RefmapError(
+                f"The atlas at {output_dir} has domain '{refset.domain}', but "
+                "'lacuna prepare ntf' is the neurotransmitter fingerprinting "
+                "target and only accepts a neurotransmitter atlas (from "
+                "'lacuna fetch ntatlas'). The reference-map engine underneath "
+                "is domain-agnostic, but other domains are not exposed on "
+                "this CLI target."
+            )
 
         connectome_path = getattr(args, "func_connectome_path", None)
         tractogram_path = getattr(args, "struct_connectome_path", None)

@@ -16,7 +16,7 @@ lacuna prepare afnm --connectome-path <PATH> \
                     (--parcel-atlases <ATLAS> [...] | --custom-parcellation ...) \
                     --output <DIR> [options]
 
-lacuna prepare ntf [--reference-maps <SOURCE>] --ntatlas-dir <DIR> [options]
+lacuna prepare ntf --ntatlas-dir <DIR> [options]
 ```
 
 ## `lacuna prepare afnm`
@@ -76,12 +76,13 @@ into a prepared neurotransmitter atlas (from [`lacuna fetch ntatlas`](03-fetch.m
 (`--struct-connectome-path`). The `--ntatlas-dir` directory **is** the atlas (flat
 layout); `lacuna run ntf` consumes the same directory via the same flag.
 
-This command is deliberately NT-specific and has no atlas-building mode. A custom
-reference-map atlas (your own NIfTI maps, or a ROI table painted onto a parcellation)
-is built through the Python API instead — `lacuna.refmaps.store.build_reference_set`
-or `lacuna.refmaps.roi.build_set_from_roi_table`, then
-`lacuna.refmaps.store.save_set(refset, atlas_dir)` — after which the same
-`prepare ntf` / `run ntf` commands work on it unchanged.
+This command is deliberately NT-specific: it has no atlas-building mode, and an
+atlas whose recorded domain is not `neurotransmitter` is refused (by `run ntf` too).
+The reference-map machinery underneath is domain-agnostic — e.g. transcriptomic ROI
+tables painted onto a parcellation are supported at the library level
+(`lacuna.refmaps.store.build_reference_set`,
+`lacuna.refmaps.roi.build_set_from_roi_table`) — but other domains will surface as
+their own analysis targets, not through `ntf`.
 
 ### Required arguments
 
@@ -118,7 +119,7 @@ lacuna prepare ntf --ntatlas-dir /data/ntatlas/ \
 ### Output
 
 ```
-/data/ntatlas_nt/
+/data/ntatlas/
 ├── provenance.json           # schema version, domain, space, targets, normalize (+ its
 │                             #   per-target mean/SD), source
 ├── <target>.nii.gz           # one normalized NIfTI per target
@@ -139,7 +140,7 @@ requires MRtrix3 and is skipped with a warning when MRtrix3 is not installed.
 full dTOR985, 11.8M streamlines / 12.5 GB): atlas build ~2 s; functional product +
 network maps ~23 min; structural product + network maps ~23 min (`tckmap` re-reads
 the tractogram once per target); **~47 min total, ~11.3 GB peak RAM**. This runs once
-per reference set × connectome/tractogram — never per subject.
+per atlas × connectome/tractogram — never per subject.
 
 The structural product stores the **raw** (pre-normalization) reference value at *each* of a
 streamline's two endpoints, together with the atlas's per-target normalization parameters, so

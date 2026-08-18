@@ -155,7 +155,7 @@ class TestNtfPassesReportProgress:
                 maps_dir / f"{target}_space-MNI152NLin6Asym.nii.gz",
             )
         atlas = tmp_path / "atlas"
-        save_set(build_reference_set(maps_dir, name="maps"), atlas)
+        save_set(build_reference_set(maps_dir, name="maps", domain="neurotransmitter"), atlas)
 
         monkeypatch.setattr(fp_mod, "build_functional_product", lambda refset, **kw: None)
 
