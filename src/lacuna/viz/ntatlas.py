@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import io
+from dataclasses import dataclass
 from pathlib import Path
 
 from lacuna.utils.progress import progress_bar
@@ -489,23 +490,69 @@ def _robust_vlim(arrays, *, symmetric: bool) -> tuple[float, float]:
     return (0.0, v or 1.0)
 
 
+@dataclass
+class LesionFacetStack:
+    """A stack of per-slice facet PNGs for one lens.
+
+    ``paths``/``z_indices``/``z_mm`` are index-aligned, ordered inferior to
+    superior; ``default_index`` points at the slice with the largest lesion
+    cross-section (what a static consumer should show).
+    """
+
+    paths: list[Path]
+    z_indices: list[int]
+    z_mm: list[float]
+    default_index: int
+
+
+def _facet_slice_indices(lesion, mid_k: int, n_slices: int) -> tuple[list[int], int]:
+    """The z-indices to render and which of them is the default.
+
+    The default is the slice with the MOST lesion voxels -- the center of
+    mass can land between the foci of a multifocal lesion, on a slice
+    where the lesion barely appears. Additional slices (``n_slices`` > 1)
+    sample the lesion's z-extent at even percentiles (10th-90th),
+    deduplicated, with the default always included.
+    """
+    import numpy as np
+
+    zs = np.nonzero(lesion)[2]
+    if zs.size == 0:
+        return [mid_k], 0
+    counts = np.bincount(zs)
+    k_default = int(np.argmax(counts))
+    ks = {k_default}
+    if n_slices > 1:
+        percentiles = np.linspace(10, 90, n_slices)
+        ks.update(int(round(v)) for v in np.percentile(zs, percentiles))
+    ordered = sorted(ks)
+    return ordered, ordered.index(k_default)
+
+
 def render_lesion_overlap_facet(
     atlas_dir: str | Path,
     lesion_path: str | Path,
     *,
     output_path: Path,
     lens: str = "focal",
-) -> Path:
+    n_slices: int = 1,
+) -> LesionFacetStack:
     """Small-multiples axial view: the lesion outlined on one lens's maps.
 
-    One shared axial slice (through the lesion's center of mass) across all
-    targets, ordered like the radars (NT system, then alphabet), each panel
-    just the map plus the lesion contour and a system-colored target label
-    -- minimal annotation by design. Per lens, the maps are the ones that
-    lens actually reads: the z-scored NT maps for focal, the functional
-    network maps for functional, the structural network maps for
-    structural. It answers the question a fingerprint reader has first:
-    WHICH of this lens's territories does the lesion actually sit in?
+    One shared axial slice across all targets, ordered like the radars
+    (NT system, then alphabet), each panel just the map plus the lesion
+    contour and a system-colored target label -- minimal annotation by
+    design. Per lens, the maps are the ones that lens actually reads: the
+    z-scored NT maps for focal, the functional network maps for
+    functional, the structural network maps for structural. It answers
+    the question a fingerprint reader has first: WHICH of this lens's
+    territories does the lesion actually sit in?
+
+    ``n_slices`` > 1 renders a stack of facets sampling the lesion's
+    z-extent (see :func:`_facet_slice_indices`); the single-slice call
+    keeps the exact ``output_path`` filename, additional slices get a
+    ``_z<k>`` filename suffix. Color limits are shared across slices AND
+    targets, so sliding through the stack never rescales the colormap.
 
     Raises FileNotFoundError when the lens's maps are not in the atlas
     (network maps not built yet).
@@ -547,41 +594,55 @@ def render_lesion_overlap_facet(
             lesion_img, reference_img, interpolation="nearest", force_resample=True
         )
     lesion = np.asarray(lesion_on_grid.dataobj) > 0
-    if lesion.any():
-        k = int(round(np.mean(np.nonzero(lesion)[2])))
-    else:
-        k = reference_img.shape[2] // 2
+    ks, default_index = _facet_slice_indices(lesion, reference_img.shape[2] // 2, n_slices)
+
+    map_data = {t: np.asarray(img.dataobj) for t, img in map_imgs.items()}
+    # structural network maps are nonnegative track densities → a
+    # sequential colormap from 0; the z-scored NT maps and functional
+    # correlation maps are signed → diverging, symmetric around 0.
+    symmetric = lens != "structural"
+    cmap = "RdBu_r" if symmetric else "inferno"
+    vmin_all, vmax_all = _robust_vlim(
+        [map_data[t][:, :, k] for t in targets for k in ks], symmetric=symmetric
+    )
 
     n = len(targets)
     ncols = 6
     nrows = -(-n // ncols)
-    with _warnings.catch_warnings():
-        _warnings.simplefilter("ignore")
-        fig, axes = plt.subplots(nrows, ncols, figsize=(1.55 * ncols, 1.8 * nrows))
-        # structural network maps are nonnegative track densities → a
-        # sequential colormap from 0; the z-scored NT maps and functional
-        # correlation maps are signed → diverging, symmetric around 0.
-        symmetric = lens != "structural"
-        cmap = "RdBu_r" if symmetric else "inferno"
-        slices = [np.asarray(map_imgs[t].dataobj)[:, :, k] for t in targets]
-        vmin_all, vmax_all = _robust_vlim(slices, symmetric=symmetric)
-        for ax, target, data in zip(np.ravel(axes), targets, slices, strict=False):
-            data = data.T
-            masked = np.ma.masked_where(data == 0, data)
-            ax.imshow(masked, origin="lower", cmap=cmap, vmin=vmin_all, vmax=vmax_all)
-            ax.contour(lesion[:, :, k].T, levels=[0.5], colors="#00E5CC", linewidths=1.1)
-            color = SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"])
-            ax.set_title(target, fontsize=8, color=color, pad=2)
-            ax.set_axis_off()
-        for ax in np.ravel(axes)[n:]:
-            ax.set_axis_off()
-        fig.suptitle(
-            f"lesion (outline) on the {_title_maps}",
-            fontsize=9,
-            color="#555555",
-        )
-        fig.tight_layout(rect=(0, 0, 1, 0.97))
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(output_path, dpi=150, facecolor="white")
-        plt.close(fig)
-    return output_path
+    paths: list[Path] = []
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    for k in ks:
+        with _warnings.catch_warnings():
+            _warnings.simplefilter("ignore")
+            fig, axes = plt.subplots(nrows, ncols, figsize=(1.55 * ncols, 1.8 * nrows))
+            for ax, target in zip(np.ravel(axes), targets, strict=False):
+                data = map_data[target][:, :, k].T
+                masked = np.ma.masked_where(data == 0, data)
+                ax.imshow(masked, origin="lower", cmap=cmap, vmin=vmin_all, vmax=vmax_all)
+                ax.contour(lesion[:, :, k].T, levels=[0.5], colors="#00E5CC", linewidths=1.1)
+                color = SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"])
+                ax.set_title(target, fontsize=8, color=color, pad=2)
+                ax.set_axis_off()
+            for ax in np.ravel(axes)[n:]:
+                ax.set_axis_off()
+            fig.suptitle(
+                f"lesion (outline) on the {_title_maps}",
+                fontsize=9,
+                color="#555555",
+            )
+            fig.tight_layout(rect=(0, 0, 1, 0.97))
+            if len(ks) == 1:
+                slice_path = output_path
+            else:
+                slice_path = output_path.with_name(
+                    f"{output_path.name[: -len('.png')]}_z{k:03d}.png"
+                    if output_path.name.endswith(".png")
+                    else f"{output_path.name}_z{k:03d}"
+                )
+            fig.savefig(slice_path, dpi=150, facecolor="white")
+            plt.close(fig)
+        paths.append(slice_path)
+
+    affine = reference_img.affine
+    z_mm = [float(affine[2, 2] * k + affine[2, 3]) for k in ks]
+    return LesionFacetStack(paths=paths, z_indices=ks, z_mm=z_mm, default_index=default_index)

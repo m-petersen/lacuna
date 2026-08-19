@@ -202,7 +202,7 @@ class TestRobustVlim:
 
 
 class TestLesionOverlapFacet:
-    def test_facet_renders_png(self, atlas_dir, tmp_path):
+    def test_facet_renders_png_stack_of_one(self, atlas_dir, tmp_path):
         import nibabel as nib
         import numpy as np
 
@@ -213,8 +213,54 @@ class TestLesionOverlapFacet:
         lesion_path = tmp_path / "lesion.nii.gz"
         nib.save(nib.Nifti1Image(lesion, MASK_AFFINE), lesion_path)
 
-        out = render_lesion_overlap_facet(
+        stack = render_lesion_overlap_facet(
             atlas_dir, lesion_path, output_path=tmp_path / "facet.png"
         )
-        assert out.exists()
-        assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        # single-slice stack keeps the exact requested filename
+        assert stack.paths == [tmp_path / "facet.png"]
+        assert stack.default_index == 0
+        assert stack.paths[0].read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    def test_default_slice_is_largest_cross_section_not_com(self, atlas_dir, tmp_path):
+        """A multifocal lesion's center of mass can land BETWEEN its foci
+        (an empty slice); the default slice must be the one with the most
+        lesion voxels instead."""
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.viz.ntatlas import render_lesion_overlap_facet
+
+        lesion = np.zeros(MASK_SHAPE, dtype="uint8")
+        lesion[0:2, 0:2, 0] = 1  # 4 voxels at z=0
+        lesion[0:2, 0:2, 3] = 1  # 4 voxels at z=3
+        lesion[0, 2, 3] = 1  # +1 -> z=3 is the largest slice; CoM z ~ 1.7 -> 2 (empty!)
+        lesion_path = tmp_path / "lesion.nii.gz"
+        nib.save(nib.Nifti1Image(lesion, MASK_AFFINE), lesion_path)
+
+        stack = render_lesion_overlap_facet(
+            atlas_dir, lesion_path, output_path=tmp_path / "facet.png"
+        )
+        assert stack.z_indices[stack.default_index] == 3
+
+    def test_multi_slice_stack_spans_the_lesion(self, atlas_dir, tmp_path):
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.viz.ntatlas import render_lesion_overlap_facet
+
+        lesion = np.zeros(MASK_SHAPE, dtype="uint8")
+        lesion[1:3, 1:3, :] = 1  # spans all 4 z-slices
+        lesion_path = tmp_path / "lesion.nii.gz"
+        nib.save(nib.Nifti1Image(lesion, MASK_AFFINE), lesion_path)
+
+        stack = render_lesion_overlap_facet(
+            atlas_dir, lesion_path, output_path=tmp_path / "facet.png", n_slices=3
+        )
+        assert len(stack.paths) >= 2  # distinct z's, deduplicated
+        assert len(stack.paths) == len(stack.z_indices) == len(stack.z_mm)
+        assert stack.z_indices == sorted(stack.z_indices)
+        assert 0 <= stack.default_index < len(stack.paths)
+        for p in stack.paths:
+            assert p.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        # z labels come from the affine (2mm grid starting at 0)
+        assert stack.z_mm == [float(k * 2.0) for k in stack.z_indices]

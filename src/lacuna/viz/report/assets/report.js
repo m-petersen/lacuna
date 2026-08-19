@@ -182,10 +182,36 @@
     }
   }
 
+  // Slice-choosable lesion facets: each ".facet-stack" holds one <img>
+  // per prerendered axial slice (only the default visible) and a hidden
+  // slider row. With JS the slider is unhidden and swaps the visible
+  // image; without JS the default slice stays as a static figure.
+  function initFacetStack(stack) {
+    var imgs = stack.querySelectorAll("img");
+    var controls = stack.querySelector(".facet-controls");
+    var slider = stack.querySelector(".facet-slider");
+    var zlabel = stack.querySelector(".facet-zlabel");
+    if (!controls || !slider || imgs.length < 2) return;
+    controls.hidden = false;
+    slider.addEventListener("input", function () {
+      var index = parseInt(slider.value, 10);
+      for (var i = 0; i < imgs.length; i++) {
+        imgs[i].hidden = i !== index;
+      }
+      if (zlabel && imgs[index]) {
+        zlabel.textContent = "z = " + imgs[index].getAttribute("data-zmm") + " mm";
+      }
+    });
+  }
+
   function init() {
     var panels = document.querySelectorAll(".nv-panel");
     for (var i = 0; i < panels.length; i++) {
       initPanel(panels[i]);
+    }
+    var stacks = document.querySelectorAll(".facet-stack");
+    for (var j = 0; j < stacks.length; j++) {
+      initFacetStack(stacks[j]);
     }
   }
 

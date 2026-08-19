@@ -253,6 +253,10 @@ class TestReportBuild:
         assert "lesion mask on structural network maps" not in html
         # focal facet comes AFTER the focal fingerprint, inside its group
         assert html.index("focal_lesion_facet") > html.index("focal_radar")
+        # slice-choosable facet: a stack container with a slider, exactly
+        # one slice image visible per stack (the rest carry `hidden`)
+        assert 'class="facet-stack"' in html
+        assert 'class="facet-slider"' in html
 
     def test_header_shows_the_lacuna_logo(self, ntf_derivatives):
         """Every report page brands the upper-left header with the packaged

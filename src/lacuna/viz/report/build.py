@@ -893,6 +893,7 @@ def _ntf_lesion_facet_sections(
             lesion_mask,
             output_path=out_path,
             lens=lens,
+            n_slices=5,
         )
         if not result["ok"]:
             if "missing from" not in str(result["error"]):
@@ -901,12 +902,40 @@ def _ntf_lesion_facet_sections(
                     "body_html": _error_card(result["error"]),
                 }
             continue
-        fig = {"ok": True, "src": _to_src(result["value"], reports_dir, bundle)}
         sections[lens] = {
             "heading": heading,
-            "body_html": _img_html(fig, f"{subject_name} lesion on {lens} maps"),
+            "body_html": _facet_stack_html(
+                result["value"], f"{subject_name} lesion on {lens} maps", reports_dir, bundle
+            ),
         }
     return sections
+
+
+def _facet_stack_html(stack, alt: str, reports_dir: Path, bundle: bool) -> str:
+    """A slice-choosable facet: one <img> per rendered z-slice (only the
+    default visible) plus a slider report.js unhides when there is more
+    than one slice. Degrades to the static default image without JS."""
+    parts = ['<div class="facet-stack">']
+    for i, (path, z_mm) in enumerate(zip(stack.paths, stack.z_mm, strict=True)):
+        fig = {"ok": True, "src": _to_src(path, reports_dir, bundle)}
+        hidden = "" if i == stack.default_index else " hidden"
+        parts.append(
+            f'<img src="{html.escape(fig["src"])}" alt="{html.escape(alt)}" '
+            f'data-zmm="{z_mm:g}"{hidden}/>'
+        )
+    if len(stack.paths) > 1:
+        default_z = stack.z_mm[stack.default_index]
+        parts.append(
+            '<div class="facet-controls" hidden>'
+            "<label><span>axial slice</span>"
+            f'<input type="range" class="facet-slider" min="0" '
+            f'max="{len(stack.paths) - 1}" step="1" value="{stack.default_index}"/>'
+            "</label>"
+            f'<span class="facet-zlabel">z = {default_z:g} mm</span>'
+            "</div>"
+        )
+    parts.append("</div>")
+    return "".join(parts)
 
 
 def _ntf_desc_variants(parcel_features) -> dict[str, set]:
