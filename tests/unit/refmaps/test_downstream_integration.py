@@ -257,6 +257,11 @@ class TestReportBuild:
         # one slice image visible per stack (the rest carry `hidden`)
         assert 'class="facet-stack"' in html
         assert 'class="facet-slider"' in html
+        # the stylesheet must re-arm [hidden] for stack images: the global
+        # `img { display: block }` author rule beats the UA's
+        # `[hidden] { display: none }`, which showed ALL slices at once
+        css = (ntf_derivatives / "reports" / "assets" / "report.css").read_text()
+        assert ".facet-stack img[hidden]" in css
 
     def test_header_shows_the_lacuna_logo(self, ntf_derivatives):
         """Every report page brands the upper-left header with the packaged

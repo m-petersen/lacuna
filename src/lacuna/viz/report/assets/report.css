@@ -313,6 +313,14 @@ ul.group-list a {
   display: block;
 }
 
+/* The global `img { display: block }` author rule overrides the browser's
+   built-in `[hidden] { display: none }` (author rules always beat the UA
+   stylesheet), so the hidden attribute must be re-armed explicitly or
+   every slice of the stack renders at once. */
+.facet-stack img[hidden] {
+  display: none;
+}
+
 .facet-controls {
   display: flex;
   flex-wrap: wrap;
