@@ -274,6 +274,28 @@ class TestReportBuild:
             assert "brand-logo" in html
             assert "data:image/svg+xml;base64," in html
 
+    def test_report_build_shows_subject_progress(self, ntf_derivatives, monkeypatch):
+        """build_reports iterates subject pages through the shared
+        progress_bar (TTY bar / rate-limited lines off-TTY), so a long
+        multi-subject report is not silent. The bar/line behavior itself
+        is covered by the progress-module tests; here we pin that the
+        subject loop actually goes through it, with a count."""
+        from lacuna.utils.progress import progress_bar
+        from lacuna.viz.report.build import build_reports
+
+        calls: list[dict] = []
+
+        def spy(iterable, **kwargs):
+            calls.append(kwargs)
+            return progress_bar(iterable, **kwargs)
+
+        monkeypatch.setattr("lacuna.viz.report.build.progress_bar", spy)
+        build_reports(ntf_derivatives, overwrite=True)
+        subject_calls = [c for c in calls if c.get("unit") == "page"]
+        assert len(subject_calls) == 1
+        assert subject_calls[0]["total"] == 2
+        assert "report" in subject_calls[0]["desc"]
+
     def test_ntf_tables_say_target_not_region(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
 

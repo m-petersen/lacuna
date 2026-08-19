@@ -32,6 +32,7 @@ import jinja2
 
 import lacuna.viz.renderers  # noqa: F401  (triggers renderer registration)
 from lacuna.core.data_types import ParcelData, VoxelMap
+from lacuna.utils.progress import progress_bar
 from lacuna.viz.errors import RendererUnavailable
 from lacuna.viz.registry import render
 from lacuna.viz.report.discovery import ReportInputs, discover_report_inputs
@@ -1180,9 +1181,18 @@ def build_reports(
     with tempfile.TemporaryDirectory(prefix="lacuna-report-") as scratch:
         image_root = Path(scratch) if bundle else assets_dir
 
-        for subject_name, subj in sorted(inputs.subjects.items()):
-            if subject_filter and subject_name not in subject_filter:
-                continue
+        selected = [
+            (name, subj)
+            for name, subj in sorted(inputs.subjects.items())
+            if not subject_filter or name in subject_filter
+        ]
+        subject_iter = progress_bar(
+            selected,
+            desc="report: subject pages",
+            unit="page",
+            total=len(selected),
+        )
+        for subject_name, subj in subject_iter:
 
             page_name = f"{subject_name}_report{suffix}"
             subject_pages[subject_name] = page_name
