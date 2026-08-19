@@ -316,3 +316,23 @@ def test_memory_efficiency_improvement():
     print("  \nWith same RAM, can now process:")
     print(f"    {reduction_factor:.0f}x more lesions per batch")
     print(f"    e.g., 20 lesions → {int(20 * reduction_factor)} lesions")
+
+
+def test_subject_data_does_not_cache_mask_voxels(tmp_path):
+    """SubjectData's binary-mask validation must not leave nibabel's fdata
+    cache populated: load_bids_dataset constructs EVERY subject up front
+    (before batching), and one cached float64 volume per 1mm mask is
+    ~58 MB -- a few hundred subjects OOM-kill the run before the analysis
+    even starts."""
+    import nibabel as nib
+    import numpy as np
+
+    from lacuna.core.subject_data import SubjectData
+
+    data = np.zeros((10, 10, 10), dtype=np.uint8)
+    data[3:5, 3:5, 3:5] = 1
+    path = tmp_path / "sub-01_desc-lesion_mask.nii.gz"
+    nib.save(nib.Nifti1Image(data, np.diag([2.0, 2.0, 2.0, 1.0])), path)
+
+    subject = SubjectData.from_nifti(path, space="MNI152NLin6Asym", resolution=2.0)
+    assert subject.mask_img.in_memory is False

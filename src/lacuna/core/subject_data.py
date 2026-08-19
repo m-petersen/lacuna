@@ -158,6 +158,14 @@ class SubjectData:
 
         # Check if mask is empty (no non-zero voxels)
         self._is_empty_mask = not np.any(mask_data > 0)
+        # Drop nibabel's fdata cache right after validation: for file-backed
+        # images get_fdata() caches the full float64 volume (~58 MB per 1mm
+        # MNI mask) on the image object, and load_bids_dataset constructs
+        # every subject up front — a few hundred cached masks OOM-kill a
+        # cohort run before the analysis starts. uncache() is a no-op for
+        # in-memory images, whose array is the backing store.
+        del mask_data
+        mask_img.uncache()
         if self._is_empty_mask:
             import logging
 
@@ -621,6 +629,8 @@ class SubjectData:
         """
         mask_data = self._mask_img.get_fdata()
         num_voxels = np.sum(mask_data > 0)
+        del mask_data
+        self._mask_img.uncache()  # see __init__: cached volumes accumulate per subject
 
         # Calculate voxel volume from affine
         voxel_dims = np.abs(np.diag(self._affine[:3, :3]))
