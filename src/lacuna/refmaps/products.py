@@ -95,7 +95,6 @@ from lacuna.assets.connectomes.functional_io import (
     read_mask_info,
 )
 from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.normalization import raw_from_normalized
 from lacuna.refmaps.types import ReferenceMapSet
 from lacuna.utils.progress import progress_bar
 
@@ -867,41 +866,6 @@ def load_functional_product(output_dir: str | Path) -> FunctionalProduct:
 # ----------------------------------------------------------------------
 
 
-def _normalization_params(refset: ReferenceMapSet) -> dict[str, tuple[float, float]]:
-    """Per-target ``(mean, sd)`` the set's normalization applied.
-
-    Read from the set's ``normalize_params`` provenance (written by every
-    ingestion path, persisted by :func:`lacuna.refmaps.store.save_set`). A
-    set that was never normalized (``normalize`` absent or ``"none"`` --
-    e.g. one constructed directly from arrays) holds raw values already, so
-    the identity transform is correct for it.
-
-    Raises
-    ------
-    RefmapError
-        If the set was normalized but does not record the parameters --
-        there is no way to recover raw values, and silently treating
-        z-scores as raw densities would corrupt any non-affine endpoint
-        combination rule.
-    """
-    params = refset.metadata.get("normalize_params")
-    if isinstance(params, dict) and set(params) >= set(refset.targets):
-        return {t: (float(params[t]["mean"]), float(params[t]["sd"])) for t in refset.targets}
-
-    normalize = refset.metadata.get("normalize")
-    if normalize in (None, "none"):
-        return dict.fromkeys(refset.targets, (0.0, 1.0))
-
-    raise RefmapError(
-        f"Reference-map set '{refset.name}' was normalized (normalize={normalize!r}) "
-        "but its provenance does not record the per-target normalization parameters, "
-        "so the raw map values the structural product stores cannot be recovered. "
-        "Rebuild the atlas (lacuna fetch ntatlas --output-dir <dir> --force "
-        "for the bundled collection, or re-save a custom one via the Python "
-        "API) and rerun prepare ntf."
-    )
-
-
 def _stream_endpoints(
     tractogram_path: str | Path,
 ) -> tuple[np.ndarray, np.ndarray, int]:
@@ -1028,7 +992,7 @@ def build_structural_product(
     ends_vox = _mm_to_voxel(ends_mm, affine, shape)
 
     n_targets = len(refset.targets)
-    params = _normalization_params(refset)
+    params = refset.normalization_params()
     endpoint_values_raw = np.zeros((n_streamlines, 2, n_targets), dtype=np.float32)
     norm_mean = np.zeros(n_targets, dtype=np.float64)
     norm_sd = np.zeros(n_targets, dtype=np.float64)
@@ -1039,14 +1003,14 @@ def build_structural_product(
         total=n_targets,
     )
     for t_idx, target in target_iter:
-        mean, sd = params[target]
+        # A stored-density set has no affine relation between pattern and
+        # density, so the identity is recorded: the endpoint values below are
+        # already raw. combined_values("mean") is refused for such sets.
+        mean, sd = (0.0, 1.0) if target in refset.density_maps else params[target]
         norm_mean[t_idx] = mean
         norm_sd[t_idx] = sd
-        data = np.asarray(refset.get_map(target).dataobj)
-        val_start = data[starts_vox[:, 0], starts_vox[:, 1], starts_vox[:, 2]]
-        val_end = data[ends_vox[:, 0], ends_vox[:, 1], ends_vox[:, 2]]
-        endpoint_values_raw[:, 0, t_idx] = raw_from_normalized(val_start, mean, sd)
-        endpoint_values_raw[:, 1, t_idx] = raw_from_normalized(val_end, mean, sd)
+        endpoint_values_raw[:, 0, t_idx] = refset.density_values(target, starts_vox)
+        endpoint_values_raw[:, 1, t_idx] = refset.density_values(target, ends_vox)
 
     prod = StructuralProduct(
         set_name=refset.name,
