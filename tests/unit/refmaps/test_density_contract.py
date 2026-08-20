@@ -137,3 +137,48 @@ class TestDensityValuesAffine:
             },
         )
         assert refset.density_values("A", IJK) == pytest.approx([0.0, 1.0, 7.0])
+
+
+class TestStoredDensity:
+    def test_stored_density_wins_over_the_affine_inverse(self):
+        refset = _set(
+            {"A": np.arange(8)},
+            metadata={
+                "normalize": "common-support",
+                "normalize_params": {"A": {"mean": 3.0, "sd": 2.0}},
+            },
+            density={"A": np.arange(8) * 10},
+        )
+        # 0, 10, 70 from the density map -- NOT 0, 5, 17 from the inverse
+        assert refset.density_values("A", IJK) == pytest.approx([0.0, 10.0, 70.0])
+
+    def test_stored_density_needs_no_normalization_params(self):
+        """A pattern with no affine inverse is fine when a density is stored."""
+        refset = _set(
+            {"A": np.arange(8)},
+            metadata={"normalize": "per-gene-zscore"},  # not invertible per target
+            density={"A": np.arange(8) * 10},
+        )
+        assert refset.density_values("A", IJK) == pytest.approx([0.0, 10.0, 70.0])
+
+    def test_round_trips_through_save_and_load(self, tmp_path):
+        from lacuna.refmaps.store import load_set, save_set
+
+        refset = _set(
+            {"A": np.arange(8)},
+            metadata={"normalize": "none"},
+            density={"A": np.arange(8) * 10},
+        )
+        save_set(refset, tmp_path / "set")
+        loaded = load_set(tmp_path / "set")
+        assert loaded.density_values("A", IJK) == pytest.approx([0.0, 10.0, 70.0])
+
+    def test_a_set_without_densities_round_trips_unchanged(self, tmp_path):
+        """The common case: ntf sets carry no stored densities."""
+        from lacuna.refmaps.store import load_set, save_set
+
+        refset = _set({"A": np.arange(8)}, metadata={"normalize": "none"})
+        save_set(refset, tmp_path / "set")
+        loaded = load_set(tmp_path / "set")
+        assert loaded.density_maps == {}
+        assert loaded.density_values("A", IJK) == pytest.approx([0.0, 1.0, 7.0])

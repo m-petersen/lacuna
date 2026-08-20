@@ -331,6 +331,15 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
     for target, filename in files.items():
         nib.save(refset.get_map(target), str(cache_dir / filename))
 
+    density_files: dict[str, str] = {}
+    for target in refset.targets:
+        image = refset.density_maps.get(target)
+        if image is None:
+            continue
+        filename = f"density_{_sanitize_filename(target)}.nii.gz"
+        nib.save(image, str(cache_dir / filename))
+        density_files[target] = filename
+
     default_source = {"type": "unknown", "path": None, "parcellation": None}
     provenance = {
         "schema_version": SCHEMA_VERSION,
@@ -351,6 +360,8 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
             provenance[key] = refset.metadata[key]
     if needs_files_map:
         provenance["files"] = files
+    if density_files:
+        provenance["density_files"] = density_files
 
     (cache_dir / PROVENANCE_FILENAME).write_text(json.dumps(provenance, indent=2))
 
@@ -411,6 +422,11 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
             raise RefmapError(f"Map file missing for target '{target}': {map_path}")
         maps[target] = nib.load(str(map_path))
 
+    density_maps = {
+        target: nib.load(str(cache_dir / filename))
+        for target, filename in provenance.get("density_files", {}).items()
+    }
+
     metadata: dict = {
         "normalize": normalize,
         "source": provenance.get("source"),
@@ -427,4 +443,5 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
         resolution=provenance["resolution"],
         domain=provenance["domain"],
         metadata=metadata,
+        density_maps=density_maps,
     )
