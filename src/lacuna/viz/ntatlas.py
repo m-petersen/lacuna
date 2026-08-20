@@ -15,6 +15,7 @@ dangling file references.
 from __future__ import annotations
 
 import base64
+import functools
 import io
 from dataclasses import dataclass
 from pathlib import Path
@@ -469,6 +470,24 @@ LENS_MAP_TEMPLATES = {
 }
 
 
+@functools.lru_cache(maxsize=96)
+def _map_array_cached(path: str, mtime: float):
+    """Voxel array of one atlas map, cached across facet renders.
+
+    A cohort report renders one facet stack per lens per subject, each
+    reading the same ~22 maps; without caching a 20-subject report paid
+    1300+ nibabel loads. Keyed by mtime so a rebuilt atlas is picked up.
+    """
+    import nibabel as nib
+    import numpy as np
+
+    return np.asarray(nib.load(path).dataobj)
+
+
+def _map_array(path: Path):
+    return _map_array_cached(str(path), path.stat().st_mtime)
+
+
 def _robust_vlim(arrays, *, symmetric: bool) -> tuple[float, float]:
     """Color limits from the 98th percentile of the nonzero finite values.
 
@@ -596,7 +615,7 @@ def render_lesion_overlap_facet(
     lesion = np.asarray(lesion_on_grid.dataobj) > 0
     ks, default_index = _facet_slice_indices(lesion, reference_img.shape[2] // 2, n_slices)
 
-    map_data = {t: np.asarray(img.dataobj) for t, img in map_imgs.items()}
+    map_data = {t: _map_array(map_paths[t]) for t in targets}
     # structural network maps are nonnegative track densities → a
     # sequential colormap from 0; the z-scored NT maps and functional
     # correlation maps are signed → diverging, symmetric around 0.
@@ -621,7 +640,19 @@ def render_lesion_overlap_facet(
                 ax.imshow(masked, origin="lower", cmap=cmap, vmin=vmin_all, vmax=vmax_all)
                 ax.contour(lesion[:, :, k].T, levels=[0.5], colors="#00E5CC", linewidths=1.1)
                 color = SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"])
-                ax.set_title(target, fontsize=8, color=color, pad=2)
+                # ax.text, not set_title: title auto-positioning recomputes
+                # every axes' child bboxes on draw, which dominated the
+                # render time of these 110-panel figures.
+                ax.text(
+                    0.5,
+                    1.02,
+                    target,
+                    transform=ax.transAxes,
+                    ha="center",
+                    va="bottom",
+                    fontsize=8,
+                    color=color,
+                )
                 ax.set_axis_off()
             for ax in np.ravel(axes)[n:]:
                 ax.set_axis_off()

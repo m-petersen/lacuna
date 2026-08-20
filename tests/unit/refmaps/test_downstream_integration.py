@@ -296,6 +296,25 @@ class TestReportBuild:
         assert subject_calls[0]["total"] == 2
         assert "report" in subject_calls[0]["desc"]
 
+    def test_parallel_build_matches_serial(self, ntf_derivatives, tmp_path):
+        """nprocs>1 renders subject pages in worker processes; the pages must
+        be byte-identical to the serial build (subject pages are independent:
+        each writes its own HTML and its own image subdirectory)."""
+        import shutil
+
+        from lacuna.viz.report.build import build_reports
+
+        parallel_root = tmp_path / "parallel"
+        shutil.copytree(ntf_derivatives, parallel_root)
+
+        build_reports(ntf_derivatives, overwrite=True, nprocs=1)
+        build_reports(parallel_root, overwrite=True, nprocs=2)
+
+        for page in sorted((ntf_derivatives / "reports").glob("sub-*_report.html")):
+            other = parallel_root / "reports" / page.name
+            assert other.exists(), f"{page.name} missing from the parallel build"
+            assert page.read_text() == other.read_text()
+
     def test_ntf_tables_say_target_not_region(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
 

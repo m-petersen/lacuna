@@ -1835,6 +1835,17 @@ def _build_report_parser(subparsers) -> None:
         formatter_class=RawDescriptionHelpFormatter,
     )
     report_parser.add_argument(
+        "--nprocs",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "Render subject pages in N parallel processes (-1 for all CPUs). "
+            "Pages are independent, so this scales nearly linearly; the "
+            "figures dominate the runtime. Default: 1"
+        ),
+    )
+    report_parser.add_argument(
         "derivatives_dir",
         type=Path,
         help="Directory with lacuna outputs (sub-* folders and/or statistics scaffolds)",

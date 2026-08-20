@@ -1100,6 +1100,205 @@ def _bundle_assets() -> dict[str, str]:
     }
 
 
+@dataclass
+class _SubjectPage:
+    """One rendered subject page, returned by :func:`_render_subject_page`."""
+
+    subject: str
+    page_name: str
+    page_path: Path
+    thumb: str | None
+    warnings: list[str]
+    rendered: bool
+
+
+def _resolve_nprocs(nprocs: int, n_items: int) -> int:
+    """Worker count for the subject loop: -1 means all CPUs, capped at the
+    number of subjects (and at 1 when there is nothing to parallelize)."""
+    import os
+
+    if not nprocs or nprocs == 1 or n_items <= 1:
+        return 1
+    available = os.cpu_count() or 1
+    requested = available if nprocs < 0 else nprocs
+    return max(1, min(requested, available, n_items))
+
+
+def _render_subject_page(
+    subject_name: str,
+    subj,
+    *,
+    style: Style,
+    image_root: Path,
+    reports_dir: Path,
+    assets_dir: Path,
+    bundle: bool,
+    overwrite: bool,
+    suffix: str,
+    mni_ref: str | None,
+    mni_bg: Path | None,
+    root: Path,
+    bundle_ctx: dict,
+) -> _SubjectPage:
+    """Render one subject's page and write it; pure w.r.t. other subjects.
+
+    Extracted from :func:`build_reports`' loop so a cohort report can render
+    subjects in parallel: every subject writes its own page and its own
+    ``image_root/<subject>/`` assets, and returns what the caller needs to
+    assemble the index (page name, thumbnail, warnings).
+    """
+    warnings: list[str] = []
+    env = _env()
+    page_name = f"{subject_name}_report{suffix}"
+    page_path = reports_dir / page_name
+    if page_path.exists() and not overwrite:
+        warnings.append(
+            f"{subject_name}: {page_name} already exists, skipped (--overwrite to rebuild)"
+        )
+        thumb = None if bundle else _existing_thumbnail(assets_dir, reports_dir, subject_name)
+        return _SubjectPage(subject_name, page_name, page_path, thumb, warnings, False)
+
+    sections: list[dict] = []
+    thumb: str | None = None
+
+    if subj.lesion_mask is not None:
+        section, sec_thumb = _lesion_section(
+            subject_name,
+            subj.lesion_mask,
+            style,
+            warnings,
+            image_root,
+            reports_dir,
+            bundle,
+            mni_ref,
+            mni_bg,
+            root,
+        )
+        sections.append(section)
+        thumb = thumb or sec_thumb
+
+    # one <h2> group per analysis (canonical fd, fnm, snm, afnm
+    # order; unknown analyses appended alphabetically). Section
+    # order within an analysis: voxel-map (volume) sections,
+    # then tractogram panels, then connectivity-matrix heatmaps
+    # (tabular-ish), then parcel tables.
+    by_analysis: dict[str, list] = {}
+    for feature in subj.features:
+        by_analysis.setdefault(feature.analysis, []).append(feature)
+    matrices_by: dict[str, list] = {}
+    for matrix_info in subj.connectivity_matrices:
+        matrices_by.setdefault(matrix_info.analysis, []).append(matrix_info)
+    tracts_by: dict[str, list] = {}
+    for tract_info in subj.tractograms:
+        tracts_by.setdefault(tract_info.analysis, []).append(tract_info)
+
+    analysis_names = sorted(
+        set(by_analysis) | set(matrices_by) | set(tracts_by), key=_analysis_sort_key
+    )
+    analysis_groups: list[dict] = []
+    for analysis in analysis_names:
+        features = sorted(by_analysis.get(analysis, []), key=_feature_sort_key)
+        voxel_features = [f for f in features if f.kind == "voxel"]
+        parcel_features = [f for f in features if f.kind != "voxel"]
+
+        feature_sections: list[dict] = []
+        for feature in voxel_features:
+            section, sec_thumb = _feature_section(
+                subject_name,
+                feature,
+                style,
+                warnings,
+                image_root,
+                reports_dir,
+                bundle,
+                mni_ref,
+                mni_bg,
+            )
+            feature_sections.append(section)
+            thumb = thumb or sec_thumb
+        for tract_info in sorted(tracts_by.get(analysis, []), key=lambda t: t.path.name):
+            feature_sections.append(
+                _tractogram_section(
+                    subject_name,
+                    tract_info,
+                    style,
+                    warnings,
+                    reports_dir,
+                    bundle,
+                    mni_ref,
+                )
+            )
+        for matrix_info in sorted(
+            matrices_by.get(analysis, []), key=lambda m: (m.atlas, m.desc or "")
+        ):
+            feature_sections.append(
+                _connectivity_matrix_section(
+                    subject_name,
+                    matrix_info,
+                    style,
+                    warnings,
+                    image_root,
+                    reports_dir,
+                    bundle,
+                )
+            )
+        variants = _ntf_desc_variants(parcel_features) if analysis == "ntf" else {}
+        parcel_sections: list[dict] = []
+        for feature in parcel_features:
+            qualifier = (
+                feature.desc if feature.desc and len(variants.get(feature.token, ())) > 1 else None
+            )
+            section, sec_thumb = _feature_section(
+                subject_name,
+                feature,
+                style,
+                warnings,
+                image_root,
+                reports_dir,
+                bundle,
+                mni_ref,
+                mni_bg,
+                desc_qualifier=qualifier,
+            )
+            parcel_sections.append(section)
+            thumb = thumb or sec_thumb
+        if analysis == "ntf":
+            # ntf renders as one <h2> group per lens variant
+            # (fingerprint + facet) plus an overlap group; any
+            # non-parcel ntf sections (none today) keep the plain
+            # umbrella group.
+            if feature_sections:
+                analysis_groups.append({"heading": analysis, "sections": feature_sections})
+            analysis_groups.extend(
+                _ntf_analysis_groups(
+                    subject_name,
+                    parcel_features,
+                    parcel_sections,
+                    getattr(subj, "lesion_mask", None),
+                    warnings,
+                    image_root,
+                    reports_dir,
+                    bundle,
+                )
+            )
+        else:
+            feature_sections.extend(parcel_sections)
+            analysis_groups.append({"heading": analysis, "sections": feature_sections})
+
+    page_html = env.get_template("subject.html").render(
+        subject=subject_name,
+        sections=sections,
+        analysis_groups=analysis_groups,
+        theme=style.theme,
+        bundle=bundle,
+        include_scripts=True,
+        force_inline_css=False,
+        **bundle_ctx,
+    )
+    page_path.write_text(page_html)
+    return _SubjectPage(subject_name, page_name, page_path, thumb, warnings, True)
+
+
 def build_reports(
     root: str | Path,
     *,
@@ -1109,6 +1308,7 @@ def build_reports(
     subjects: list[str] | None = None,
     overwrite: bool = False,
     bids_dir: str | Path | None = None,
+    nprocs: int = 1,
 ) -> ReportResult:
     """Build subject, index, and statistics group HTML reports.
 
@@ -1192,163 +1392,50 @@ def build_reports(
             unit="page",
             total=len(selected),
         )
-        for subject_name, subj in subject_iter:
+        render_kwargs = {
+            "style": style,
+            "image_root": image_root,
+            "reports_dir": reports_dir,
+            "assets_dir": assets_dir,
+            "bundle": bundle,
+            "overwrite": overwrite,
+            "suffix": suffix,
+            "mni_ref": mni_ref,
+            "mni_bg": mni_bg,
+            "root": root,
+            "bundle_ctx": bundle_ctx,
+        }
+        workers = _resolve_nprocs(nprocs, len(selected))
+        if workers > 1:
+            # Subject pages are independent (own HTML, own image subdir), so
+            # they render in worker processes. Processes, not threads: the
+            # matplotlib Agg backend is not thread-safe. Results are collected
+            # in submission order, so the index stays deterministic.
+            from concurrent.futures import ProcessPoolExecutor
 
-            page_name = f"{subject_name}_report{suffix}"
-            subject_pages[subject_name] = page_name
-            page_path = reports_dir / page_name
-            if page_path.exists() and not overwrite:
-                warnings.append(
-                    f"{subject_name}: {page_name} already exists, skipped (--overwrite to rebuild)"
-                )
-                pages.append(page_path)
-                thumbnails[subject_name] = (
-                    None if bundle else _existing_thumbnail(assets_dir, reports_dir, subject_name)
-                )
-                continue
-
-            sections: list[dict] = []
-            thumb: str | None = None
-
-            if subj.lesion_mask is not None:
-                section, sec_thumb = _lesion_section(
-                    subject_name,
-                    subj.lesion_mask,
-                    style,
-                    warnings,
-                    image_root,
-                    reports_dir,
-                    bundle,
-                    mni_ref,
-                    mni_bg,
-                    root,
-                )
-                sections.append(section)
-                thumb = thumb or sec_thumb
-
-            # one <h2> group per analysis (canonical fd, fnm, snm, afnm
-            # order; unknown analyses appended alphabetically). Section
-            # order within an analysis: voxel-map (volume) sections,
-            # then tractogram panels, then connectivity-matrix heatmaps
-            # (tabular-ish), then parcel tables.
-            by_analysis: dict[str, list] = {}
-            for feature in subj.features:
-                by_analysis.setdefault(feature.analysis, []).append(feature)
-            matrices_by: dict[str, list] = {}
-            for matrix_info in subj.connectivity_matrices:
-                matrices_by.setdefault(matrix_info.analysis, []).append(matrix_info)
-            tracts_by: dict[str, list] = {}
-            for tract_info in subj.tractograms:
-                tracts_by.setdefault(tract_info.analysis, []).append(tract_info)
-
-            analysis_names = sorted(
-                set(by_analysis) | set(matrices_by) | set(tracts_by), key=_analysis_sort_key
-            )
-            analysis_groups: list[dict] = []
-            for analysis in analysis_names:
-                features = sorted(by_analysis.get(analysis, []), key=_feature_sort_key)
-                voxel_features = [f for f in features if f.kind == "voxel"]
-                parcel_features = [f for f in features if f.kind != "voxel"]
-
-                feature_sections: list[dict] = []
-                for feature in voxel_features:
-                    section, sec_thumb = _feature_section(
-                        subject_name,
-                        feature,
-                        style,
-                        warnings,
-                        image_root,
-                        reports_dir,
-                        bundle,
-                        mni_ref,
-                        mni_bg,
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    pool.submit(_render_subject_page, name, subj, **render_kwargs)
+                    for name, subj in selected
+                ]
+                results = [
+                    f.result()
+                    for f in progress_bar(
+                        futures,
+                        desc=f"report: subject pages ({workers} procs)",
+                        unit="page",
+                        total=len(futures),
                     )
-                    feature_sections.append(section)
-                    thumb = thumb or sec_thumb
-                for tract_info in sorted(tracts_by.get(analysis, []), key=lambda t: t.path.name):
-                    feature_sections.append(
-                        _tractogram_section(
-                            subject_name,
-                            tract_info,
-                            style,
-                            warnings,
-                            reports_dir,
-                            bundle,
-                            mni_ref,
-                        )
-                    )
-                for matrix_info in sorted(
-                    matrices_by.get(analysis, []), key=lambda m: (m.atlas, m.desc or "")
-                ):
-                    feature_sections.append(
-                        _connectivity_matrix_section(
-                            subject_name,
-                            matrix_info,
-                            style,
-                            warnings,
-                            image_root,
-                            reports_dir,
-                            bundle,
-                        )
-                    )
-                variants = _ntf_desc_variants(parcel_features) if analysis == "ntf" else {}
-                parcel_sections: list[dict] = []
-                for feature in parcel_features:
-                    qualifier = (
-                        feature.desc
-                        if feature.desc and len(variants.get(feature.token, ())) > 1
-                        else None
-                    )
-                    section, sec_thumb = _feature_section(
-                        subject_name,
-                        feature,
-                        style,
-                        warnings,
-                        image_root,
-                        reports_dir,
-                        bundle,
-                        mni_ref,
-                        mni_bg,
-                        desc_qualifier=qualifier,
-                    )
-                    parcel_sections.append(section)
-                    thumb = thumb or sec_thumb
-                if analysis == "ntf":
-                    # ntf renders as one <h2> group per lens variant
-                    # (fingerprint + facet) plus an overlap group; any
-                    # non-parcel ntf sections (none today) keep the plain
-                    # umbrella group.
-                    if feature_sections:
-                        analysis_groups.append({"heading": analysis, "sections": feature_sections})
-                    analysis_groups.extend(
-                        _ntf_analysis_groups(
-                            subject_name,
-                            parcel_features,
-                            parcel_sections,
-                            getattr(subj, "lesion_mask", None),
-                            warnings,
-                            image_root,
-                            reports_dir,
-                            bundle,
-                        )
-                    )
-                else:
-                    feature_sections.extend(parcel_sections)
-                    analysis_groups.append({"heading": analysis, "sections": feature_sections})
-
-            page_html = env.get_template("subject.html").render(
-                subject=subject_name,
-                sections=sections,
-                analysis_groups=analysis_groups,
-                theme=style.theme,
-                bundle=bundle,
-                include_scripts=True,
-                force_inline_css=False,
-                **bundle_ctx,
-            )
-            page_path.write_text(page_html)
-            pages.append(page_path)
-            thumbnails[subject_name] = thumb
+                ]
+        else:
+            results = [
+                _render_subject_page(name, subj, **render_kwargs) for name, subj in subject_iter
+            ]
+        for result in results:
+            subject_pages[result.subject] = result.page_name
+            pages.append(result.page_path)
+            thumbnails[result.subject] = result.thumb
+            warnings.extend(result.warnings)
 
         for run in inputs.statistics_runs:
             group_page = _build_group_page(
