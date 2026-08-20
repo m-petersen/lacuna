@@ -191,3 +191,37 @@ class TestReadLabels:
         labels.write_text("1 regionA\n2 regionB\n3 regionA\n")
         with pytest.raises(ReferenceSetError, match="regionA"):
             _read_labels(labels)
+
+    def test_bare_names_are_indexed_by_line_number(self, tmp_path):
+        """lacuna's and NiSpace's label files carry names only; the index is
+        the 1-based line number."""
+        labels = tmp_path / "labels.txt"
+        labels.write_text("hemi-L_div-Vis_lab-1\nhemi-L_div-Vis_lab-2\naHIP-lh\n")
+        assert _read_labels(labels) == {
+            "hemi-L_div-Vis_lab-1": 1,
+            "hemi-L_div-Vis_lab-2": 2,
+            "aHIP-lh": 3,
+        }
+
+    def test_bare_names_skip_blank_lines_when_numbering(self, tmp_path):
+        """A trailing or embedded blank line must not shift the indices."""
+        labels = tmp_path / "labels.txt"
+        labels.write_text("regionA\n\nregionB\n\n")
+        assert _read_labels(labels) == {"regionA": 1, "regionB": 2}
+
+    def test_indexed_format_still_works(self, tmp_path):
+        labels = tmp_path / "labels.txt"
+        labels.write_text("7 regionA\n9 regionB\n")
+        assert _read_labels(labels) == {"regionA": 7, "regionB": 9}
+
+    def test_duplicate_bare_name_raises(self, tmp_path):
+        labels = tmp_path / "labels.txt"
+        labels.write_text("regionA\nregionB\nregionA\n")
+        with pytest.raises(ReferenceSetError, match="regionA"):
+            _read_labels(labels)
+
+    def test_empty_file_raises(self, tmp_path):
+        labels = tmp_path / "labels.txt"
+        labels.write_text("\n\n")
+        with pytest.raises(ReferenceSetError, match="empty"):
+            _read_labels(labels)

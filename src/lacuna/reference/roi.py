@@ -29,28 +29,48 @@ from lacuna.reference.types import ReferenceMapSet
 
 
 def _read_labels(labels_path: str | Path) -> dict[str, int]:
-    """Parse '<index> <name>' lines -> {name: index}."""
+    """Parse a parcellation label file -> ``{name: index}``.
+
+    Two layouts are accepted, and a file must use one of them throughout:
+
+    - ``<index> <name>`` per line, the explicit form;
+    - ``<name>`` per line, where the index is the 1-based position among
+      the non-blank lines. This is what lacuna's bundled label files and
+      NiSpace's parcellation label files use.
+
+    A file that mixes the two is ambiguous -- ``12 34`` could be either --
+    so it is refused rather than guessed at.
+    """
+    lines = [
+        (lineno, line.strip())
+        for lineno, line in enumerate(Path(labels_path).read_text().splitlines(), start=1)
+        if line.strip()
+    ]
+    if not lines:
+        raise ReferenceSetError(f"Label file {labels_path} is empty")
+
+    def _is_indexed(text: str) -> bool:
+        head = text.split(maxsplit=1)
+        return len(head) == 2 and head[0].lstrip("+-").isdigit()
+
+    indexed = [_is_indexed(text) for _, text in lines]
+    if any(indexed) and not all(indexed):
+        bad_lineno, bad_text = next(
+            (lineno, text) for (lineno, text), flag in zip(lines, indexed, strict=True) if not flag
+        )
+        raise ReferenceSetError(
+            f"Label file {labels_path} mixes '<index> <name>' and bare-name "
+            f"lines: line {bad_lineno} is {bad_text!r}; use one layout throughout"
+        )
+
     mapping: dict[str, int] = {}
     seen_at: dict[str, int] = {}
-    for lineno, raw_line in enumerate(Path(labels_path).read_text().splitlines(), start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
-        parts = line.split(maxsplit=1)
-        if len(parts) != 2:
-            raise ReferenceSetError(
-                f"Malformed label line {lineno} in {labels_path}: {raw_line!r} "
-                "(expected '<index> <name>')"
-            )
-        idx, name = parts
-        try:
-            index = int(idx)
-        except ValueError:
-            raise ReferenceSetError(
-                f"Malformed label line {lineno} in {labels_path}: {raw_line!r} "
-                f"(index {idx!r} is not an integer)"
-            ) from None
-        name = name.strip()
+    for position, (lineno, text) in enumerate(lines, start=1):
+        if all(indexed):
+            idx, name = text.split(maxsplit=1)
+            index, name = int(idx), name.strip()
+        else:
+            index, name = position, text
         if name in seen_at:
             raise ReferenceSetError(
                 f"Duplicate region name {name!r} in {labels_path}: lines "
