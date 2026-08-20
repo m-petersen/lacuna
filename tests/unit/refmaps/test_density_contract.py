@@ -64,3 +64,39 @@ class TestNormalizationParams:
         refset = _set({"A": np.arange(8)}, metadata={"normalize": "common-support"})
         with pytest.raises(RefmapError, match="does not record"):
             refset.normalization_params()
+
+    def test_partial_params_fall_through_to_the_raise(self):
+        """Parameters for SOME targets cannot invert the set: the >= guard
+        must reject them rather than inverting the covered ones."""
+        refset = _set(
+            {"A": np.arange(8), "B": np.arange(8)},
+            metadata={
+                "normalize": "common-support",
+                "normalize_params": {"A": {"mean": 3.0, "sd": 2.0}},
+            },
+        )
+        with pytest.raises(RefmapError, match="does not record"):
+            refset.normalization_params()
+
+    def test_non_dict_params_fall_through_to_the_raise(self):
+        refset = _set(
+            {"A": np.arange(8)},
+            metadata={
+                "normalize": "common-support",
+                "normalize_params": [{"mean": 3.0, "sd": 2.0}],
+            },
+        )
+        with pytest.raises(RefmapError, match="does not record"):
+            refset.normalization_params()
+
+    def test_target_order_follows_the_set(self):
+        """Callers zip these against target-ordered arrays, so order matters."""
+        targets = ("Z", "A", "M")
+        refset = _set(
+            {t: np.arange(8) for t in targets},
+            metadata={
+                "normalize": "common-support",
+                "normalize_params": {t: {"mean": 0.0, "sd": 1.0} for t in targets},
+            },
+        )
+        assert list(refset.normalization_params()) == ["Z", "A", "M"]

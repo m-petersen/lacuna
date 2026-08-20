@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from lacuna.refmaps.errors import RefmapError
+
 if TYPE_CHECKING:
     import nibabel as nib
 
@@ -38,6 +40,10 @@ class ReferenceMapSet:
         Domain label, e.g. ``"neurotransmitter"``.
     metadata : dict
         Optional free-form metadata.
+    density_maps : dict[str, nib.Nifti1Image], optional
+        Non-negative density profile per target, for sets whose
+        normalization has no per-target affine inverse. Empty for sets
+        whose densities are recovered by inverting ``normalize_params``.
 
     Raises
     ------
@@ -51,10 +57,7 @@ class ReferenceMapSet:
     resolution: float
     domain: str
     metadata: dict[str, Any] = field(default_factory=dict)
-    #: Optional non-negative density profile per target, for sets whose
-    #: normalization has no per-target affine inverse (see density_values,
-    #: added in the next task).
-    density_maps: dict[str, Any] = field(default_factory=dict)
+    density_maps: dict[str, Any] = field(default_factory=dict)  # dict[str, nib.Nifti1Image]
 
     def __post_init__(self) -> None:
         if not self.maps:
@@ -94,7 +97,7 @@ class ReferenceMapSet:
             raise KeyError(target)
         return self.maps[target]
 
-    def pattern_map(self, target: str):
+    def pattern_map(self, target: str) -> nib.Nifti1Image:
         """The target's SPATIAL PATTERN: the stored, normalized map.
 
         This is what the focal and functional lenses read. Values may be
@@ -116,8 +119,6 @@ class ReferenceMapSet:
             z-scores as raw densities would corrupt any non-affine endpoint
             combination rule.
         """
-        from lacuna.refmaps.errors import RefmapError
-
         params = self.metadata.get("normalize_params")
         if isinstance(params, dict) and set(params) >= set(self.targets):
             return {t: (float(params[t]["mean"]), float(params[t]["sd"])) for t in self.targets}
