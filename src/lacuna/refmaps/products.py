@@ -243,7 +243,11 @@ class StructuralProduct:
             one endpoint falls outside a target's support: there the raw
             value is exactly 0 (background, not a measurement), and the
             set's own transform leaves it at 0 on the normalized scale
-            rather than mapping it to ``-mean/sd``.
+            rather than mapping it to ``-mean/sd``. Unavailable for sets
+            that store densities directly (``metadata["density_source"] ==
+            "stored"``): such sets have no per-target affine to invert, so
+            re-normalizing would silently return raw averages under a
+            normalized name -- use ``"product"`` instead.
 
         Returns
         -------
@@ -255,6 +259,12 @@ class StructuralProduct:
             raise RefmapError(
                 f"Unknown endpoint_combine {combine!r}; expected one of "
                 f"{', '.join(repr(c) for c in ENDPOINT_COMBINE_CHOICES)}."
+            )
+        if combine == "mean" and self.metadata.get("density_source") == "stored":
+            raise RefmapError(
+                f"combine='mean' puts both endpoints back on the set's normalized "
+                f"scale, but '{self.set_name}' has a stored density profile and no "
+                f"per-target affine to invert. Use combine='product'."
             )
         cached = self._combined_cache.get(combine)
         if cached is not None:
@@ -1027,6 +1037,7 @@ def build_structural_product(
             # is a run-time choice, not a property of the product.
             "endpoint_values": "raw_per_endpoint",
             "normalize": str(refset.metadata.get("normalize", "none")),
+            "density_source": "stored" if refset.density_maps else "affine_inverse",
             "created_at": created_at,
             "lacuna_version": __version__,
         },

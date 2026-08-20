@@ -23,6 +23,7 @@ from scipy.stats import spearmanr
 from lacuna.assets.connectomes.functional_io import list_connectome_batch_files
 from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.products import (
+    StructuralProduct,
     _stream_endpoints,
     build_functional_product,
     build_structural_product,
@@ -959,3 +960,37 @@ class TestStreamEndpoints:
         assert starts.shape == ends.shape == (N_FAKE_STREAMLINES, 3)
         np.testing.assert_array_equal(starts, e_starts)
         np.testing.assert_array_equal(ends, e_ends)
+
+
+class TestStoredDensityCombineRule:
+    def test_mean_rule_is_refused_when_densities_were_stored(self):
+        """'mean' re-normalizes endpoints; a stored-density set records the
+        identity for that transform, so the rule would return raw averages
+        under a normalized name."""
+        prod = StructuralProduct(
+            set_name="s",
+            targets=["A"],
+            endpoint_values_raw=np.ones((4, 2, 1), dtype=np.float32),
+            normalization_mean=np.zeros(1),
+            normalization_sd=np.ones(1),
+            endpoints_start=np.zeros((4, 3), dtype=int),
+            endpoints_end=np.zeros((4, 3), dtype=int),
+            metadata={"density_source": "stored"},
+        )
+        assert prod.combined_values("product").shape == (4, 1)
+        with pytest.raises(RefmapError, match="stored density"):
+            prod.combined_values("mean")
+
+    def test_mean_rule_still_works_for_affine_sets(self):
+        """The ntf case: densities come from inverting a recorded transform."""
+        prod = StructuralProduct(
+            set_name="s",
+            targets=["A"],
+            endpoint_values_raw=np.ones((4, 2, 1), dtype=np.float32),
+            normalization_mean=np.zeros(1),
+            normalization_sd=np.ones(1),
+            endpoints_start=np.zeros((4, 3), dtype=int),
+            endpoints_end=np.zeros((4, 3), dtype=int),
+            metadata={"density_source": "affine_inverse"},
+        )
+        assert prod.combined_values("mean").shape == (4, 1)
