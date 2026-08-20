@@ -10,6 +10,7 @@ from lacuna.refmaps.errors import RefmapError
 from lacuna.refmaps.types import ReferenceMapSet
 
 AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
+IJK = np.array([[0, 0, 0], [0, 0, 1], [1, 1, 1]])
 
 
 def _set(values_by_target, metadata=None, density=None):
@@ -100,3 +101,39 @@ class TestNormalizationParams:
             },
         )
         assert list(refset.normalization_params()) == ["Z", "A", "M"]
+
+
+class TestDensityValuesAffine:
+    def test_inverts_the_recorded_normalization(self):
+        # pattern values 0..7 reshaped (2,2,2); mean 3, sd 2 -> raw = v * 2 + 3
+        refset = _set(
+            {"A": np.arange(8)},
+            metadata={
+                "normalize": "common-support",
+                "normalize_params": {"A": {"mean": 3.0, "sd": 2.0}},
+            },
+        )
+        # voxels (0,0,0), (0,0,1), (1,1,1) hold pattern 0, 1, 7
+        assert refset.density_values("A", IJK) == pytest.approx([0.0, 5.0, 17.0])
+
+    def test_exact_zeros_stay_zero(self):
+        """Zero is background, not a value: it was never shifted."""
+        refset = _set(
+            {"A": np.zeros(8)},
+            metadata={
+                "normalize": "common-support",
+                "normalize_params": {"A": {"mean": 3.0, "sd": 2.0}},
+            },
+        )
+        assert refset.density_values("A", IJK) == pytest.approx([0.0, 0.0, 0.0])
+
+    def test_degenerate_target_passes_through(self):
+        """sd == 0 marks a target normalization zeroed out; nothing to invert."""
+        refset = _set(
+            {"A": np.arange(8)},
+            metadata={
+                "normalize": "common-support",
+                "normalize_params": {"A": {"mean": 3.0, "sd": 0.0}},
+            },
+        )
+        assert refset.density_values("A", IJK) == pytest.approx([0.0, 1.0, 7.0])

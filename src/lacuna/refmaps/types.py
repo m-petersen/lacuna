@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from lacuna.refmaps.errors import RefmapError
+from lacuna.refmaps.normalization import raw_from_normalized
 
 if TYPE_CHECKING:
     import nibabel as nib
@@ -104,6 +105,45 @@ class ReferenceMapSet:
         negative; magnitudes are only comparable within a target.
         """
         return self.get_map(target)
+
+    def density_values(self, target: str, ijk) -> np.ndarray:
+        """The target's DENSITY sampled at voxel indices ``ijk``.
+
+        Densities are non-negative magnitudes on the source's own scale.
+        The structural lens multiplies the values at a streamline's two
+        endpoints, so it must never see z-scores: two large negatives would
+        score a streamline joining two target-POOR regions exactly like one
+        joining two rich regions.
+
+        Two sources, in order:
+
+        1. a stored density map (``density_maps``), for sets whose
+           normalization has no per-target affine inverse -- e.g. a gene set
+           whose pattern is a mean of per-gene z-scores;
+        2. otherwise, the pattern map with this set's recorded normalization
+           inverted (``normalization_params``).
+
+        Parameters
+        ----------
+        target : str
+            Target name.
+        ijk : array-like, shape (n, 3)
+            Integer voxel indices into the set's grid.
+
+        Returns
+        -------
+        np.ndarray
+            Shape ``(n,)``, float64.
+        """
+        ijk = np.asarray(ijk)
+        if target in self.density_maps:
+            data = np.asarray(self.density_maps[target].dataobj)
+            return data[ijk[:, 0], ijk[:, 1], ijk[:, 2]].astype(np.float64)
+
+        data = np.asarray(self.pattern_map(target).dataobj)
+        values = data[ijk[:, 0], ijk[:, 1], ijk[:, 2]]
+        mean, sd = self.normalization_params()[target]
+        return raw_from_normalized(values, mean, sd)
 
     def normalization_params(self) -> dict[str, tuple[float, float]]:
         """Per-target ``(mean, sd)`` this set's normalization applied.
