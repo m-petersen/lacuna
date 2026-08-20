@@ -1,0 +1,42 @@
+{
+  "sub-01|lens-focal_fingerprint.tsv": {
+    "TA": 0.9965881556272508,
+    "TB": -0.9965881854295732,
+    "TC": 0.0985328368842601
+  },
+  "sub-01|lens-functional_desc-temporal_fingerprint.tsv": {
+    "TA": 0.4774277349202974,
+    "TB": -0.4737700671805252,
+    "TC": 0.4150540262300721
+  },
+  "sub-01|lens-structural_desc-mean_fingerprint.tsv": {
+    "TA": 0.52681405544281,
+    "TB": -0.1370005384087562,
+    "TC": 0.3512432098388672
+  },
+  "sub-01|lens-structural_desc-share_fingerprint.tsv": {
+    "TA": 0.9696969645193968,
+    "TB": 0.1160221149964332,
+    "TC": 0.6913407751103283
+  },
+  "sub-02|lens-focal_fingerprint.tsv": {
+    "TA": -0.9965880811214448,
+    "TB": 0.9965881407260896,
+    "TC": -0.0985329747200012
+  },
+  "sub-02|lens-functional_desc-temporal_fingerprint.tsv": {
+    "TA": -0.5453159049839017,
+    "TB": 0.5495583971406364,
+    "TC": 0.2302550339485331
+  },
+  "sub-02|lens-structural_desc-mean_fingerprint.tsv": {
+    "TA": 0.1003455415537411,
+    "TB": 0.0764163305813616,
+    "TC": 0.1189219138839028
+  },
+  "sub-02|lens-structural_desc-share_fingerprint.tsv": {
+    "TA": 1.0000000169208714,
+    "TB": 1.0000000005097391,
+    "TC": 0.9999999726591984
+  }
+}
