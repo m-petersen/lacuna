@@ -58,6 +58,7 @@ import numpy as np
 from lacuna.analysis.base import BaseAnalysis
 from lacuna.core.data_types import ParcelData
 from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.pipelines import get_pipeline
 from lacuna.reference.products import (
     FunctionalProduct,
     StructuralProduct,
@@ -95,7 +96,7 @@ _MIN_RELIABLE_STREAMLINES = 100
 #: :class:`~lacuna.reference.products.StructuralProduct`). ``product`` is the
 #: Koch-style default: multiply the two raw endpoint densities, z-score the
 #: weights across the tractogram; ``mean`` remains available for comparison.
-_ENDPOINT_COMBINE = "product"
+_ENDPOINT_COMBINE = get_pipeline("ntf").endpoint_combine
 
 
 class Fingerprint(BaseAnalysis):
