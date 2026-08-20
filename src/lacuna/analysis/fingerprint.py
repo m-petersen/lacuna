@@ -710,13 +710,13 @@ class Fingerprint(BaseAnalysis):
         """
         overlap = np.zeros(lesion.shape, dtype=bool)
         for target in refset.targets:
-            overlap |= (refset.get_map(target).get_fdata() != 0) & lesion
+            overlap |= (refset.pattern_map(target).get_fdata() != 0) & lesion
         return int(np.count_nonzero(overlap))
 
     @staticmethod
     def _lesion_on_set_grid(refset: ReferenceMapSet, mask_img: nib.Nifti1Image) -> np.ndarray:
         """Return the lesion as a boolean array on the set's exact voxel grid."""
-        reference_img = refset.get_map(refset.targets[0])
+        reference_img = refset.get_map(refset.targets[0])  # grid template only
         grids_match = mask_img.shape == reference_img.shape and np.allclose(
             mask_img.affine, reference_img.affine, atol=1e-4
         )

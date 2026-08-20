@@ -56,7 +56,7 @@ def score_focal(
 
     scores = {}
     for target in refset.targets:
-        data = refset.get_map(target).get_fdata()
+        data = refset.pattern_map(target).get_fdata()
         values = data[effective_mask]
         # Exclude zeros
         nonzero = values[values != 0]

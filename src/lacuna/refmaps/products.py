@@ -530,7 +530,7 @@ def _refset_matrix_on_grid(
     np.ndarray
         Shape ``(n_targets, n_voxels)``, float64.
     """
-    reference_img = refset.get_map(refset.targets[0])
+    reference_img = refset.get_map(refset.targets[0])  # grid template only
     needs_resample = reference_img.shape != tuple(mask_shape) or not np.allclose(
         reference_img.affine, mask_affine, atol=1e-3
     )
@@ -538,7 +538,7 @@ def _refset_matrix_on_grid(
 
     rows = []
     for target in working_set.targets:
-        data = np.asarray(working_set.get_map(target).dataobj)
+        data = np.asarray(working_set.pattern_map(target).dataobj)
         rows.append(data[mask_indices[0], mask_indices[1], mask_indices[2]].astype(np.float64))
     return np.vstack(rows)
 
@@ -994,7 +994,7 @@ def build_structural_product(
     starts_mm, ends_mm, n_streamlines = _stream_endpoints(tractogram_path)
 
     created_at = datetime.now(timezone.utc).isoformat()
-    reference_img = refset.get_map(refset.targets[0])
+    reference_img = refset.get_map(refset.targets[0])  # grid template only
     affine = reference_img.affine
     shape = reference_img.shape
 
@@ -1107,7 +1107,7 @@ def _write_structural_networkmaps(
             out_path.parent.mkdir(parents=True, exist_ok=True)
             mrtrix_mod.compute_weighted_tdi_map(
                 tractogram_path,
-                template=refset.get_map(target),
+                template=refset.get_map(target),  # grid template only
                 weights_path=weights_path,
                 output_path=out_path,
                 force=True,
