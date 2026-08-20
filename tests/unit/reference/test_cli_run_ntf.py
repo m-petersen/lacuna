@@ -1,7 +1,7 @@
 """Tests for `lacuna run ntf` (CLI parser, construction wiring, BIDS export naming).
 
 Fixture patterns mirror ``tests/unit/cli/test_lesion_mask_export.py`` (BIDS
-tree) and ``tests/unit/refmaps/test_fingerprint_analysis.py`` (synthetic
+tree) and ``tests/unit/reference/test_fingerprint_analysis.py`` (synthetic
 reference-map set). The end-to-end path uses the focal lens only, which
 needs nothing beyond a prepared reference-map set (no connectome/tractogram
 products), keeping the test fast.
@@ -16,8 +16,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from lacuna.refmaps.store import save_set
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.store import save_set
+from lacuna.reference.types import ReferenceMapSet
 
 SPACE = "MNI152NLin6Asym"
 AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
@@ -55,8 +55,8 @@ def bids_root(tmp_path):
 
 
 @pytest.fixture
-def refmaps_dir(tmp_path):
-    root = tmp_path / "refmaps"
+def reference_dir(tmp_path):
+    root = tmp_path / "reference"
     save_set(_make_refset(), root)
     return root
 
@@ -294,7 +294,7 @@ class TestRunConfigWiring:
         from lacuna.cli.main import RunConfig
         from lacuna.cli.parser import build_parser
 
-        refmaps = tmp_path / "refmaps"
+        reference = tmp_path / "reference"
         parser = build_parser()
         args = parser.parse_args(
             [
@@ -303,13 +303,13 @@ class TestRunConfigWiring:
                 str(tmp_path),
                 str(tmp_path),
                 "--ntatlas-dir",
-                str(refmaps),
+                str(reference),
                 "--lenses",
                 "focal",
             ]
         )
         config = RunConfig.from_args(args)
-        assert config.analysis_options["ntatlas_dir"] == refmaps
+        assert config.analysis_options["ntatlas_dir"] == reference
         assert config.analysis_options["lenses"] == ["focal"]
         # No set selection is wired from this CLI target.
         assert "sets" not in config.analysis_options
@@ -320,7 +320,7 @@ class TestRunConfigWiring:
         from lacuna.cli.main import RunConfig
         from lacuna.cli.parser import build_parser
 
-        refmaps = tmp_path / "refmaps"
+        reference = tmp_path / "reference"
         connectome = tmp_path / "connectome.h5"
         tractogram = tmp_path / "tracto.tck"
         parser = build_parser()
@@ -331,7 +331,7 @@ class TestRunConfigWiring:
                 str(tmp_path),
                 str(tmp_path),
                 "--ntatlas-dir",
-                str(refmaps),
+                str(reference),
                 "--func-connectome-path",
                 str(connectome),
                 "--struct-connectome-path",
@@ -406,7 +406,7 @@ class TestAtlasDirValidation:
         assert "neurotransmitter" in caplog.text
         assert "custom" in caplog.text
 
-    def test_prepared_atlas_runs(self, bids_root, refmaps_dir, tmp_path, caplog):
+    def test_prepared_atlas_runs(self, bids_root, reference_dir, tmp_path, caplog):
         import logging
 
         from lacuna.cli.main import main
@@ -419,7 +419,7 @@ class TestAtlasDirValidation:
                     str(bids_root),
                     str(tmp_path / "output"),
                     "--ntatlas-dir",
-                    str(refmaps_dir),
+                    str(reference_dir),
                     "--mask-space",
                     SPACE,
                     "--lenses",
@@ -439,7 +439,9 @@ class TestAtlasDirValidation:
 
 class TestEndToEndExport:
     @pytest.mark.fast
-    def test_run_ntf_exports_expected_filename_and_columns(self, bids_root, refmaps_dir, tmp_path):
+    def test_run_ntf_exports_expected_filename_and_columns(
+        self, bids_root, reference_dir, tmp_path
+    ):
         from lacuna.cli.main import main
 
         output_dir = tmp_path / "output"
@@ -450,7 +452,7 @@ class TestEndToEndExport:
                 str(bids_root),
                 str(output_dir),
                 "--ntatlas-dir",
-                str(refmaps_dir),
+                str(reference_dir),
                 "--mask-space",
                 SPACE,
                 "--lenses",
@@ -479,7 +481,7 @@ class TestEndToEndExport:
         assert sidecar_data["Metadata"]["lens"] == "focal"
 
     @pytest.mark.fast
-    def test_normalize_targets_zscores_the_written_values(self, bids_root, refmaps_dir, tmp_path):
+    def test_normalize_targets_zscores_the_written_values(self, bids_root, reference_dir, tmp_path):
         """--normalize-targets zscore rewrites 'value' as a per-subject
         z-score across targets, and the sidecar says so."""
         from lacuna.cli.main import main
@@ -492,7 +494,7 @@ class TestEndToEndExport:
                 str(bids_root),
                 str(output_dir),
                 "--ntatlas-dir",
-                str(refmaps_dir),
+                str(reference_dir),
                 "--mask-space",
                 SPACE,
                 "--lenses",
@@ -517,7 +519,7 @@ class TestEndToEndExport:
         assert sidecar["Metadata"]["normalize_targets"] == "zscore"
 
     @pytest.mark.fast
-    def test_lenses_focal_restricts_to_focal_output(self, bids_root, refmaps_dir, tmp_path):
+    def test_lenses_focal_restricts_to_focal_output(self, bids_root, reference_dir, tmp_path):
         from lacuna.cli.main import main
 
         output_dir = tmp_path / "output"
@@ -528,7 +530,7 @@ class TestEndToEndExport:
                 str(bids_root),
                 str(output_dir),
                 "--ntatlas-dir",
-                str(refmaps_dir),
+                str(reference_dir),
                 "--mask-space",
                 SPACE,
                 "--lenses",
@@ -541,7 +543,7 @@ class TestEndToEndExport:
         assert "lens-focal" in fingerprint_files[0].name
 
     @pytest.mark.fast
-    def test_lenses_structural_without_tractogram_fails(self, bids_root, refmaps_dir, tmp_path):
+    def test_lenses_structural_without_tractogram_fails(self, bids_root, reference_dir, tmp_path):
         """Explicitly requesting a lens whose input/product is missing must
         hard-fail (Fingerprint's actionable-error contract), proving --lenses
         is actually threaded through to the analysis constructor."""
@@ -555,7 +557,7 @@ class TestEndToEndExport:
                 str(bids_root),
                 str(output_dir),
                 "--ntatlas-dir",
-                str(refmaps_dir),
+                str(reference_dir),
                 "--mask-space",
                 SPACE,
                 "--lenses",

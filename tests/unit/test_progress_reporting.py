@@ -143,7 +143,7 @@ class TestNtfPassesReportProgress:
         import lacuna.prepare.fingerprint as fp_mod
         from lacuna.cli.parser import build_parser
         from lacuna.prepare.fingerprint import run_prepare_fingerprint_cli
-        from lacuna.refmaps.store import build_reference_set, save_set
+        from lacuna.reference.store import build_reference_set, save_set
 
         maps_dir = tmp_path / "maps"
         maps_dir.mkdir()

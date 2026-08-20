@@ -106,8 +106,8 @@ FP_VOXELS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
 def fingerprint_case(tmp_path):
     """A focal-lens Fingerprint over a tiny reference-map set."""
     from lacuna.analysis import Fingerprint
-    from lacuna.refmaps.store import save_set
-    from lacuna.refmaps.types import ReferenceMapSet
+    from lacuna.reference.store import save_set
+    from lacuna.reference.types import ReferenceMapSet
 
     rng = np.random.default_rng(1)
     maps = {}
@@ -117,8 +117,8 @@ def fingerprint_case(tmp_path):
             data[coord] = rng.standard_normal()
         maps[target] = nib.Nifti1Image(data, FP_AFFINE)
     refset = ReferenceMapSet(name="small", maps=maps, space=SPACE, resolution=2.0, domain="custom")
-    refmaps_dir = tmp_path / "ntatlas"
-    save_set(refset, refmaps_dir)
+    reference_dir = tmp_path / "ntatlas"
+    save_set(refset, reference_dir)
 
     lesion = np.zeros(FP_SHAPE, dtype=np.float32)
     for coord in FP_VOXELS[:4]:
@@ -129,7 +129,7 @@ def fingerprint_case(tmp_path):
         resolution=2.0,
         metadata={"subject_id": "sub-01"},
     )
-    return Fingerprint(ntatlas_dir=refmaps_dir, lenses=["focal"]), subject
+    return Fingerprint(ntatlas_dir=reference_dir, lenses=["focal"]), subject
 
 
 # ----------------------------------------------------------------------

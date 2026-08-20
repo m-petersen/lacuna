@@ -13,8 +13,8 @@ import nibabel as nib
 import numpy as np
 import pytest
 
-from lacuna.refmaps.store import save_set
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.store import save_set
+from lacuna.reference.types import ReferenceMapSet
 from lacuna.viz.ntatlas import NTATLAS_REPORT_FILENAME, build_ntatlas_report
 
 MASK_SHAPE = (4, 4, 4)

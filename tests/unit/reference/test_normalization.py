@@ -1,8 +1,8 @@
 """Tests for the explicit normalization domain of a reference-map set.
 
-Covers :mod:`lacuna.refmaps.normalization` directly, its use by both
-ingestion paths (:func:`~lacuna.refmaps.store.build_reference_set` and
-:func:`~lacuna.refmaps.roi.build_set_from_roi_table`), and the two documented
+Covers :mod:`lacuna.reference.normalization` directly, its use by both
+ingestion paths (:func:`~lacuna.reference.store.build_reference_set` and
+:func:`~lacuna.reference.roi.build_set_from_roi_table`), and the two documented
 consequences of the choice:
 
 * focal/structural-style readouts (plain means of map values) DO change with
@@ -18,8 +18,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.normalization import (
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.normalization import (
     DEFAULT_NORMALIZE,
     NORMALIZE_CHOICES,
     _zscore_excluding_zeros,
@@ -28,10 +28,10 @@ from lacuna.refmaps.normalization import (
     raw_from_normalized,
     validate_normalize,
 )
-from lacuna.refmaps.products import _stage1_timeseries
-from lacuna.refmaps.roi import build_set_from_roi_table
-from lacuna.refmaps.scoring import score_focal, score_functional_temporal
-from lacuna.refmaps.store import build_reference_set, load_set, save_set
+from lacuna.reference.products import _stage1_timeseries
+from lacuna.reference.roi import build_set_from_roi_table
+from lacuna.reference.scoring import score_focal, score_functional_temporal
+from lacuna.reference.store import build_reference_set, load_set, save_set
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -83,7 +83,7 @@ class TestValidateNormalize:
         assert DEFAULT_NORMALIZE in NORMALIZE_CHOICES
 
     def test_unknown_choice_raises_naming_the_alternatives(self):
-        with pytest.raises(RefmapError, match="common-support"):
+        with pytest.raises(ReferenceSetError, match="common-support"):
             validate_normalize("zscore")
 
 
@@ -150,11 +150,11 @@ class TestApplyNormalization:
         a[0] = 1.0
         b = np.zeros(SHAPE)
         b[1] = 1.0
-        with pytest.raises(RefmapError, match="own-support"):
+        with pytest.raises(ReferenceSetError, match="own-support"):
             apply_normalization({"A": a, "B": b}, "common-support", context="somewhere")
 
     def test_unknown_domain_raises(self):
-        with pytest.raises(RefmapError):
+        with pytest.raises(ReferenceSetError):
             apply_normalization({"A": np.ones(SHAPE)}, "bogus", context="test")
 
 
@@ -260,7 +260,7 @@ class TestBuildReferenceSetNormalize:
         )
 
     def test_unknown_domain_raises_before_reading_anything(self, tmp_path):
-        with pytest.raises(RefmapError, match="Unknown normalize"):
+        with pytest.raises(ReferenceSetError, match="Unknown normalize"):
             _build(tmp_path / "missing", normalize="zscore")
 
     def test_domain_survives_save_load(self, tmp_path):
@@ -357,7 +357,7 @@ class TestRoiTableNormalize:
         assert s_renorm["G1"] != pytest.approx(s_renorm["G2"], abs=1e-6)
 
     def test_unknown_domain_raises(self, roi_table, parcellation):
-        with pytest.raises(RefmapError, match="Unknown normalize"):
+        with pytest.raises(ReferenceSetError, match="Unknown normalize"):
             _paint(roi_table, parcellation, "yes")
 
 

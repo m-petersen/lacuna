@@ -6,7 +6,7 @@ regions their voxels. Each parcel is painted with its value; the result is
 ordinary voxel maps consumed identically by every lens.
 
 Normalization of the painted maps is an explicit choice (``normalize``, see
-:mod:`lacuna.refmaps.normalization`). Tables whose values were summarized
+:mod:`lacuna.reference.normalization`). Tables whose values were summarized
 from already-normalized voxel maps should use ``normalize="none"``:
 re-standardizing them over the parcellation footprint re-references the
 targets and reorders the focal/structural fingerprints.
@@ -19,9 +19,13 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.normalization import DEFAULT_NORMALIZE, apply_normalization, validate_normalize
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.normalization import (
+    DEFAULT_NORMALIZE,
+    apply_normalization,
+    validate_normalize,
+)
+from lacuna.reference.types import ReferenceMapSet
 
 
 def _read_labels(labels_path: str | Path) -> dict[str, int]:
@@ -34,7 +38,7 @@ def _read_labels(labels_path: str | Path) -> dict[str, int]:
             continue
         parts = line.split(maxsplit=1)
         if len(parts) != 2:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Malformed label line {lineno} in {labels_path}: {raw_line!r} "
                 "(expected '<index> <name>')"
             )
@@ -42,13 +46,13 @@ def _read_labels(labels_path: str | Path) -> dict[str, int]:
         try:
             index = int(idx)
         except ValueError:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Malformed label line {lineno} in {labels_path}: {raw_line!r} "
                 f"(index {idx!r} is not an integer)"
             ) from None
         name = name.strip()
         if name in seen_at:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Duplicate region name {name!r} in {labels_path}: lines "
                 f"{seen_at[name]} and {lineno}"
             )
@@ -79,7 +83,7 @@ def build_set_from_roi_table(
     ----------
     normalize : {"common-support", "own-support", "none"}
         Normalization domain applied to the painted maps, recorded in the
-        set's provenance (see :mod:`lacuna.refmaps.normalization`). The
+        set's provenance (see :mod:`lacuna.reference.normalization`). The
         default ``"common-support"`` z-scores every painted map over the
         parcels that are nonzero in every target -- for a fully populated
         table, the parcellation footprint.
@@ -100,7 +104,7 @@ def build_set_from_roi_table(
     a region could legitimately be painted with. Exact-zero values in a
     resulting map are therefore indistinguishable from unpainted background;
     scoring functions in this package treat zeros as background for this
-    reason (see :mod:`lacuna.refmaps.scoring`).
+    reason (see :mod:`lacuna.reference.scoring`).
     """
     import pandas as pd
 
@@ -108,27 +112,29 @@ def build_set_from_roi_table(
 
     df = pd.read_csv(table_path, sep="\t")
     if "region" not in df.columns:
-        raise RefmapError(f"ROI table {table_path} needs a 'region' column")
+        raise ReferenceSetError(f"ROI table {table_path} needs a 'region' column")
     targets = [c for c in df.columns if c != "region"]
     if not targets:
-        raise RefmapError(f"ROI table {table_path} has no target columns")
+        raise ReferenceSetError(f"ROI table {table_path} has no target columns")
 
     dup_mask = df["region"].astype(str).duplicated()
     if dup_mask.any():
         dupes = sorted(set(df.loc[dup_mask, "region"].astype(str)))
-        raise RefmapError(f"ROI table {table_path} has duplicate region rows: {', '.join(dupes)}")
+        raise ReferenceSetError(
+            f"ROI table {table_path} has duplicate region rows: {', '.join(dupes)}"
+        )
 
     label_map = _read_labels(parcellation_labels)
     unknown = sorted(set(df["region"].astype(str)) - set(label_map))
     if unknown:
-        raise RefmapError(
+        raise ReferenceSetError(
             f"ROI table regions not found in parcellation labels: " f"{', '.join(unknown)}"
         )
 
     parc = nib.load(parcellation_img)
     parc_data = np.asarray(parc.dataobj).astype(int)
     if parc_data.size and int(parc_data.min()) < 0:
-        raise RefmapError(
+        raise ReferenceSetError(
             f"Parcellation {parcellation_img} has negative label(s) "
             f"(min={int(parc_data.min())}); negative labels would wrap the "
             "painting lookup table."
@@ -139,7 +145,7 @@ def build_set_from_roi_table(
     for target in targets:
         values = pd.to_numeric(df[target], errors="coerce")
         if values.isna().any():
-            raise RefmapError(f"Non-numeric values in target column '{target}'")
+            raise ReferenceSetError(f"Non-numeric values in target column '{target}'")
         lut = np.zeros(max_label + 1, dtype=np.float64)
         for region, value in zip(df["region"].astype(str), values, strict=True):
             lut[label_map[region]] = value

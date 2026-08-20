@@ -4,8 +4,8 @@ import nibabel as nib
 import numpy as np
 import pytest
 
-from lacuna.refmaps.scoring import score_focal, score_functional_temporal
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.scoring import score_focal, score_functional_temporal
+from lacuna.reference.types import ReferenceMapSet
 
 
 @pytest.fixture

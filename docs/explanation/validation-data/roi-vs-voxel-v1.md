@@ -17,7 +17,7 @@ exercised here.)
 ## 1. Setup
 
 Both arms carry **the same biology** (the same 22 PET maps) through **the same
-pipeline** (`lacuna.refmaps` + `lacuna.analysis.fingerprint`) over **the same lesions**
+pipeline** (`lacuna.reference` + `lacuna.analysis.fingerprint`) over **the same lesions**
 and **the same connectome/tractogram**. The only thing that differs is whether the maps
 enter voxel-native or via a painted ROI table.
 
@@ -31,13 +31,13 @@ enter voxel-native or via a painted ROI table.
 | `ntroi1000` | `schaefer2018parcels1000networks17` | 1000 | 116 | 132,032 (70.6%) |
 | `ntroi454ST` *(coverage control)* | `schaefer2018tian2020parcels454networks17` | 454 | 288 | 139,942 (74.8%) |
 
-- **Voxel arm**: `refmaps.bundled.ensure_nt_collection` + `build_reference_set(name="ntvox",
+- **Voxel arm**: `reference.bundled.ensure_nt_collection` + `build_reference_set(name="ntvox",
   zscore=True, domain="neurotransmitter")`. 22 targets, `MNI152NLin6Asym`, 2 mm. Maps were
   reused from the existing local cache (`/tmp/nt_collinearity/maps`, symlinked into
   `~/.cache/lacuna/refmaps/nt`) - no download.
 - **ROI arms**: for each parcellation, every NT map's **mean over the parcel's non-zero
   voxels** became one cell of a `region x target` TSV (22 target columns, one row per
-  parcel), then `refmaps.roi.build_set_from_roi_table(..., zscore=True)` painted it back
+  parcel), then `reference.roi.build_set_from_roi_table(..., zscore=True)` painted it back
   out. This is exactly the pipeline's ROI path.
 - The bundled parcellations ship at 1 mm; each was nearest-neighbour resampled onto the
   NT/connectome 2 mm grid **before** painting, so both arms live on one identical voxel

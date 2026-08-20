@@ -5,7 +5,7 @@ Ported (minimally) from the ``010-nt-mapping`` branch's ``fetch_ntatlas``
 the pinned commit's ``file_hashes.json``, download each representative PET
 map from raw.githubusercontent.com, verify its SHA-256, and land it under a
 local cache directory shaped exactly as
-:func:`~lacuna.refmaps.store.build_reference_set` expects --
+:func:`~lacuna.reference.store.build_reference_set` expects --
 ``<map_id>_space-MNI152NLin6Asym_desc-proc.nii.gz`` files directly under the
 directory.
 
@@ -13,15 +13,15 @@ Deliberate scope reduction vs. the port source: that branch downloaded into
 a scratch temp dir and immediately folded the result into an
 ``AssetEnvelope``-backed atlas cache (``build_nt_atlas`` + ``save_atlas``).
 That envelope subsystem is unavailable on this branch (see
-``lacuna.refmaps.store``'s module docstring), so here the *download* cache
+``lacuna.reference.store``'s module docstring), so here the *download* cache
 and the *built-set* cache are two different things: this module only owns
 downloading raw maps to a persistent directory
 (``~/.cache/lacuna/refmaps/<name>/``, honoring ``LACUNA_DATA_DIR``/
 ``XDG_CACHE_HOME`` via :func:`~lacuna.io.fetch.get_data_dir`). Building the
-:class:`~lacuna.refmaps.types.ReferenceMapSet` from that directory is a
-separate call to :func:`~lacuna.refmaps.store.build_reference_set`, and
+:class:`~lacuna.reference.types.ReferenceMapSet` from that directory is a
+separate call to :func:`~lacuna.reference.store.build_reference_set`, and
 saving the built set (``<output>/sets/<name>/``) is a separate call to
-:func:`~lacuna.refmaps.store.save_set` -- both done by the ``lacuna prepare
+:func:`~lacuna.reference.store.save_set` -- both done by the ``lacuna prepare
 ntf`` handler (:mod:`lacuna.prepare.fingerprint`).
 
 The cache is idempotent and offline-after-first-use: if every expected map
@@ -39,7 +39,7 @@ import urllib.request
 from pathlib import Path
 
 from lacuna.data.ntatlas import all_map_ids, hashes_url, map_rel_path, map_url
-from lacuna.refmaps.errors import RefmapError
+from lacuna.reference.errors import ReferenceSetError
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ def _download_to(url: str, dest: Path, *, timeout: int = 60) -> None:
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         On a network failure (including a timeout).
     """
     try:
@@ -95,7 +95,7 @@ def _download_to(url: str, dest: Path, *, timeout: int = 60) -> None:
             shutil.copyfileobj(response, f)
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         dest.unlink(missing_ok=True)
-        raise RefmapError(f"Failed to download {url}: {e}") from e
+        raise ReferenceSetError(f"Failed to download {url}: {e}") from e
 
 
 def ensure_nt_collection(
@@ -123,11 +123,11 @@ def ensure_nt_collection(
     -------
     Path
         *cache_dir*, ready to pass to
-        :func:`~lacuna.refmaps.store.build_reference_set`.
+        :func:`~lacuna.reference.store.build_reference_set`.
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         On a network failure, a missing hash entry, or a SHA-256 mismatch.
     """
     cache_dir = Path(cache_dir)
@@ -145,7 +145,7 @@ def ensure_nt_collection(
         with urllib.request.urlopen(url, timeout=60) as resp:
             file_hashes = json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError) as e:
-        raise RefmapError(f"Failed to fetch file hash manifest from {url}: {e}") from e
+        raise ReferenceSetError(f"Failed to fetch file hash manifest from {url}: {e}") from e
 
     for map_id, out_path in expected.items():
         if not force and out_path.exists():
@@ -154,7 +154,7 @@ def ensure_nt_collection(
         map_download_url = map_url(map_id)
         rel_path = map_rel_path(map_id)
         if rel_path not in file_hashes:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"No hash entry for '{rel_path}' in the fetched file_hashes.json "
                 f"({url}); the pinned commit's collection may have changed."
             )
@@ -166,7 +166,7 @@ def ensure_nt_collection(
         actual_hash = _sha256(tmp_path)
         if actual_hash != expected_hash:
             tmp_path.unlink(missing_ok=True)
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"SHA-256 mismatch for {out_path.name}: expected {expected_hash}, "
                 f"got {actual_hash}. The download may be corrupted; retry with force=True."
             )

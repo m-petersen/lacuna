@@ -16,7 +16,7 @@ The structural lens (:meth:`Fingerprint._intersecting_streamline_ids` /
 loads the tractogram with ``nibabel.streamlines`` and tests voxel membership
 with plain numpy -- it never shells out to ``tckedit`` or any other MRtrix
 binary (see that module's docstring, "Structural intersection" section).
-Nor does ``build_structural_product`` in ``lacuna.refmaps.products``. So,
+Nor does ``build_structural_product`` in ``lacuna.reference.products``. So,
 unlike Structural Network Mapping, NOTHING in the ntf pipeline needs MRtrix3;
 the whole test below (including the structural lens) runs unconditionally,
 with no ``requires_mrtrix`` marker anywhere.
@@ -25,7 +25,7 @@ Synthetic design ("planted association")
 ------------------------------------------
 A 4x4x4 grid at 2mm holds 8 "in-mask" voxels split into two groups of four:
 GROUP_A (x-index 0) and GROUP_B (x-index 1) -- the same corner-block pattern
-``tests/unit/refmaps/test_products.py`` and ``test_fingerprint_analysis.py``
+``tests/unit/reference/test_products.py`` and ``test_fingerprint_analysis.py``
 use. Three target maps (TA/TB/TC) are painted so TA is large on GROUP_A and
 small on GROUP_B, TB is the mirror image, and TC is a neutral, group-balanced
 checkerboard (balances the groups without biasing either).
@@ -73,7 +73,7 @@ MASK_AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
 RESOLUTION = 2.0
 
 # 8 in-mask voxels: a 2x2x2 corner block, split into two groups of 4 by the
-# x index (mirrors tests/unit/refmaps/test_products.py & test_fingerprint_analysis.py).
+# x index (mirrors tests/unit/reference/test_products.py & test_fingerprint_analysis.py).
 VOXEL_COORDS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
 GROUP_A_IDX = [0, 1, 2, 3]  # x == 0
 GROUP_B_IDX = [4, 5, 6, 7]  # x == 1
@@ -212,20 +212,20 @@ def ntf_pipeline(tmp_path_factory):
     # 5. Build the atlas via the library (`prepare ntf` is products-only and
     #    NT-domain-gated; this synthetic atlas models the NT one), then
     #    `lacuna prepare ntf` adds BOTH per-lens products.
-    from lacuna.refmaps.store import build_reference_set, save_set
+    from lacuna.reference.store import build_reference_set, save_set
 
-    refmaps_dir = root / "ntatlas"
+    reference_dir = root / "ntatlas"
     refset = build_reference_set(
         refmap_source, name=REFSET_NAME, domain="neurotransmitter", space=SPACE
     )
-    save_set(refset, refmaps_dir)
+    save_set(refset, reference_dir)
 
     result = main(
         [
             "prepare",
             "ntf",
             "--ntatlas-dir",
-            str(refmaps_dir),
+            str(reference_dir),
             "--func-connectome-path",
             str(connectome_dir),
             "--struct-connectome-path",
@@ -243,7 +243,7 @@ def ntf_pipeline(tmp_path_factory):
             str(bids_root),
             str(output_dir),
             "--ntatlas-dir",
-            str(refmaps_dir),
+            str(reference_dir),
             "--mask-space",
             SPACE,
             "--func-connectome-path",
@@ -260,7 +260,7 @@ def ntf_pipeline(tmp_path_factory):
     )
     assert result == 0, "lacuna run ntf failed"
 
-    return {"output_dir": output_dir, "refmaps_dir": refmaps_dir, "bids_root": bids_root}
+    return {"output_dir": output_dir, "reference_dir": reference_dir, "bids_root": bids_root}
 
 
 def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:

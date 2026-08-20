@@ -6,8 +6,8 @@ import nibabel as nib
 import numpy as np
 import pytest
 
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.types import ReferenceMapSet
 
 AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
 IJK = np.array([[0, 0, 0], [0, 0, 1], [1, 1, 1]])
@@ -63,7 +63,7 @@ class TestNormalizationParams:
 
     def test_normalized_without_params_raises(self):
         refset = _set({"A": np.arange(8)}, metadata={"normalize": "common-support"})
-        with pytest.raises(RefmapError, match="does not record"):
+        with pytest.raises(ReferenceSetError, match="does not record"):
             refset.normalization_params()
 
     def test_partial_params_fall_through_to_the_raise(self):
@@ -76,7 +76,7 @@ class TestNormalizationParams:
                 "normalize_params": {"A": {"mean": 3.0, "sd": 2.0}},
             },
         )
-        with pytest.raises(RefmapError, match="does not record"):
+        with pytest.raises(ReferenceSetError, match="does not record"):
             refset.normalization_params()
 
     def test_non_dict_params_fall_through_to_the_raise(self):
@@ -87,7 +87,7 @@ class TestNormalizationParams:
                 "normalize_params": [{"mean": 3.0, "sd": 2.0}],
             },
         )
-        with pytest.raises(RefmapError, match="does not record"):
+        with pytest.raises(ReferenceSetError, match="does not record"):
             refset.normalization_params()
 
     def test_target_order_follows_the_set(self):
@@ -162,7 +162,7 @@ class TestStoredDensity:
         assert refset.density_values("A", IJK) == pytest.approx([0.0, 10.0, 70.0])
 
     def test_round_trips_through_save_and_load(self, tmp_path):
-        from lacuna.refmaps.store import load_set, save_set
+        from lacuna.reference.store import load_set, save_set
 
         refset = _set(
             {"A": np.arange(8)},
@@ -175,7 +175,7 @@ class TestStoredDensity:
 
     def test_a_set_without_densities_round_trips_unchanged(self, tmp_path):
         """The common case: ntf sets carry no stored densities."""
-        from lacuna.refmaps.store import load_set, save_set
+        from lacuna.reference.store import load_set, save_set
 
         refset = _set({"A": np.arange(8)}, metadata={"normalize": "none"})
         save_set(refset, tmp_path / "set")

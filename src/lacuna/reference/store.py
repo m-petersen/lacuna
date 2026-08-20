@@ -1,21 +1,21 @@
 """Reference-map set lifecycle: build, save, and load.
 
-``build_reference_set`` builds a :class:`~lacuna.refmaps.types.ReferenceMapSet`
+``build_reference_set`` builds a :class:`~lacuna.reference.types.ReferenceMapSet`
 from a directory of NIfTI maps -- the design spec's "directory of NIfTIs"
 source: every ``*.nii``/``*.nii.gz`` file becomes one target, named from its
 filename. Files matching the bundled NiSpace-data NT PET collection's naming
 convention (downloaded via `lacuna fetch ntatlas`,
-:func:`lacuna.refmaps.bundled.ensure_nt_collection`) additionally get their
+:func:`lacuna.reference.bundled.ensure_nt_collection`) additionally get their
 map_id-based target name (e.g. "D1") plus system-grouping metadata -- the
 bundled ``nt`` set is this generic path applied to that one directory shape,
 not a separate code path. Maps are z-scored over the set's common support by
-default; see :mod:`lacuna.refmaps.normalization` for the domain choices and
+default; see :mod:`lacuna.reference.normalization` for the domain choices and
 why they matter.
 
 Persistence deviates from the ``010-nt-mapping`` port source: that branch
 persisted sets via a shared ``lacuna.assets.envelope`` (AssetEnvelope)
 subsystem that was never merged to ``main`` and is therefore unavailable
-here. Instead, ``save_set``/``load_set`` write/read a refmaps-scoped
+here. Instead, ``save_set``/``load_set`` write/read a reference-set-scoped
 ``provenance.json`` sidecar alongside the per-target NIfTI files. This is
 a deliberate scope reduction, not an oversight — see the Task 0 report.
 """
@@ -33,9 +33,13 @@ import numpy as np
 
 from lacuna import __version__
 from lacuna.data.ntatlas import load_collection, parse_target
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.normalization import DEFAULT_NORMALIZE, apply_normalization, validate_normalize
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.normalization import (
+    DEFAULT_NORMALIZE,
+    apply_normalization,
+    validate_normalize,
+)
+from lacuna.reference.types import ReferenceMapSet
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +99,7 @@ def _resolve_space(nifti_paths: list[Path], source_dir: Path, space_override: st
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         On inconsistent ``space-<X>`` entities, a mismatch against
         *space_override*, or an undetectable space with no override.
     """
@@ -108,13 +112,13 @@ def _resolve_space(nifti_paths: list[Path], source_dir: Path, space_override: st
     if len(detected) == len(nifti_paths):
         values = set(detected.values())
         if len(values) > 1:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Inconsistent 'space-<X>' entities across reference maps in "
                 f"{source_dir}: {detected}."
             )
         space_from_names = next(iter(values))
         if space_override and space_override != space_from_names:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"--space {space_override!r} does not match the space entity "
                 f"'{space_from_names}' detected from filenames in {source_dir}."
             )
@@ -124,7 +128,7 @@ def _resolve_space(nifti_paths: list[Path], source_dir: Path, space_override: st
         return space_override
 
     undetected = sorted(p.name for p in nifti_paths if p.name not in detected)
-    raise RefmapError(
+    raise ReferenceSetError(
         f"Cannot determine coordinate space for reference map(s) in {source_dir}: "
         f"no 'space-<X>' entity in {', '.join(undetected)}. Pass --space explicitly."
     )
@@ -148,7 +152,7 @@ def build_reference_set(
     collection's map_id-based target name (e.g. "D1") plus system-grouping
     and target -> map_id traceability metadata; this is how the bundled
     ``nt`` set (downloaded via ``lacuna fetch ntatlas``,
-    :func:`lacuna.refmaps.bundled.ensure_nt_collection`) is built, and it
+    :func:`lacuna.reference.bundled.ensure_nt_collection`) is built, and it
     composes with arbitrary other files in the same directory.
 
     All maps must share one grid (shape + affine); a mismatched grid raises.
@@ -168,7 +172,7 @@ def build_reference_set(
         ``"common-support"`` z-scores every map over the intersection of all
         maps' nonzero supports -- the domain stage-1 actually regresses over
         -- so the reference level is a property of the set rather than of
-        each map's field of view. See :mod:`lacuna.refmaps.normalization`.
+        each map's field of view. See :mod:`lacuna.reference.normalization`.
     space : str, optional
         Coordinate space to record on the set. If every map's filename
         carries a parseable, mutually-consistent ``space-<X>`` BIDS entity,
@@ -182,7 +186,7 @@ def build_reference_set(
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         If no NIfTI maps are found in *source_dir*, maps do not share a
         common grid, two files resolve to the same target name, the
         coordinate space cannot be determined (see *space*), *normalize* is
@@ -196,7 +200,7 @@ def build_reference_set(
         key=lambda p: p.name,
     )
     if not nifti_paths:
-        raise RefmapError(
+        raise ReferenceSetError(
             f"No PET maps found in {source_dir} (directory contains no "
             "*.nii/*.nii.gz files).\n"
             "Run 'lacuna fetch ntatlas --output-dir <dir>' to download and "
@@ -220,7 +224,7 @@ def build_reference_set(
         elif img.shape != reference_shape or not np.allclose(
             img.affine, reference_affine, atol=1e-3
         ):
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Reference maps in {source_dir} do not share a common grid: "
                 f"'{path.name}' has shape {img.shape} but expected "
                 f"{reference_shape} (the first map's grid, from "
@@ -236,7 +240,7 @@ def build_reference_set(
             target = _strip_nifti_suffix(path.name)
 
         if target in raw_arrays:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Duplicate target '{target}' in {source_dir} (from "
                 f"'{path.name}'); target names are derived from filenames "
                 "and must be unique."
@@ -318,7 +322,7 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
     for target in refset.targets:
         filename = f"{_sanitize_filename(target)}.nii.gz"
         if filename in filename_to_target:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Sanitized filename collision: targets {filename_to_target[filename]!r} "
                 f"and {target!r} both sanitize to {filename!r}."
             )
@@ -380,7 +384,7 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         If *cache_dir* has no ``provenance.json``, the schema version is
         unsupported, or a listed map file is missing.
     """
@@ -388,14 +392,14 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
     prov_path = cache_dir / PROVENANCE_FILENAME
 
     if not prov_path.exists():
-        raise RefmapError(
+        raise ReferenceSetError(
             f"No reference-map set found at {cache_dir} " f"(missing {PROVENANCE_FILENAME})."
         )
 
     provenance = json.loads(prov_path.read_text())
     schema_version = provenance.get("schema_version")
     if schema_version != SCHEMA_VERSION:
-        raise RefmapError(
+        raise ReferenceSetError(
             f"Unsupported provenance schema_version {schema_version!r} at "
             f"{prov_path} (expected {SCHEMA_VERSION})."
         )
@@ -419,7 +423,7 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
     for target in targets:
         map_path = cache_dir / files[target]
         if not map_path.exists():
-            raise RefmapError(f"Map file missing for target '{target}': {map_path}")
+            raise ReferenceSetError(f"Map file missing for target '{target}': {map_path}")
         maps[target] = nib.load(str(map_path))
 
     density_maps = {

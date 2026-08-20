@@ -4,8 +4,8 @@
 directory (from `lacuna fetch ntatlas`, or a custom one saved via the
 Python API) and adds the per-lens products. There is no atlas-building
 mode on this CLI target -- custom atlases are a library concern
-(`lacuna.refmaps.store.build_reference_set` /
-`lacuna.refmaps.roi.build_set_from_roi_table` + `save_set`).
+(`lacuna.reference.store.build_reference_set` /
+`lacuna.reference.roi.build_set_from_roi_table` + `save_set`).
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ import pytest
 from lacuna.cli.parser import build_parser
 from lacuna.data.ntatlas import load_collection, parse_target
 from lacuna.prepare.fingerprint import run_prepare_fingerprint_cli
-from lacuna.refmaps.products import FUNCTIONAL_PRODUCT_FILENAME, STRUCTURAL_PRODUCT_FILENAME
-from lacuna.refmaps.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
+from lacuna.reference.products import FUNCTIONAL_PRODUCT_FILENAME, STRUCTURAL_PRODUCT_FILENAME
+from lacuna.reference.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers

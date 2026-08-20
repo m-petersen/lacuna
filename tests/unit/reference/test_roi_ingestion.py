@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.roi import _read_labels, build_set_from_roi_table
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.roi import _read_labels, build_set_from_roi_table
 
 
 @pytest.fixture
@@ -75,7 +75,7 @@ class TestBuildFromRoiTable:
         pd.DataFrame({"region": ["regionA", "NOTREAL"], "G": [1.0, 2.0]}).to_csv(
             bad, sep="\t", index=False
         )
-        with pytest.raises(RefmapError, match="NOTREAL"):
+        with pytest.raises(ReferenceSetError, match="NOTREAL"):
             build_set_from_roi_table(
                 bad,
                 parcellation_img=nii,
@@ -89,7 +89,7 @@ class TestBuildFromRoiTable:
         nii, labels = parcellation
         bad = tmp_path / "bad.tsv"
         pd.DataFrame({"region": ["regionA"]}).to_csv(bad, sep="\t", index=False)
-        with pytest.raises(RefmapError, match="target"):
+        with pytest.raises(ReferenceSetError, match="target"):
             build_set_from_roi_table(
                 bad,
                 parcellation_img=nii,
@@ -105,7 +105,7 @@ class TestBuildFromRoiTable:
         pd.DataFrame({"region": ["regionA", "regionA", "regionB"], "G": [1.0, 2.0, 3.0]}).to_csv(
             bad, sep="\t", index=False
         )
-        with pytest.raises(RefmapError, match="regionA"):
+        with pytest.raises(ReferenceSetError, match="regionA"):
             build_set_from_roi_table(
                 bad,
                 parcellation_img=nii,
@@ -129,7 +129,7 @@ class TestBuildFromRoiTable:
         pd.DataFrame({"region": ["regionA", "regionB"], "G": [1.0, 2.0]}).to_csv(
             table, sep="\t", index=False
         )
-        with pytest.raises(RefmapError, match="negative"):
+        with pytest.raises(ReferenceSetError, match="negative"):
             build_set_from_roi_table(
                 table,
                 parcellation_img=nii,
@@ -177,17 +177,17 @@ class TestReadLabels:
     def test_malformed_line_raises(self, tmp_path):
         labels = tmp_path / "labels.txt"
         labels.write_text("1 regionA\nNOTALINE\n2 regionB\n")
-        with pytest.raises(RefmapError, match="NOTALINE"):
+        with pytest.raises(ReferenceSetError, match="NOTALINE"):
             _read_labels(labels)
 
     def test_non_integer_index_raises(self, tmp_path):
         labels = tmp_path / "labels.txt"
         labels.write_text("1 regionA\nX regionB\n")
-        with pytest.raises(RefmapError, match="regionB"):
+        with pytest.raises(ReferenceSetError, match="regionB"):
             _read_labels(labels)
 
     def test_duplicate_region_name_raises(self, tmp_path):
         labels = tmp_path / "labels.txt"
         labels.write_text("1 regionA\n2 regionB\n3 regionA\n")
-        with pytest.raises(RefmapError, match="regionA"):
+        with pytest.raises(ReferenceSetError, match="regionA"):
             _read_labels(labels)

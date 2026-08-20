@@ -172,7 +172,7 @@ def build_ntatlas_report(atlas_dir: str | Path, output_path: str | Path | None =
     placeholder with the command that would build them, so a maps-only atlas
     still gets a useful report.
     """
-    from lacuna.refmaps.store import load_set
+    from lacuna.reference.store import load_set
 
     atlas_dir = Path(atlas_dir)
     output_path = Path(output_path) if output_path else atlas_dir / NTATLAS_REPORT_FILENAME
@@ -586,7 +586,7 @@ def render_lesion_overlap_facet(
     import numpy as np
     from nilearn.image import resample_to_img
 
-    from lacuna.refmaps.store import load_set
+    from lacuna.reference.store import load_set
 
     atlas_dir = Path(atlas_dir)
     refset = load_set(atlas_dir)

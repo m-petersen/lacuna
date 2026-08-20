@@ -6,7 +6,7 @@ what a zero *means* differs:
 - :func:`score_focal` excludes them. A voxel that is exactly 0.0 in a map is
   outside that map's support (an ROI-painted map's unpainted background is
   literally 0.0, indistinguishable from a legitimately-zero parcel value --
-  see :func:`lacuna.refmaps.roi.build_set_from_roi_table`), so averaging it in
+  see :func:`lacuna.reference.roi.build_set_from_roi_table`), so averaging it in
   would drag the score toward the set's mean with data that does not exist.
   When no in-mask voxel survives, the score is NaN, not 0.0.
 - :func:`score_functional_temporal` has no notion of a per-voxel zero at all:
@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from lacuna.refmaps.types import ReferenceMapSet
+    from lacuna.reference.types import ReferenceMapSet
 
 
 def score_focal(

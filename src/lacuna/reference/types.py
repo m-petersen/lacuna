@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.normalization import raw_from_normalized
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.normalization import raw_from_normalized
 
 if TYPE_CHECKING:
     import nibabel as nib
@@ -153,7 +153,7 @@ class ReferenceMapSet:
 
         Raises
         ------
-        RefmapError
+        ReferenceSetError
             If the set was normalized but does not record the parameters --
             there is no way to recover raw values, and silently treating
             z-scores as raw densities would corrupt any non-affine endpoint
@@ -167,7 +167,7 @@ class ReferenceMapSet:
         if normalize in (None, "none"):
             return dict.fromkeys(self.targets, (0.0, 1.0))
 
-        raise RefmapError(
+        raise ReferenceSetError(
             f"Reference set '{self.name}' was normalized (normalize={normalize!r}) "
             "but its provenance does not record the per-target normalization "
             "parameters, so raw values cannot be recovered. Rebuild the set "

@@ -2,8 +2,8 @@
 
 Bundled `nt` collection (NiSpace-data commit `a772c410f76dbbd022a3f5239e40176ff6f930c7`,
 "UniqueTracers", 22 targets across 9 neurotransmitter systems), built exactly as
-`lacuna.refmaps.store.build_reference_set(..., zscore=True)` produces it, then
-regressed under the exact stage-1 design `lacuna.refmaps.products` uses (stage-1
+`lacuna.reference.store.build_reference_set(..., zscore=True)` produces it, then
+regressed under the exact stage-1 design `lacuna.reference.products` uses (stage-1
 mask = voxel intersection of nonzero support across all 22 maps).
 
 - **n targets:** 22
@@ -219,7 +219,7 @@ drug profiles) inherits real collinearity risk even at k=3.
 **Caveat up front: this is not the pipeline's actual estimator.**
 `lacuna.analysis.fingerprint` never computes a within-dataset OLS
 t-statistic — `score_functional_temporal` returns a per-subject *point
-estimate* only (see `src/lacuna/refmaps/scoring.py`), and inference happens
+estimate* only (see `src/lacuna/reference/scoring.py`), and inference happens
 only at the group level via `FingerprintAnalysis._group_stats`
 (`src/lacuna/analysis/fingerprint.py:658`): a one-sample t across ~1000
 connectome subjects, `t = mean / (sd_ddof1 / sqrt(n))`. This section is kept
@@ -291,7 +291,7 @@ single dataset's (mis-specified) OLS SE to an empirical across-subject SE.
 ## 8. Decisive simulation: group-level (across-subject) misattribution
 
 This is the estimator `lacuna` actually uses. `score_functional_temporal`
-(`src/lacuna/refmaps/scoring.py`) returns one joint-fit point-estimate beta
+(`src/lacuna/reference/scoring.py`) returns one joint-fit point-estimate beta
 vector per connectome subject — no within-subject SE or t-stat is ever
 computed or used. Inference happens entirely at
 `FingerprintAnalysis._group_stats` (`src/lacuna/analysis/fingerprint.py:658`):
@@ -329,7 +329,7 @@ real signal. Because per-voxel OLS in `_stage1_timeseries` computes SEs (via
 `_check_stage1_collinearity`'s condition-number check, but not the run-time
 regression itself, which doesn't compute or report SEs/t-stats at all) under
 an implicit independence assumption, this risk is currently invisible to the
-pipeline: nothing in `lacuna.refmaps.products` would warn a user that the
+pipeline: nothing in `lacuna.reference.products` would warn a user that the
 "D23" beta they get back could just as easily have been credited to FDOPA,
 VAChT, or D1 in a re-run with slightly different residual structure.
 

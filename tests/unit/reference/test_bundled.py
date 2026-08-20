@@ -1,14 +1,14 @@
-"""Tests for lacuna.refmaps.bundled: downloading the bundled NT PET collection.
+"""Tests for lacuna.reference.bundled: downloading the bundled NT PET collection.
 
 Mirrors the download/verify/skip/force/hash-mismatch behaviors of the
 010-nt-mapping branch's ``fetch_ntatlas`` (``git show
 010-nt-mapping:tests/unit/io/test_downloaders.py``, ``TestFetchNtatlas``),
 adapted to this branch's minimal, envelope-free download helper: a plain
 directory of ``<map_id>_space-MNI152NLin6Asym_desc-proc.nii.gz`` files ready
-for :func:`lacuna.refmaps.store.build_reference_set`.
+for :func:`lacuna.reference.store.build_reference_set`.
 
 Downloads (both the file-hash manifest and each per-map file) go through
-``urllib.request.urlopen`` (see :func:`lacuna.refmaps.bundled._download_to`),
+``urllib.request.urlopen`` (see :func:`lacuna.reference.bundled._download_to`),
 so fakes here are ``io.BytesIO`` objects returned from a ``urlopen``
 ``side_effect`` that dispatches on the requested URL -- the real hashes URL
 vs. any other (a map download).
@@ -28,12 +28,12 @@ import numpy as np
 import pytest
 
 from lacuna.data.ntatlas import all_map_ids, hashes_url, load_collection, map_rel_path, map_url
-from lacuna.refmaps.bundled import (
+from lacuna.reference.bundled import (
     BUNDLED_SET_NAMES,
     default_bundled_cache_dir,
     ensure_nt_collection,
 )
-from lacuna.refmaps.errors import RefmapError
+from lacuna.reference.errors import ReferenceSetError
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -157,14 +157,14 @@ class TestEnsureNtCollection:
         stub = _urlopen_stub(hashes_payload, b"wrong content")
         with (
             patch("urllib.request.urlopen", side_effect=stub),
-            pytest.raises(RefmapError, match="SHA-256 mismatch"),
+            pytest.raises(ReferenceSetError, match="SHA-256 mismatch"),
         ):
             ensure_nt_collection(tmp_path)
 
     def test_url_error_wrapped_as_refmap_error(self, tmp_path):
         with (
             patch("urllib.request.urlopen", side_effect=urllib.error.URLError("boom")),
-            pytest.raises(RefmapError, match="file hash manifest"),
+            pytest.raises(ReferenceSetError, match="file hash manifest"),
         ):
             ensure_nt_collection(tmp_path)
 
@@ -212,7 +212,7 @@ class TestEnsureNtCollection:
 
         with (
             patch("urllib.request.urlopen", side_effect=stub),
-            pytest.raises(RefmapError, match="Failed to download"),
+            pytest.raises(ReferenceSetError, match="Failed to download"),
         ):
             ensure_nt_collection(tmp_path, map_ids=map_ids)
 

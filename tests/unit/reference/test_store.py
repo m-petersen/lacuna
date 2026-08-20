@@ -1,13 +1,13 @@
-"""Tests for lacuna.refmaps.store: build, save, and load reference-map sets.
+"""Tests for lacuna.reference.store: build, save, and load reference-map sets.
 
 NOTE: This is a port of tests/unit/atlas/test_store.py from branch
-010-nt-mapping with the global renames (atlas -> refmaps, VoxelAtlas ->
+010-nt-mapping with the global renames (atlas -> reference, VoxelAtlas ->
 ReferenceMapSet, build_nt_atlas -> build_reference_set, save_atlas/load_atlas
 -> save_set/load_set) PLUS a deliberate deviation: the port source persisted
 sets via the `lacuna.assets.envelope` AssetEnvelope subsystem, which exists
 only on branch 010-nt-mapping and was never merged to main, so it is absent
 here. Per coordinator decision, save_set/load_set instead write/read a
-refmaps-scoped `provenance.json` sidecar (schema_version, name, domain,
+reference-set-scoped `provenance.json` sidecar (schema_version, name, domain,
 space, resolution, targets, normalize, source, lacuna_version). The
 envelope-specific assertions below are retargeted to that schema; the
 behaviors under test (round-trip fidelity, target order, normalization
@@ -25,9 +25,9 @@ import pytest
 
 from lacuna import __version__
 from lacuna.data.ntatlas import all_map_ids, load_collection
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.normalization import _zscore_excluding_zeros
-from lacuna.refmaps.store import (
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.normalization import _zscore_excluding_zeros
+from lacuna.reference.store import (
     LEGACY_NORMALIZE,
     PROVENANCE_FILENAME,
     SCHEMA_VERSION,
@@ -184,7 +184,7 @@ class TestBuildReferenceSet:
         assert refset.metadata["systems"] == {"Dopamine": ["FDOPA", "D1", "D23", "DAT"]}
 
     def test_empty_dir_raises(self, tmp_path):
-        with pytest.raises(RefmapError, match="No PET maps found"):
+        with pytest.raises(ReferenceSetError, match="No PET maps found"):
             build_reference_set(tmp_path, name="nt")
 
 
@@ -226,7 +226,7 @@ class TestGenericDirectoryIngestion:
         _write_plain_map(tmp_path, "dopamine.nii.gz")
         _write_plain_map(tmp_path, "serotonin.nii.gz")
 
-        with pytest.raises(RefmapError, match="--space"):
+        with pytest.raises(ReferenceSetError, match="--space"):
             build_reference_set(tmp_path, name="custom")
 
     def test_space_entity_in_filenames_detected_automatically(self, tmp_path):
@@ -251,7 +251,7 @@ class TestGenericDirectoryIngestion:
         _write_plain_map(tmp_path, "aerospace-2.nii.gz")
         _write_plain_map(tmp_path, "serotonin.nii.gz")
 
-        with pytest.raises(RefmapError, match="--space"):
+        with pytest.raises(ReferenceSetError, match="--space"):
             build_reference_set(tmp_path, name="custom")
 
         refset = build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
@@ -261,13 +261,13 @@ class TestGenericDirectoryIngestion:
         _write_plain_map(tmp_path, "dopamine_space-MNI152NLin6Asym.nii.gz")
         _write_plain_map(tmp_path, "serotonin_space-MNI152NLin2009cAsym.nii.gz")
 
-        with pytest.raises(RefmapError, match="Inconsistent"):
+        with pytest.raises(ReferenceSetError, match="Inconsistent"):
             build_reference_set(tmp_path, name="custom")
 
     def test_space_override_must_match_detected_space(self, tmp_path):
         _write_plain_map(tmp_path, "dopamine_space-MNI152NLin6Asym.nii.gz")
 
-        with pytest.raises(RefmapError, match="does not match"):
+        with pytest.raises(ReferenceSetError, match="does not match"):
             build_reference_set(tmp_path, name="custom", space="MNI152NLin2009cAsym")
 
     def test_partial_space_entities_still_require_override(self, tmp_path):
@@ -275,7 +275,7 @@ class TestGenericDirectoryIngestion:
         _write_plain_map(tmp_path, "dopamine_space-MNI152NLin6Asym.nii.gz")
         _write_plain_map(tmp_path, "serotonin.nii.gz")
 
-        with pytest.raises(RefmapError, match="--space"):
+        with pytest.raises(ReferenceSetError, match="--space"):
             build_reference_set(tmp_path, name="custom")
 
         # But an explicit override resolves it.
@@ -286,7 +286,7 @@ class TestGenericDirectoryIngestion:
         _write_plain_map(tmp_path, "dopamine.nii.gz", shape=(6, 6, 6))
         _write_plain_map(tmp_path, "serotonin.nii.gz", shape=(8, 8, 8))
 
-        with pytest.raises(RefmapError, match="common grid"):
+        with pytest.raises(ReferenceSetError, match="common grid"):
             build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
 
     def test_mixed_affine_raises(self, tmp_path):
@@ -297,14 +297,14 @@ class TestGenericDirectoryIngestion:
         _write_plain_map(tmp_path, "dopamine.nii.gz", affine=affine_a)
         _write_plain_map(tmp_path, "serotonin.nii.gz", affine=affine_b)
 
-        with pytest.raises(RefmapError, match="common grid"):
+        with pytest.raises(ReferenceSetError, match="common grid"):
             build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
 
     def test_duplicate_target_from_nii_and_nii_gz_raises(self, tmp_path):
         _write_plain_map(tmp_path, "dopamine.nii.gz")
         _write_plain_map(tmp_path, "dopamine.nii")
 
-        with pytest.raises(RefmapError, match="Duplicate target"):
+        with pytest.raises(ReferenceSetError, match="Duplicate target"):
             build_reference_set(tmp_path, name="custom", space="MNI152NLin6Asym")
 
     def test_mixed_nt_convention_and_generic_files_in_one_dir(self, tmp_path):
@@ -434,7 +434,7 @@ class TestSaveLoadSet:
             assert stored["sd"] > 0
 
     def test_load_nonexistent_raises(self, tmp_path):
-        with pytest.raises(RefmapError):
+        with pytest.raises(ReferenceSetError):
             load_set(tmp_path / "nonexistent")
 
     def test_roundtrip_preserves_collection_provenance(self, tmp_path):
@@ -469,7 +469,7 @@ class TestSaveLoadSet:
         """An ROI-painted set still knows its parcellation after save+load."""
         import pandas as pd
 
-        from lacuna.refmaps.roi import build_set_from_roi_table
+        from lacuna.reference.roi import build_set_from_roi_table
 
         affine = np.eye(4) * 2
         affine[3, 3] = 1
@@ -536,7 +536,7 @@ def _toy_set():
         "A": nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), affine),
         "B": nib.Nifti1Image(np.ones((2, 2, 2), dtype=np.float32), affine),
     }
-    from lacuna.refmaps.types import ReferenceMapSet
+    from lacuna.reference.types import ReferenceMapSet
 
     return ReferenceMapSet(
         name="toy",
@@ -571,7 +571,7 @@ def test_load_set_reads_provenance(tmp_path):
 
 def test_load_set_missing_provenance_raises(tmp_path):
     tmp_path.mkdir(exist_ok=True)
-    with pytest.raises(RefmapError, match=str(tmp_path)):
+    with pytest.raises(ReferenceSetError, match=str(tmp_path)):
         load_set(tmp_path)
 
 
@@ -581,7 +581,7 @@ def test_load_set_unsupported_schema_version_raises(tmp_path):
     provenance = json.loads((tmp_path / PROVENANCE_FILENAME).read_text())
     provenance["schema_version"] = 999
     (tmp_path / PROVENANCE_FILENAME).write_text(json.dumps(provenance))
-    with pytest.raises(RefmapError, match="schema_version"):
+    with pytest.raises(ReferenceSetError, match="schema_version"):
         load_set(tmp_path)
 
 
@@ -589,7 +589,7 @@ def test_load_set_missing_map_file_raises(tmp_path):
     refset = _toy_set()
     save_set(refset, tmp_path)
     (tmp_path / "A.nii.gz").unlink()
-    with pytest.raises(RefmapError, match="A"):
+    with pytest.raises(ReferenceSetError, match="A"):
         load_set(tmp_path)
 
 
@@ -605,7 +605,7 @@ def test_sanitization_collision_raises(tmp_path):
         "A/B": nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), affine),
         "A_B": nib.Nifti1Image(np.ones((2, 2, 2), dtype=np.float32), affine),
     }
-    from lacuna.refmaps.types import ReferenceMapSet
+    from lacuna.reference.types import ReferenceMapSet
 
     refset = ReferenceMapSet(
         name="collide",
@@ -614,7 +614,7 @@ def test_sanitization_collision_raises(tmp_path):
         resolution=2.0,
         domain="custom",
     )
-    with pytest.raises(RefmapError, match="A/B") as excinfo:
+    with pytest.raises(ReferenceSetError, match="A/B") as excinfo:
         save_set(refset, tmp_path)
     assert "A_B" in str(excinfo.value)
 
@@ -625,7 +625,7 @@ def test_files_map_roundtrip_restores_original_name(tmp_path):
     maps = {
         "weird/name": nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), affine),
     }
-    from lacuna.refmaps.types import ReferenceMapSet
+    from lacuna.reference.types import ReferenceMapSet
 
     refset = ReferenceMapSet(
         name="weird",

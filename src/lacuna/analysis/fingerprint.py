@@ -1,19 +1,19 @@
 """Lesion fingerprinting analysis: relate a lesion to named reference-map sets.
 
-For each prepared :class:`~lacuna.refmaps.types.ReferenceMapSet` (under a
+For each prepared :class:`~lacuna.reference.types.ReferenceMapSet` (under a
 ``lacuna prepare ntf`` output directory) the analysis reads out the lesion
 through up to three lenses:
 
 - **focal** -- mean reference value across in-lesion voxels
-  (:func:`lacuna.refmaps.scoring.score_focal`);
+  (:func:`lacuna.reference.scoring.score_focal`);
 - **structural** -- mean per-streamline weight over the streamlines that
   intersect the lesion; a streamline's weight is the product of its two raw
   endpoint values, z-scored across the tractogram (Koch-style, see
-  :meth:`~lacuna.refmaps.products.StructuralProduct.combined_values`);
+  :meth:`~lacuna.reference.products.StructuralProduct.combined_values`);
 - **functional** -- per connectome subject, the lesion seed timecourse
   (shared FNM extraction) is correlated with each target's prepared stage-1
   reference timeseries, one target at a time
-  (:func:`lacuna.refmaps.scoring.score_functional_temporal`); the
+  (:func:`lacuna.reference.scoring.score_functional_temporal`); the
   per-subject correlations are Fisher-z transformed and aggregated across
   subjects into value/t/sd per target (see ``_group_stats``).
 
@@ -24,7 +24,7 @@ Design notes
 ------------
 
 **Structural intersection (streamline-id correctness).** The structural
-product (:class:`~lacuna.refmaps.products.StructuralProduct`) is indexed by
+product (:class:`~lacuna.reference.products.StructuralProduct`) is indexed by
 streamline position in the ORIGINAL tractogram it was built from. Neither an
 SNM intermediate mask-tractogram (``desc-masktractogram`` ``.tck``) nor
 :func:`lacuna.utils.mrtrix.filter_tractogram_by_mask` can be used to select
@@ -57,22 +57,22 @@ import numpy as np
 
 from lacuna.analysis.base import BaseAnalysis
 from lacuna.core.data_types import ParcelData
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.products import (
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.products import (
     FunctionalProduct,
     StructuralProduct,
     load_functional_product,
     load_structural_product,
     subject_key,
 )
-from lacuna.refmaps.store import load_set
+from lacuna.reference.store import load_set
 from lacuna.utils.progress import progress_bar
 
 if TYPE_CHECKING:
     import nibabel as nib
 
     from lacuna.core.subject_data import SubjectData
-    from lacuna.refmaps.types import ReferenceMapSet
+    from lacuna.reference.types import ReferenceMapSet
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ _MIN_RELIABLE_STREAMLINES = 100
 #: How the structural lens combines a streamline's two endpoint values. The
 #: structural product stores the RAW value at each endpoint precisely so
 #: this is a run-time choice (see
-#: :class:`~lacuna.refmaps.products.StructuralProduct`). ``product`` is the
+#: :class:`~lacuna.reference.products.StructuralProduct`). ``product`` is the
 #: Koch-style default: multiply the two raw endpoint densities, z-score the
 #: weights across the tractogram; ``mean`` remains available for comparison.
 _ENDPOINT_COMBINE = "product"
@@ -279,17 +279,17 @@ class Fingerprint(BaseAnalysis):
         self.normalize_targets = normalize_targets
         self.ntatlas_dir = Path(ntatlas_dir)
         if not self.ntatlas_dir.exists():
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"--ntatlas-dir does not exist: {self.ntatlas_dir}. Fetch the "
                 "bundled neurotransmitter atlas first: "
                 f"'lacuna fetch ntatlas --output-dir {self.ntatlas_dir}'."
             )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
         if self.connectome_path is not None and not self.connectome_path.exists():
-            raise RefmapError(f"--connectome-path does not exist: {self.connectome_path}")
+            raise ReferenceSetError(f"--connectome-path does not exist: {self.connectome_path}")
         self.tractogram_path = Path(tractogram_path) if tractogram_path is not None else None
         if self.tractogram_path is not None and not self.tractogram_path.exists():
-            raise RefmapError(f"--tractogram-path does not exist: {self.tractogram_path}")
+            raise ReferenceSetError(f"--tractogram-path does not exist: {self.tractogram_path}")
         self._requested_lenses = list(lenses) if lenses is not None else None
 
         self._refsets: dict[str, ReferenceMapSet] = self._load_sets()
@@ -325,7 +325,7 @@ class Fingerprint(BaseAnalysis):
         on the set name recorded in the atlas's provenance.
         """
         if not (self.ntatlas_dir / "provenance.json").exists():
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"{self.ntatlas_dir} is not a prepared atlas directory (no "
                 "provenance.json). Fetch the bundled neurotransmitter atlas "
                 f"first: lacuna fetch ntatlas --output-dir {self.ntatlas_dir}"
@@ -336,13 +336,13 @@ class Fingerprint(BaseAnalysis):
     def _try_load_functional(self, set_name: str) -> FunctionalProduct | None:
         try:
             return load_functional_product(self.ntatlas_dir)
-        except RefmapError:
+        except ReferenceSetError:
             return None
 
     def _try_load_structural(self, set_name: str) -> StructuralProduct | None:
         try:
             return load_structural_product(self.ntatlas_dir)
-        except RefmapError:
+        except ReferenceSetError:
             return None
 
     def _resolve_lenses(self) -> dict[str, list[str]]:
@@ -350,12 +350,12 @@ class Fingerprint(BaseAnalysis):
         if requested is not None:
             invalid = sorted(set(requested) - set(VALID_LENSES))
             if invalid:
-                raise RefmapError(
+                raise ReferenceSetError(
                     f"Unknown lens(es): {', '.join(invalid)}. "
                     f"Valid lenses: {', '.join(VALID_LENSES)}."
                 )
             if "structural" in requested and self.tractogram_path is None:
-                raise RefmapError(
+                raise ReferenceSetError(
                     "Structural lens requested but no tractogram_path was provided. "
                     "Pass the tractogram the structural product was built from "
                     "(CLI: --struct-connectome-path)."
@@ -365,7 +365,7 @@ class Fingerprint(BaseAnalysis):
                 and self._wants_functional_temporal
                 and self.connectome_path is None
             ):
-                raise RefmapError(
+                raise ReferenceSetError(
                     "Functional lens requested but no connectome_path was provided. "
                     "Pass the connectome the functional product was built from "
                     "(CLI: --func-connectome-path), or use --functional-score "
@@ -382,7 +382,7 @@ class Fingerprint(BaseAnalysis):
                     if lens == "structural":
                         prod = self._try_load_structural(name)
                         if prod is None:
-                            raise RefmapError(
+                            raise ReferenceSetError(
                                 f"Structural lens requested but no structural product "
                                 f"exists for set '{name}'. Build it with: "
                                 f"{self._prepare_hint(name, '--struct-connectome-path <tractogram.tck>')}"
@@ -392,7 +392,7 @@ class Fingerprint(BaseAnalysis):
                         if self._wants_functional_temporal:
                             prod = self._try_load_functional(name)
                             if prod is None:
-                                raise RefmapError(
+                                raise ReferenceSetError(
                                     f"Functional lens requested but no functional product "
                                     f"exists for set '{name}'. Build it with: "
                                     f"{self._prepare_hint(name, '--func-connectome-path <connectome>')}"
@@ -445,7 +445,7 @@ class Fingerprint(BaseAnalysis):
             t for t in self._refsets[set_name].targets if not self._networkmap_path(t).exists()
         ]
         if missing:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"functional_score='{self.functional_score}' reads the functional "
                 f"network maps, but {len(missing)} of them are missing from "
                 f"{self.ntatlas_dir} (e.g. {self._networkmap_path(missing[0]).name}). "
@@ -665,7 +665,7 @@ class Fingerprint(BaseAnalysis):
         ``n_voxels`` (0 in that case) in the result metadata so the count is
         visible in the sidecar.
         """
-        from lacuna.refmaps.scoring import score_focal
+        from lacuna.reference.scoring import score_focal
 
         lesion = self._lesion_on_set_grid(refset, mask_data.mask_img)
         scores = score_focal(refset, lesion, aggregation="mean")
@@ -705,7 +705,7 @@ class Fingerprint(BaseAnalysis):
         """Number of lesion voxels that contribute to at least one target score.
 
         A voxel counts when it is nonzero in at least one of the set's maps,
-        matching :func:`~lacuna.refmaps.scoring.score_focal`'s treatment of
+        matching :func:`~lacuna.reference.scoring.score_focal`'s treatment of
         exact zeros as background. Zero here means every target is NaN.
         """
         overlap = np.zeros(lesion.shape, dtype=bool)
@@ -774,7 +774,7 @@ class Fingerprint(BaseAnalysis):
         for name, prod in self._structural_products.items():
             n_product = prod.metadata.get("n_streamlines")
             if n_product is not None and int(n_product) != n_streamlines:
-                raise RefmapError(
+                raise ReferenceSetError(
                     f"Tractogram {self.tractogram_path} has {n_streamlines} streamlines "
                     f"but the structural product for set '{name}' was built from a "
                     f"tractogram with {int(n_product)} streamlines. The structural "
@@ -964,7 +964,7 @@ class Fingerprint(BaseAnalysis):
                     share[target] = float(n_intersecting * (scores[target] * sd_w + mean_w) / sum_w)
             aggregates["share"] = share
         elif self.structural_score in ("share", "both"):
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"structural_score={self.structural_score!r} requires the "
                 f"'product' endpoint combination rule (got {_ENDPOINT_COMBINE!r}): "
                 "the share is defined on raw product weights."
@@ -1067,7 +1067,7 @@ class Fingerprint(BaseAnalysis):
             list_connectome_batch_files,
             read_mask_info,
         )
-        from lacuna.refmaps.scoring import score_functional_temporal
+        from lacuna.reference.scoring import score_functional_temporal
 
         products = {name: self._functional_products[name] for name in set_names}
         n_lesions = len(mask_imgs)
@@ -1091,7 +1091,7 @@ class Fingerprint(BaseAnalysis):
             # (cheaply, via the shape-only subject-key iteration) so a wrong
             # connectome fails loudly here too instead of returning silent
             # zeros.
-            from lacuna.refmaps.products import iter_connectome_subject_keys
+            from lacuna.reference.products import iter_connectome_subject_keys
 
             position = 0
             for key in iter_connectome_subject_keys(self.connectome_path):
@@ -1106,7 +1106,7 @@ class Fingerprint(BaseAnalysis):
                         np.zeros(len(prod.targets)) for _ in range(len(prod.subject_keys))
                     ]
         else:
-            from lacuna.refmaps.products import iter_batch_subject_timeseries
+            from lacuna.reference.products import iter_batch_subject_timeseries
 
             position = 0
             batch_iter = progress_bar(
@@ -1135,7 +1135,7 @@ class Fingerprint(BaseAnalysis):
                     for name, prod in products.items():
                         self._check_subject_key(name, position, key, prod)
                         if prod.timeseries.shape[1] != n_timepoints:
-                            raise RefmapError(
+                            raise ReferenceSetError(
                                 f"Timepoint mismatch for set '{name}': the connectome has "
                                 f"{n_timepoints} timepoints but the functional product "
                                 f"was built with {prod.timeseries.shape[1]}."
@@ -1178,7 +1178,7 @@ class Fingerprint(BaseAnalysis):
             if position < n_stored
             else "<none: product has fewer subjects>"
         )
-        raise RefmapError(
+        raise ReferenceSetError(
             f"Connectome subject key mismatch for set '{name}' at "
             f"position {position}: connectome yields '{key}' but the "
             f"functional product stores '{stored}'. The connectome at "
@@ -1194,7 +1194,7 @@ class Fingerprint(BaseAnalysis):
         """Hard-fail when the connectome yields fewer subjects than a product stores."""
         for name, prod in products.items():
             if n_connectome != len(prod.subject_keys):
-                raise RefmapError(
+                raise ReferenceSetError(
                     f"Connectome at {self.connectome_path} yields {n_connectome} subjects "
                     f"but the functional product for set '{name}' stores "
                     f"{len(prod.subject_keys)}. The connectome differs from the one used "
@@ -1312,7 +1312,7 @@ class Fingerprint(BaseAnalysis):
             netmap = nib.load(self._networkmap_path(target))
             data = np.asarray(netmap.dataobj)
             if data.shape != lesion.shape:
-                raise RefmapError(
+                raise ReferenceSetError(
                     f"Functional network map for target '{target}' is not on the "
                     f"atlas grid ({data.shape} vs {lesion.shape}); rebuild with "
                     f"{self._prepare_hint(set_name, '--func-connectome-path <connectome> --overwrite')}"

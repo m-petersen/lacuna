@@ -215,8 +215,8 @@ class TestReportBuild:
         import nibabel as nib
         import numpy as np
 
-        from lacuna.refmaps.store import save_set
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.store import save_set
+        from lacuna.reference.types import ReferenceMapSet
         from lacuna.viz.report.build import build_reports
 
         affine = np.diag([2.0, 2.0, 2.0, 1.0])

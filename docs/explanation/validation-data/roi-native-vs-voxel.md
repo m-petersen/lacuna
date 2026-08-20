@@ -18,7 +18,7 @@ tractogram, the same three parcellations, the same 22 NT targets.
 ### 1.1 Reference truth
 
 **VOXEL** = the voxel-native arm under **common-support** normalization -- the new default in
-`lacuna.refmaps.normalization` (`DEFAULT_NORMALIZE = "common-support"`, landed in `d15d148`).
+`lacuna.reference.normalization` (`DEFAULT_NORMALIZE = "common-support"`, landed in `d15d148`).
 This is v2's `voxcz` set: each of the 22 PET maps z-scored using the mean/SD of the
 intersection of all 22 nonzero supports (96,961 voxels at 2 mm).
 
@@ -305,7 +305,7 @@ Concrete rules:
    because the parcel table was derived from maps already normalized over the set's common
    support. A regional table that arrives pre-normalized over its own atlas footprint
    re-introduces exactly the re-referencing error v2 quantified (rho 0.77/0.57, top-1
-   ~35%). This is the `normalize="none"` case that `lacuna.refmaps.normalization` documents,
+   ~35%). This is the `normalize="none"` case that `lacuna.reference.normalization` documents,
    and it is the user's job to know which one they have. Comparing two sets normalized over
    different domains in one run should hard-fail.
 6. Expect the residual bias to be a **blurring** bias, not a coverage bias: spatially

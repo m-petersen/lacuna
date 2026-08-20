@@ -1,6 +1,6 @@
 """Tests for the Fingerprint analysis (focal / structural / functional lenses).
 
-Fixtures mirror ``tests/unit/refmaps/test_products.py``: a tiny 4x4x4 grid at
+Fixtures mirror ``tests/unit/reference/test_products.py``: a tiny 4x4x4 grid at
 2 mm with 8 in-mask voxels, fake connectome batch HDF5 files mimicking the
 real layout, and a tiny nibabel tractogram.
 """
@@ -14,14 +14,14 @@ import pytest
 from nibabel.streamlines import Tractogram
 
 from lacuna.core.subject_data import SubjectData
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.products import (
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.products import (
     build_functional_product,
     build_structural_product,
     load_structural_product,
 )
-from lacuna.refmaps.store import save_set
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.store import save_set
+from lacuna.reference.types import ReferenceMapSet
 
 MASK_SHAPE = (4, 4, 4)
 MASK_AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
@@ -73,7 +73,7 @@ def small_refset():
 
 
 @pytest.fixture
-def refmaps_dir(tmp_path, small_refset):
+def reference_dir(tmp_path, small_refset):
     """A flat atlas directory holding the 'small' set."""
     root = tmp_path / "atlas_small"
     save_set(small_refset, root)
@@ -167,10 +167,10 @@ class TestSharedSeedExtraction:
 
 
 class TestFocalLens:
-    def test_focal_scores_match_lesion_means(self, refmaps_dir, small_refset):
+    def test_focal_scores_match_lesion_means(self, reference_dir, small_refset):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["focal"])
+        analysis = Fingerprint(ntatlas_dir=reference_dir, lenses=["focal"])
         result = analysis.run(_lesion_subject())
 
         results = result.results["Fingerprint"]
@@ -189,7 +189,7 @@ class TestFocalLens:
         assert parcel.metadata["n_voxels"] == len(LESION_COORDS)
 
     def test_lesion_outside_set_support_warns_and_records_zero_voxels(
-        self, tmp_path, refmaps_dir, caplog
+        self, tmp_path, reference_dir, caplog
     ):
         """Zero overlap must be loud: NaN scores, a warning, and n_voxels=0.
 
@@ -210,7 +210,7 @@ class TestFocalLens:
             metadata={"subject_id": "sub-outside"},
         )
 
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["focal"])
+        analysis = Fingerprint(ntatlas_dir=reference_dir, lenses=["focal"])
         with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
             result = analysis.run(subject)
 
@@ -238,14 +238,14 @@ def _expected_intersecting_ids(tck_path, lesion_coords):
 
 
 class TestStructuralLens:
-    def test_structural_scores_aggregate_product_rows(self, refmaps_dir, small_refset, tiny_tck):
+    def test_structural_scores_aggregate_product_rows(self, reference_dir, small_refset, tiny_tck):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
-        prod = load_structural_product(refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
+        prod = load_structural_product(reference_dir)
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         result = analysis.run(_lesion_subject())
         parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
@@ -259,7 +259,7 @@ class TestStructuralLens:
         assert parcel.metadata["lens"] == "structural"
         assert parcel.metadata["endpoint_combine"] == "product"
 
-    def test_structural_share_reported_alongside_the_mean(self, refmaps_dir, tmp_path):
+    def test_structural_share_reported_alongside_the_mean(self, reference_dir, tmp_path):
         """Both structural readouts are reported directly, per target.
 
         ``value`` is the per-streamline mean weight over the disconnected
@@ -324,31 +324,33 @@ class TestStructuralLens:
                 prod.combined_values("product")[ids, t_idx].mean(), rel=1e-5
             )
 
-    def test_default_emits_only_the_mean(self, refmaps_dir, small_refset, tiny_tck):
+    def test_default_emits_only_the_mean(self, reference_dir, small_refset, tiny_tck):
         """structural_score='mean' (the default) produces a single result;
         the share is still available as a metadata column, not a file."""
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         assert "fingerprint_small_structural_mean" in results
         assert "fingerprint_small_structural_share" not in results
 
-    def test_score_both_emits_both_structural_aggregates(self, refmaps_dir, small_refset, tiny_tck):
+    def test_score_both_emits_both_structural_aggregates(
+        self, reference_dir, small_refset, tiny_tck
+    ):
         """structural_score='both' produces one result per aggregate:
         ..._structural_mean (value = per-streamline mean) and
         ..._structural_share (value = disconnected-weight share)."""
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
-        prod = load_structural_product(refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
+        prod = load_structural_product(reference_dir)
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir,
+            ntatlas_dir=reference_dir,
             lenses=["structural"],
             tractogram_path=tiny_tck,
             structural_score="both",
@@ -370,7 +372,7 @@ class TestStructuralLens:
         assert mean_parcel.metadata["method"] == "mean"
         assert share_parcel.metadata["method"] == "share"
 
-    def test_structural_score_flag_selects_the_aggregates(self, refmaps_dir, tmp_path):
+    def test_structural_score_flag_selects_the_aggregates(self, reference_dir, tmp_path):
         """Single modes emit exactly one aggregate result; both aggregates
         are still present as metadata columns in every file."""
         from lacuna.analysis.fingerprint import Fingerprint
@@ -421,22 +423,22 @@ class TestStructuralLens:
             results["share"].metadata["share"]["P1"]
         )
 
-    def test_invalid_structural_score_raises(self, refmaps_dir):
+    def test_invalid_structural_score_raises(self, reference_dir):
         from lacuna.analysis.fingerprint import Fingerprint
 
         with pytest.raises(ValueError, match="structural_score"):
-            Fingerprint(ntatlas_dir=refmaps_dir, structural_score="median")
+            Fingerprint(ntatlas_dir=reference_dir, structural_score="median")
 
-    def test_structural_share_is_nan_when_nothing_intersects(self, refmaps_dir, small_refset):
+    def test_structural_share_is_nan_when_nothing_intersects(self, reference_dir, small_refset):
         """Same NaN convention as value: no data is not a share of 0."""
         from nibabel.streamlines import Tractogram as _Tractogram
 
         from lacuna.analysis.fingerprint import Fingerprint
 
         streams = [np.array([[0.1, 0.1, 0.1], [0.5, 0.5, 0.5]], dtype=np.float32) for _ in range(4)]
-        tck = refmaps_dir / "far.tck"
+        tck = reference_dir / "far.tck"
         nib.streamlines.save(_Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
-        build_structural_product(small_refset, tractogram_path=tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tck, output_dir=reference_dir)
 
         data = np.zeros(MASK_SHAPE, dtype=np.float32)
         data[3, 3, 3] = 1.0
@@ -446,12 +448,14 @@ class TestStructuralLens:
             resolution=2.0,
             metadata={"subject_id": "sub-02"},
         )
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tck)
+        analysis = Fingerprint(
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tck
+        )
         result = analysis.run(lesion)
         parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
         assert all(np.isnan(v) for v in parcel.metadata["share"].values())
 
-    def test_no_intersecting_streamlines_scores_nan(self, refmaps_dir, small_refset, tmp_path):
+    def test_no_intersecting_streamlines_scores_nan(self, reference_dir, small_refset, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
 
         # Streamlines confined near the origin (x < 1.2 mm -> voxel x == 0/1
@@ -459,7 +463,7 @@ class TestStructuralLens:
         streams = [np.array([[0.1, 0.1, 0.1], [0.5, 0.5, 0.5]], dtype=np.float32) for _ in range(4)]
         tck = tmp_path / "far.tck"
         nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
-        build_structural_product(small_refset, tractogram_path=tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tck, output_dir=reference_dir)
 
         data = np.zeros(MASK_SHAPE, dtype=np.float32)
         data[3, 3, 3] = 1.0
@@ -470,7 +474,9 @@ class TestStructuralLens:
             metadata={"subject_id": "sub-02"},
         )
 
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tck)
+        analysis = Fingerprint(
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tck
+        )
         result = analysis.run(lesion)
         parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
         assert parcel.metadata["n_streamlines"] == 0
@@ -483,7 +489,7 @@ class TestStructuralLens:
         assert set(parcel.metadata["se"]) == set(small_refset.targets)
         assert all(np.isnan(v) for v in parcel.metadata["se"].values())
 
-    def test_se_computed_correctly_with_known_variance(self, refmaps_dir, tmp_path):
+    def test_se_computed_correctly_with_known_variance(self, reference_dir, tmp_path):
         """se == std/sqrt(n) across intersecting streamlines, for a known distribution.
 
         All eight in-mask voxels get known, distinct target values; two
@@ -524,13 +530,13 @@ class TestStructuralLens:
         assert "se" in parcel.metadata
         assert parcel.metadata["se"]["KNOWN"] == pytest.approx(expected_se, rel=1e-5)
 
-    def test_low_streamline_count_warns(self, refmaps_dir, small_refset, tiny_tck, caplog):
+    def test_low_streamline_count_warns(self, reference_dir, small_refset, tiny_tck, caplog):
         """Below _MIN_RELIABLE_STREAMLINES, a warning names the subject and set."""
         from lacuna.analysis.fingerprint import _MIN_RELIABLE_STREAMLINES, Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
 
         with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
@@ -543,7 +549,7 @@ class TestStructuralLens:
         assert any("sub-01" in m and "small" in m and "poorly sampled" in m for m in messages)
 
     def test_sufficient_streamline_count_does_not_warn(
-        self, refmaps_dir, small_refset, tmp_path, caplog
+        self, reference_dir, small_refset, tmp_path, caplog
     ):
         """At or above _MIN_RELIABLE_STREAMLINES, no reliability warning fires."""
         from lacuna.analysis.fingerprint import _MIN_RELIABLE_STREAMLINES, Fingerprint
@@ -557,9 +563,11 @@ class TestStructuralLens:
             streams.append(np.linspace(start, end, num=5).astype(np.float32))
         tck = tmp_path / "many.tck"
         nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
-        build_structural_product(small_refset, tractogram_path=tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tck, output_dir=reference_dir)
 
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tck)
+        analysis = Fingerprint(
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tck
+        )
         with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
             result = analysis.run(_lesion_subject())
 
@@ -569,10 +577,12 @@ class TestStructuralLens:
         messages = [r.getMessage() for r in caplog.records]
         assert not any("poorly sampled" in m for m in messages)
 
-    def test_streamline_count_mismatch_raises(self, refmaps_dir, small_refset, tiny_tck, tmp_path):
+    def test_streamline_count_mismatch_raises(
+        self, reference_dir, small_refset, tiny_tck, tmp_path
+    ):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
 
         # A different tractogram with a different streamline count.
         streams = [np.array([[1.0, 1.0, 1.0], [3.0, 3.0, 3.0]], dtype=np.float32) for _ in range(3)]
@@ -580,25 +590,25 @@ class TestStructuralLens:
         nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(other_tck))
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=other_tck
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=other_tck
         )
-        with pytest.raises(RefmapError, match="3.*20|20.*3"):
+        with pytest.raises(ReferenceSetError, match="3.*20|20.*3"):
             analysis.run(_lesion_subject())
 
-    def test_structural_without_product_names_prepare_invocation(self, refmaps_dir, tiny_tck):
+    def test_structural_without_product_names_prepare_invocation(self, reference_dir, tiny_tck):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        with pytest.raises(RefmapError, match="lacuna prepare ntf"):
-            Fingerprint(ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck)
+        with pytest.raises(ReferenceSetError, match="lacuna prepare ntf"):
+            Fingerprint(ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck)
 
-    def test_structural_without_tractogram_path_raises(self, refmaps_dir, small_refset, tiny_tck):
+    def test_structural_without_tractogram_path_raises(self, reference_dir, small_refset, tiny_tck):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
-        with pytest.raises(RefmapError, match="tractogram"):
-            Fingerprint(ntatlas_dir=refmaps_dir, lenses=["structural"])
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
+        with pytest.raises(ReferenceSetError, match="tractogram"):
+            Fingerprint(ntatlas_dir=reference_dir, lenses=["structural"])
 
-    def test_structural_float64_precision_with_many_streamlines(self, tmp_path, refmaps_dir):
+    def test_structural_float64_precision_with_many_streamlines(self, tmp_path, reference_dir):
         """Verify structural score accumulates means in float64 for precision.
 
         With ~1e6 streamlines whose per-target values are float32, accumulating
@@ -644,7 +654,7 @@ class TestStructuralLens:
         refset = _make_refset("precision_test", targets_dict)
 
         # Build the structural product.
-        from lacuna.refmaps.store import save_set
+        from lacuna.reference.store import save_set
 
         atlas = tmp_path / "atlas_local"
         save_set(refset, atlas)
@@ -742,7 +752,7 @@ class TestFunctionalLens:
         from lacuna.analysis.fingerprint import Fingerprint
 
         conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
+        root = tmp_path / "reference"
         save_set(refset, root)
         build_functional_product(refset, connectome_path=conn_dir, output_dir=root)
 
@@ -788,7 +798,7 @@ class TestFunctionalLens:
 
         values = {}
         for label, targets in (("pair", None), ("solo", {"A": map_a})):
-            root = tmp_path / f"refmaps_{label}"
+            root = tmp_path / f"reference_{label}"
             rset = refset if targets is None else _make_refset("planted", targets)
             save_set(rset, root)
             build_functional_product(rset, connectome_path=conn_dir, output_dir=root)
@@ -813,7 +823,7 @@ class TestFunctionalLens:
         from lacuna.analysis.fingerprint import Fingerprint
 
         conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
+        root = tmp_path / "reference"
         save_set(refset, root)
         build_functional_product(refset, connectome_path=conn_dir, output_dir=root)
 
@@ -834,7 +844,7 @@ class TestFunctionalLens:
         assert parcel.metadata["lens"] == "functional"
         assert parcel.metadata["n_subjects"] == N_SUBJECTS
 
-    def test_subject_key_mismatch_raises(self, tmp_path, refmaps_dir, small_refset):
+    def test_subject_key_mismatch_raises(self, tmp_path, reference_dir, small_refset):
         from lacuna.analysis.fingerprint import Fingerprint
 
         rng = np.random.default_rng(0)
@@ -851,12 +861,12 @@ class TestFunctionalLens:
         _write_connectome(conn_b / "other0.h5", ts[:3])
         _write_connectome(conn_b / "other1.h5", ts[3:])
 
-        build_functional_product(small_refset, connectome_path=conn_a, output_dir=refmaps_dir)
+        build_functional_product(small_refset, connectome_path=conn_a, output_dir=reference_dir)
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["functional"], connectome_path=conn_b
+            ntatlas_dir=reference_dir, lenses=["functional"], connectome_path=conn_b
         )
-        with pytest.raises(RefmapError) as excinfo:
+        with pytest.raises(ReferenceSetError) as excinfo:
             analysis.run(_lesion_subject())
         message = str(excinfo.value)
         assert "batch0.h5::0" in message
@@ -864,27 +874,27 @@ class TestFunctionalLens:
         assert "prepare" in message
 
     def test_functional_without_product_names_prepare_invocation(
-        self, refmaps_dir, fake_connectome
+        self, reference_dir, fake_connectome
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        with pytest.raises(RefmapError, match="lacuna prepare ntf"):
+        with pytest.raises(ReferenceSetError, match="lacuna prepare ntf"):
             Fingerprint(
-                ntatlas_dir=refmaps_dir,
+                ntatlas_dir=reference_dir,
                 lenses=["functional"],
                 connectome_path=fake_connectome,
             )
 
     def test_functional_without_connectome_path_raises(
-        self, refmaps_dir, small_refset, fake_connectome
+        self, reference_dir, small_refset, fake_connectome
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
         build_functional_product(
-            small_refset, connectome_path=fake_connectome, output_dir=refmaps_dir
+            small_refset, connectome_path=fake_connectome, output_dir=reference_dir
         )
-        with pytest.raises(RefmapError, match="connectome"):
-            Fingerprint(ntatlas_dir=refmaps_dir, lenses=["functional"])
+        with pytest.raises(ReferenceSetError, match="connectome"):
+            Fingerprint(ntatlas_dir=reference_dir, lenses=["functional"])
 
 
 # ----------------------------------------------------------------------
@@ -915,7 +925,7 @@ def _cohort_subjects() -> list[SubjectData]:
     return subjects
 
 
-def _reference_functional_stats(refmaps_dir, conn_dir, set_name, mask_img):
+def _reference_functional_stats(reference_dir, conn_dir, set_name, mask_img):
     """Reference (pre-inversion) functional lens: one full connectome pass per lesion.
 
     Deliberately kept here rather than in production code: this is the
@@ -928,11 +938,13 @@ def _reference_functional_stats(refmaps_dir, conn_dir, set_name, mask_img):
         list_connectome_batch_files,
         read_mask_info,
     )
-    from lacuna.refmaps.products import load_functional_product
-    from lacuna.refmaps.scoring import score_functional_temporal
+    from lacuna.reference.products import load_functional_product
+    from lacuna.reference.scoring import score_functional_temporal
 
-    prod = load_functional_product(refmaps_dir)
-    analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["functional"], connectome_path=conn_dir)
+    prod = load_functional_product(reference_dir)
+    analysis = Fingerprint(
+        ntatlas_dir=reference_dir, lenses=["functional"], connectome_path=conn_dir
+    )
 
     batch_files = list_connectome_batch_files(conn_dir)
     lesion_idx = analysis._lesion_voxel_indices(mask_img, read_mask_info(batch_files[0]))
@@ -1030,11 +1042,11 @@ class TestFunctionalSpatial:
         assert mean_parcel.data == pytest.approx(sum_parcel.metadata["mean"], nan_ok=True)
         assert sum_parcel.data == pytest.approx(mean_parcel.metadata["sumpos"], nan_ok=True)
 
-    def test_invalid_spatial_score_raises(self, refmaps_dir):
+    def test_invalid_spatial_score_raises(self, reference_dir):
         from lacuna.analysis.fingerprint import Fingerprint
 
         with pytest.raises(ValueError, match="spatial_score"):
-            Fingerprint(ntatlas_dir=refmaps_dir, spatial_score="max")
+            Fingerprint(ntatlas_dir=reference_dir, spatial_score="max")
 
     def test_spatial_needs_no_connectome(self, prepared_atlas):
         """Explicitly requesting the functional lens with spatial scoring
@@ -1073,33 +1085,35 @@ class TestFunctionalSpatial:
 
     def test_temporal_still_requires_connectome(self, prepared_atlas):
         from lacuna.analysis.fingerprint import Fingerprint
-        from lacuna.refmaps.errors import RefmapError
+        from lacuna.reference.errors import ReferenceSetError
 
-        with pytest.raises(RefmapError, match="connectome"):
+        with pytest.raises(ReferenceSetError, match="connectome"):
             Fingerprint(ntatlas_dir=prepared_atlas, lenses=["functional"])
 
-    def test_spatial_without_networkmaps_errors_actionably(self, refmaps_dir):
+    def test_spatial_without_networkmaps_errors_actionably(self, reference_dir):
         """A maps-only atlas (no prepare run) has no networkmaps: the error
         must say so and point at prepare, not crash on a missing file."""
         from lacuna.analysis.fingerprint import Fingerprint
-        from lacuna.refmaps.errors import RefmapError
+        from lacuna.reference.errors import ReferenceSetError
 
-        with pytest.raises(RefmapError, match="network map"):
-            Fingerprint(ntatlas_dir=refmaps_dir, lenses=["functional"], functional_score="spatial")
+        with pytest.raises(ReferenceSetError, match="network map"):
+            Fingerprint(
+                ntatlas_dir=reference_dir, lenses=["functional"], functional_score="spatial"
+            )
 
-    def test_invalid_functional_score_raises(self, refmaps_dir):
+    def test_invalid_functional_score_raises(self, reference_dir):
         from lacuna.analysis.fingerprint import Fingerprint
 
         with pytest.raises(ValueError, match="functional_score"):
-            Fingerprint(ntatlas_dir=refmaps_dir, functional_score="fancy")
+            Fingerprint(ntatlas_dir=reference_dir, functional_score="fancy")
 
 
 class TestCohortFunctionalLens:
-    def test_vectorized_batch_strategy_selected(self, refmaps_dir):
+    def test_vectorized_batch_strategy_selected(self, reference_dir):
         from lacuna.analysis.fingerprint import Fingerprint
         from lacuna.batch.selection import select_strategy
 
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir)
+        analysis = Fingerprint(ntatlas_dir=reference_dir)
         assert Fingerprint.batch_strategy == "vectorized"
         assert select_strategy(analysis, n_subjects=3).name == "vectorized"
 
@@ -1107,7 +1121,7 @@ class TestCohortFunctionalLens:
         from lacuna.analysis.fingerprint import Fingerprint
 
         conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
+        root = tmp_path / "reference"
         save_set(refset, root)
         build_functional_product(refset, connectome_path=conn_dir, output_dir=root)
 
@@ -1142,7 +1156,7 @@ class TestCohortFunctionalLens:
         from lacuna.analysis.fingerprint import Fingerprint
 
         conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
+        root = tmp_path / "reference"
         save_set(refset, root)
         build_functional_product(refset, connectome_path=conn_dir, output_dir=root)
 
@@ -1170,10 +1184,10 @@ class TestCohortFunctionalLens:
         (a full gsp1000 chunk is ~5.5 GB; that whole-batch read was an
         OOM kill on real cohorts)."""
         from lacuna.analysis.fingerprint import Fingerprint
-        from lacuna.refmaps import products as products_mod
+        from lacuna.reference import products as products_mod
 
         conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
+        root = tmp_path / "reference"
         save_set(refset, root)
         build_functional_product(refset, connectome_path=conn_dir, output_dir=root)
 
@@ -1206,7 +1220,7 @@ class TestCohortFunctionalLens:
         from lacuna.analysis.fingerprint import Fingerprint
 
         conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
+        root = tmp_path / "reference"
         save_set(refset, root)
         build_functional_product(refset, connectome_path=conn_dir, output_dir=root)
 
@@ -1240,7 +1254,7 @@ class TestCohortFunctionalLens:
         from lacuna.analysis.fingerprint import Fingerprint
 
         conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
+        root = tmp_path / "reference"
         save_set(refset, root)
         build_functional_product(refset, connectome_path=conn_dir, output_dir=root)
 
@@ -1252,22 +1266,22 @@ class TestCohortFunctionalLens:
                 _write_connectome(other / f"renamed_{batch_file.name}", hf["timeseries"][:])
 
         analysis = Fingerprint(ntatlas_dir=root, lenses=["functional"], connectome_path=other)
-        with pytest.raises(RefmapError, match="subject key mismatch"):
+        with pytest.raises(ReferenceSetError, match="subject key mismatch"):
             analysis.run_batch(_cohort_subjects())
 
     def test_focal_and_structural_unaffected_by_batching(
-        self, tmp_path, refmaps_dir, small_refset, fake_connectome, tiny_tck
+        self, tmp_path, reference_dir, small_refset, fake_connectome, tiny_tck
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
         build_functional_product(
-            small_refset, connectome_path=fake_connectome, output_dir=refmaps_dir
+            small_refset, connectome_path=fake_connectome, output_dir=reference_dir
         )
 
         subjects = _cohort_subjects()
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir,
+            ntatlas_dir=reference_dir,
             connectome_path=fake_connectome,
             tractogram_path=tiny_tck,
             structural_score="both",
@@ -1275,7 +1289,7 @@ class TestCohortFunctionalLens:
         cohort = analysis.run_batch(subjects)
         singles = [
             Fingerprint(
-                ntatlas_dir=refmaps_dir,
+                ntatlas_dir=reference_dir,
                 connectome_path=fake_connectome,
                 tractogram_path=tiny_tck,
                 structural_score="both",
@@ -1310,7 +1324,7 @@ class TestCohortFunctionalLens:
                     else:
                         assert bv == mv, mk
 
-    def test_lesion_failing_preparation_is_dropped_not_fatal(self, refmaps_dir, monkeypatch):
+    def test_lesion_failing_preparation_is_dropped_not_fatal(self, reference_dir, monkeypatch):
         """One bad subject must not take the whole cohort down.
 
         The per-subject batch strategies warn and skip a failing subject;
@@ -1329,7 +1343,7 @@ class TestCohortFunctionalLens:
             metadata={"subject_id": "sub-bad"},
         )
 
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir, lenses=["focal"])
+        analysis = Fingerprint(ntatlas_dir=reference_dir, lenses=["focal"])
         original_validate = analysis._validate_inputs
 
         def failing_validate(mask_data):
@@ -1345,13 +1359,13 @@ class TestCohortFunctionalLens:
         assert [r.metadata["subject_id"] for r in results] == ["sub-01", "sub-02"]
 
     def test_tractogram_loaded_once_for_whole_cohort(
-        self, refmaps_dir, small_refset, tiny_tck, monkeypatch
+        self, reference_dir, small_refset, tiny_tck, monkeypatch
     ):
         import nibabel.streamlines as nib_streamlines
 
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
 
         original_load = nib_streamlines.load
         calls = []
@@ -1363,7 +1377,7 @@ class TestCohortFunctionalLens:
         monkeypatch.setattr(nib_streamlines, "load", counting_load)
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         analysis.run_batch(_cohort_subjects())
 
@@ -1400,7 +1414,7 @@ class TestCohortProgressReporting:
         from lacuna.analysis.fingerprint import Fingerprint
 
         conn_dir, refset = planted_connectome
-        root = tmp_path / "refmaps"
+        root = tmp_path / "reference"
         save_set(refset, root)
         build_functional_product(refset, connectome_path=conn_dir, output_dir=root)
 
@@ -1416,14 +1430,14 @@ class TestCohortProgressReporting:
         assert all(k["total"] == len(subjects) for k in lesion_bars)
 
     def test_reports_over_lesions_for_the_structural_lens(
-        self, refmaps_dir, small_refset, tiny_tck, monkeypatch
+        self, reference_dir, small_refset, tiny_tck, monkeypatch
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
         seen = self._spy(monkeypatch)
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         analysis.run_batch([_lesion_subject()])
 
@@ -1432,71 +1446,73 @@ class TestCohortProgressReporting:
 
 
 class TestLensAutoSelection:
-    def test_focal_only_without_products(self, refmaps_dir):
+    def test_focal_only_without_products(self, reference_dir):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir)
+        analysis = Fingerprint(ntatlas_dir=reference_dir)
         result = analysis.run(_lesion_subject())
         keys = set(result.results["Fingerprint"])
         assert keys == {"fingerprint_small_focal"}
 
     def test_functional_added_with_product_and_connectome(
-        self, refmaps_dir, small_refset, fake_connectome
+        self, reference_dir, small_refset, fake_connectome
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
         build_functional_product(
-            small_refset, connectome_path=fake_connectome, output_dir=refmaps_dir
+            small_refset, connectome_path=fake_connectome, output_dir=reference_dir
         )
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir, connectome_path=fake_connectome)
+        analysis = Fingerprint(ntatlas_dir=reference_dir, connectome_path=fake_connectome)
         result = analysis.run(_lesion_subject())
         keys = set(result.results["Fingerprint"])
         assert keys == {"fingerprint_small_focal", "fingerprint_small_functional"}
 
     def test_product_without_input_path_not_auto_selected(
-        self, refmaps_dir, small_refset, fake_connectome
+        self, reference_dir, small_refset, fake_connectome
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
         build_functional_product(
-            small_refset, connectome_path=fake_connectome, output_dir=refmaps_dir
+            small_refset, connectome_path=fake_connectome, output_dir=reference_dir
         )
         # Product exists but no connectome_path given: auto-selection must
         # not include the functional lens.
-        analysis = Fingerprint(ntatlas_dir=refmaps_dir)
+        analysis = Fingerprint(ntatlas_dir=reference_dir)
         result = analysis.run(_lesion_subject())
         assert set(result.results["Fingerprint"]) == {"fingerprint_small_focal"}
 
     def test_empty_ntatlas_dir_raises(self, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
 
-        with pytest.raises(RefmapError, match="lacuna fetch ntatlas"):
+        with pytest.raises(ReferenceSetError, match="lacuna fetch ntatlas"):
             Fingerprint(ntatlas_dir=tmp_path / "empty")
 
     def test_missing_ntatlas_dir_fails_fast_naming_the_path(self, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
 
         missing = tmp_path / "does_not_exist"
-        with pytest.raises(RefmapError, match=r"--ntatlas-dir does not exist.*does_not_exist"):
+        with pytest.raises(
+            ReferenceSetError, match=r"--ntatlas-dir does not exist.*does_not_exist"
+        ):
             Fingerprint(ntatlas_dir=missing)
 
-    def test_missing_connectome_path_fails_at_construction(self, refmaps_dir, tmp_path):
+    def test_missing_connectome_path_fails_at_construction(self, reference_dir, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
 
         missing = tmp_path / "no_such_connectome.h5"
         with pytest.raises(
-            RefmapError, match=r"--connectome-path does not exist.*no_such_connectome"
+            ReferenceSetError, match=r"--connectome-path does not exist.*no_such_connectome"
         ):
-            Fingerprint(ntatlas_dir=refmaps_dir, connectome_path=missing)
+            Fingerprint(ntatlas_dir=reference_dir, connectome_path=missing)
 
-    def test_missing_tractogram_path_fails_at_construction(self, refmaps_dir, tmp_path):
+    def test_missing_tractogram_path_fails_at_construction(self, reference_dir, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
 
         missing = tmp_path / "no_such_tractogram.tck"
         with pytest.raises(
-            RefmapError, match=r"--tractogram-path does not exist.*no_such_tractogram"
+            ReferenceSetError, match=r"--tractogram-path does not exist.*no_such_tractogram"
         ):
-            Fingerprint(ntatlas_dir=refmaps_dir, tractogram_path=missing)
+            Fingerprint(ntatlas_dir=reference_dir, tractogram_path=missing)
 
 
 # ----------------------------------------------------------------------
@@ -1506,13 +1522,13 @@ class TestLensAutoSelection:
 
 class TestTractogramVoxelizationCache:
     def test_tractogram_loaded_once_across_subjects(
-        self, refmaps_dir, small_refset, tiny_tck, monkeypatch
+        self, reference_dir, small_refset, tiny_tck, monkeypatch
     ):
         import nibabel.streamlines as nib_streamlines
 
         from lacuna.analysis.fingerprint import Fingerprint
 
-        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=refmaps_dir)
+        build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
 
         original_load = nib_streamlines.load
         calls = []
@@ -1524,7 +1540,7 @@ class TestTractogramVoxelizationCache:
         monkeypatch.setattr(nib_streamlines, "load", counting_load)
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["structural"], tractogram_path=tiny_tck
+            ntatlas_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         result_1 = analysis.run(_lesion_subject())
 
@@ -1551,7 +1567,7 @@ class TestTractogramVoxelizationCache:
 
 class TestEmptyLesionFunctionalIdentity:
     def test_empty_overlap_with_mismatched_connectome_raises(
-        self, tmp_path, refmaps_dir, small_refset
+        self, tmp_path, reference_dir, small_refset
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
@@ -1569,7 +1585,7 @@ class TestEmptyLesionFunctionalIdentity:
         _write_connectome(conn_b / "other0.h5", ts[:3])
         _write_connectome(conn_b / "other1.h5", ts[3:])
 
-        build_functional_product(small_refset, connectome_path=conn_a, output_dir=refmaps_dir)
+        build_functional_product(small_refset, connectome_path=conn_a, output_dir=reference_dir)
 
         # Lesion with zero overlap with the connectome mask voxels: voxel
         # (3, 3, 3) is outside VOXEL_COORDS.
@@ -1583,23 +1599,23 @@ class TestEmptyLesionFunctionalIdentity:
         )
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["functional"], connectome_path=conn_b
+            ntatlas_dir=reference_dir, lenses=["functional"], connectome_path=conn_b
         )
         # The empty-lesion shortcut must still validate connectome identity
         # instead of silently returning zero betas.
-        with pytest.raises(RefmapError) as excinfo:
+        with pytest.raises(ReferenceSetError) as excinfo:
             analysis.run(lesion)
         message = str(excinfo.value)
         assert "batch0.h5::0" in message
         assert "other0.h5::0" in message
 
     def test_empty_overlap_with_matching_connectome_returns_zeros(
-        self, tmp_path, refmaps_dir, small_refset, fake_connectome
+        self, tmp_path, reference_dir, small_refset, fake_connectome
     ):
         from lacuna.analysis.fingerprint import Fingerprint
 
         build_functional_product(
-            small_refset, connectome_path=fake_connectome, output_dir=refmaps_dir
+            small_refset, connectome_path=fake_connectome, output_dir=reference_dir
         )
 
         data = np.zeros(MASK_SHAPE, dtype=np.float32)
@@ -1612,7 +1628,7 @@ class TestEmptyLesionFunctionalIdentity:
         )
 
         analysis = Fingerprint(
-            ntatlas_dir=refmaps_dir, lenses=["functional"], connectome_path=fake_connectome
+            ntatlas_dir=reference_dir, lenses=["functional"], connectome_path=fake_connectome
         )
         result = analysis.run(lesion)
         parcel = result.results["Fingerprint"]["fingerprint_small_functional"]

@@ -11,9 +11,9 @@ endpoint-value product (``--struct-connectome-path``).
 ``--ntatlas-dir``: there is no atlas-building mode on this CLI. Custom
 reference-map atlases (a directory of your own NIfTI maps, an ROI table
 painted onto a parcellation) are built through the Python API instead
-(:func:`lacuna.refmaps.store.build_reference_set`,
-:func:`lacuna.refmaps.roi.build_set_from_roi_table`, then
-:func:`lacuna.refmaps.store.save_set` into a directory ``run ntf`` can
+(:func:`lacuna.reference.store.build_reference_set`,
+:func:`lacuna.reference.roi.build_set_from_roi_table`, then
+:func:`lacuna.reference.store.save_set` into a directory ``run ntf`` can
 consume).
 
 Overwrite semantics: without ``--overwrite``, a product that already exists
@@ -28,24 +28,24 @@ import sys
 import time
 from pathlib import Path
 
-from lacuna.refmaps.bundled import (
+from lacuna.reference.bundled import (
     default_bundled_cache_dir,
     ensure_nt_collection,
 )
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.normalization import DEFAULT_NORMALIZE
-from lacuna.refmaps.products import (
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.normalization import DEFAULT_NORMALIZE
+from lacuna.reference.products import (
     FUNCTIONAL_PRODUCT_FILENAME,
     STRUCTURAL_PRODUCT_FILENAME,
     build_functional_product,
     build_structural_product,
 )
-from lacuna.refmaps.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
+from lacuna.reference.types import ReferenceMapSet
 from lacuna.utils.progress import format_duration
 from lacuna.viz.ntatlas import NTATLAS_REPORT_FILENAME
 
-_CAUGHT_ERRORS = (FileExistsError, RefmapError, FileNotFoundError, ValueError, KeyError)
+_CAUGHT_ERRORS = (FileExistsError, ReferenceSetError, FileNotFoundError, ValueError, KeyError)
 
 
 # ----------------------------------------------------------------------
@@ -143,14 +143,14 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
         output_dir = Path(args.ntatlas_dir)
 
         if not (output_dir / PROVENANCE_FILENAME).exists():
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"{output_dir} is not a prepared atlas (no provenance.json). "
                 "Fetch the bundled neurotransmitter atlas first: "
                 f"lacuna fetch ntatlas --output-dir {output_dir}"
             )
         refset = load_set(output_dir)
         if refset.domain != "neurotransmitter":
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"The atlas at {output_dir} has domain '{refset.domain}'; "
                 "'lacuna prepare ntf' only works with neurotransmitter atlas "
                 "data (from 'lacuna fetch ntatlas')."
@@ -159,7 +159,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
         connectome_path = getattr(args, "func_connectome_path", None)
         tractogram_path = getattr(args, "struct_connectome_path", None)
         if not connectome_path and not tractogram_path:
-            raise RefmapError(
+            raise ReferenceSetError(
                 "Nothing to prepare: pass --func-connectome-path (functional "
                 "product) and/or --struct-connectome-path (structural product)."
             )

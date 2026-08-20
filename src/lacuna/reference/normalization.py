@@ -44,7 +44,7 @@ Why the choice matters: the focal and structural lenses are plain means of
 map values, so a per-map affine change (which is all a change of
 normalization domain is) survives into the fingerprint and can reorder it.
 The functional lens is provably invariant -- stage-1 column-demeans the
-design and :func:`~lacuna.refmaps.scoring.score_functional_temporal`
+design and :func:`~lacuna.reference.scoring.score_functional_temporal`
 standardizes every reference timeseries to unit variance, so a per-target
 ``x -> a*x + b`` (a > 0) cancels exactly.
 """
@@ -55,7 +55,7 @@ import logging
 
 import numpy as np
 
-from lacuna.refmaps.errors import RefmapError
+from lacuna.reference.errors import ReferenceSetError
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +71,11 @@ def validate_normalize(normalize: str) -> str:
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         If *normalize* is not one of :data:`NORMALIZE_CHOICES`.
     """
     if normalize not in NORMALIZE_CHOICES:
-        raise RefmapError(
+        raise ReferenceSetError(
             f"Unknown normalize option {normalize!r}; expected one of "
             f"{', '.join(repr(c) for c in NORMALIZE_CHOICES)}."
         )
@@ -100,7 +100,7 @@ def _zscore_excluding_zeros(
     result : np.ndarray
         The map's nonzero voxels standardized by those statistics; zero
         voxels stay exactly zero (they are background, see
-        :mod:`lacuna.refmaps.scoring`).
+        :mod:`lacuna.reference.scoring`).
     mean, sd : float
         The statistics actually applied, so the transform can be inverted
         (see :func:`raw_from_normalized`). ``sd == 0`` marks a degenerate
@@ -166,7 +166,7 @@ def apply_normalization(
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         If *normalize* is unknown, or if ``"common-support"`` was requested
         but the maps' nonzero supports do not intersect.
     """
@@ -187,7 +187,7 @@ def apply_normalization(
     mask = common_support(arrays)
     n_common = int(np.count_nonzero(mask))
     if n_common == 0:
-        raise RefmapError(
+        raise ReferenceSetError(
             f"normalize='common-support' requires the maps in {context} to share "
             "at least one voxel that is nonzero in every map, but their supports "
             "do not intersect. Inspect the maps' coverage, or pass "
@@ -214,7 +214,7 @@ def raw_from_normalized(values: np.ndarray, mean: float, sd: float) -> np.ndarra
     ``values`` are normalized map values (or samples of them); the result
     is the pre-normalization values, ``values * sd + mean``, with exact
     zeros left at zero because zero is background, not a value (see
-    :mod:`lacuna.refmaps.scoring`) and was never shifted by the transform.
+    :mod:`lacuna.reference.scoring`) and was never shifted by the transform.
 
     A degenerate target (``sd == 0``: a map with no variance over the
     normalization domain, which normalization zeroed out) has no

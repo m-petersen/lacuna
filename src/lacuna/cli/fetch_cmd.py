@@ -79,7 +79,7 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
     ``lacuna prepare ntf --ntatlas-dir <output-dir> --func-connectome-path/--struct-connectome-path``.
     """
     from lacuna.prepare.fingerprint import build_bundled_ntatlas
-    from lacuna.refmaps.errors import RefmapError
+    from lacuna.reference.errors import ReferenceSetError
 
     output_dir = getattr(args, "output_dir", None)
     if output_dir is None:
@@ -95,7 +95,7 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
 
     try:
         build_bundled_ntatlas(output_dir, overwrite=force)
-    except (RefmapError, OSError, ValueError) as e:
+    except (ReferenceSetError, OSError, ValueError) as e:
         print(f"Error: {e}")
         return 1
 

@@ -11,7 +11,7 @@ connectome or tractogram at analysis time:
   modelled independently; adding or removing targets cannot change another
   target's timeseries.
   Consumed by the functional lens together with a subject's lesion
-  timeseries via :func:`lacuna.refmaps.scoring.score_functional_temporal`.
+  timeseries via :func:`lacuna.reference.scoring.score_functional_temporal`.
 - :class:`StructuralProduct` -- for every streamline in a tractogram, the
   RAW (pre-normalization) reference-map value at each of its two endpoints,
   kept separate, plus the set's per-target normalization parameters and the
@@ -94,8 +94,8 @@ from lacuna.assets.connectomes.functional_io import (
     list_connectome_batch_files,
     read_mask_info,
 )
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.types import ReferenceMapSet
 from lacuna.utils.progress import progress_bar
 
 logger = logging.getLogger(__name__)
@@ -188,11 +188,11 @@ class StructuralProduct:
         Shape ``(n_streamlines, 2, n_targets)``, float32. Axis 1 is
         ``(start, end)``. Values are PRE-normalization (raw map units);
         exact zeros mean "outside this target's support" (background --
-        see :mod:`lacuna.refmaps.scoring`).
+        see :mod:`lacuna.reference.scoring`).
     normalization_mean, normalization_sd : np.ndarray
         Shape ``(n_targets,)``, float64: the per-target mean/SD the set's
         normalization domain applied (see
-        :func:`lacuna.refmaps.normalization.apply_normalization`). Applying
+        :func:`lacuna.reference.normalization.apply_normalization`). Applying
         them to a combined raw value reproduces the normalized scale the
         focal and functional lenses live on. ``sd == 0`` marks a degenerate
         target that normalization zeroed out.
@@ -256,12 +256,12 @@ class StructuralProduct:
             a cohort run asks for the same rule once per subject and set.
         """
         if combine not in ENDPOINT_COMBINE_CHOICES:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Unknown endpoint_combine {combine!r}; expected one of "
                 f"{', '.join(repr(c) for c in ENDPOINT_COMBINE_CHOICES)}."
             )
         if combine == "mean" and self.metadata.get("density_source") == "stored":
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"combine='mean' puts both endpoints back on the set's normalized "
                 f"scale, but '{self.set_name}' has a stored density profile and no "
                 f"per-target affine to invert. Use combine='product'."
@@ -478,7 +478,7 @@ def _stage1_timeseries(
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         If a target map is constant over the stage-1 mask, which leaves its
         correlation undefined.
     """
@@ -488,7 +488,7 @@ def _stage1_timeseries(
 
     x_sd = x.std(axis=0)
     if np.any(x_sd == 0):
-        raise RefmapError(
+        raise ReferenceSetError(
             "Reference map(s) are constant over the stage-1 mask, so their "
             "spatial correlation with the BOLD signal is undefined "
             f"(target index/indices {np.flatnonzero(x_sd == 0).tolist()}). "
@@ -703,7 +703,7 @@ def build_functional_product(
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         If the stage-1 mask (intersection of nonzero voxels across the
         target maps, within the connectome mask) is empty, or a target map
         is constant over that mask (see :func:`_stage1_timeseries`).
@@ -728,7 +728,7 @@ def build_functional_product(
     matrix = _refset_matrix_on_grid(refset, mask_indices, mask_affine, mask_shape)
     mask1 = _stage1_mask(matrix)
     if not mask1.any():
-        raise RefmapError(
+        raise ReferenceSetError(
             f"Set '{refset.name}': stage-1 mask is empty (no voxel is nonzero across "
             "all target maps within the connectome mask)."
         )
@@ -740,7 +740,7 @@ def build_functional_product(
     flat = np.flatnonzero(matrix[:, mask1].std(axis=1) == 0)
     if flat.size:
         flat_names = ", ".join(f"'{refset.targets[i]}'" for i in flat)
-        raise RefmapError(
+        raise ReferenceSetError(
             f"Set '{refset.name}': target map(s) {flat_names} are constant "
             "over the stage-1 mask, so their spatial correlation with the "
             "BOLD signal is undefined. This usually means a map is empty "
@@ -776,7 +776,7 @@ def build_functional_product(
         del batch_ts
 
     if not subject_keys:
-        raise RefmapError(f"Connectome at {connectome_path} yielded zero subjects.")
+        raise ReferenceSetError(f"Connectome at {connectome_path} yielded zero subjects.")
 
     created_at = datetime.now(timezone.utc).isoformat()
     stacked = np.stack(rows_per_subject, axis=0).astype(np.float32)  # (n_sub, T, k)
@@ -847,12 +847,12 @@ def load_functional_product(output_dir: str | Path) -> FunctionalProduct:
     """Load the :class:`FunctionalProduct` from an atlas directory."""
     path = _functional_product_path(output_dir)
     if not path.exists():
-        raise RefmapError(f"No functional product found at {path}.")
+        raise ReferenceSetError(f"No functional product found at {path}.")
 
     with h5py.File(path, "r") as hf:
         schema_version = int(hf.attrs.get("schema_version", -1))
         if schema_version != FUNCTIONAL_PRODUCT_SCHEMA_VERSION:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Unsupported functional product schema_version {schema_version!r} at "
                 f"{path} (expected {FUNCTIONAL_PRODUCT_SCHEMA_VERSION})."
             )
@@ -978,7 +978,7 @@ def build_structural_product(
 
     Raises
     ------
-    RefmapError
+    ReferenceSetError
         If the atlas was normalized but its provenance does not record the
         per-target parameters that normalization applied.
     """
@@ -1166,12 +1166,12 @@ def load_structural_product(output_dir: str | Path) -> StructuralProduct:
     """
     path = _structural_product_path(output_dir)
     if not path.exists():
-        raise RefmapError(f"No structural product found at {path}.")
+        raise ReferenceSetError(f"No structural product found at {path}.")
 
     with h5py.File(path, "r") as hf:
         schema_version = int(hf.attrs.get("schema_version", -1))
         if schema_version != STRUCTURAL_PRODUCT_SCHEMA_VERSION:
-            raise RefmapError(
+            raise ReferenceSetError(
                 f"Structural product at {path} has schema_version {schema_version!r}, "
                 f"but this lacuna reads version {STRUCTURAL_PRODUCT_SCHEMA_VERSION}. "
                 "Version 2 stores the RAW value at each of a streamline's two "

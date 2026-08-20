@@ -21,8 +21,8 @@ from nibabel.streamlines import Tractogram
 from scipy.stats import spearmanr
 
 from lacuna.assets.connectomes.functional_io import list_connectome_batch_files
-from lacuna.refmaps.errors import RefmapError
-from lacuna.refmaps.products import (
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.products import (
     StructuralProduct,
     _stream_endpoints,
     build_functional_product,
@@ -32,7 +32,7 @@ from lacuna.refmaps.products import (
     load_structural_product,
     subject_key,
 )
-from lacuna.refmaps.types import ReferenceMapSet
+from lacuna.reference.types import ReferenceMapSet
 
 MASK_SHAPE = (4, 4, 4)
 MASK_AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
@@ -138,7 +138,7 @@ class TestFunctionalProduct:
         second connectome read to produce them would double the cost of the
         most expensive prepare step.
         """
-        import lacuna.refmaps.products as products_mod
+        import lacuna.reference.products as products_mod
 
         original = products_mod.read_batch_timeseries
         calls = []
@@ -301,7 +301,7 @@ class TestFunctionalProduct:
         # A target with an all-zero map means the intersection-of-nonzero
         # stage-1 mask is empty.
         refset = _make_refset("allzero", {"Z": np.zeros(len(VOXEL_COORDS))})
-        with pytest.raises(RefmapError):
+        with pytest.raises(ReferenceSetError):
             build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
 
     def test_each_target_is_correlated_independently(self, fake_connectome, tmp_path):
@@ -403,7 +403,7 @@ class TestFunctionalProduct:
         read -- an hour into a GSP1000 pass is too late to learn a map was
         flat.
         """
-        import lacuna.refmaps.products as products_mod
+        import lacuna.reference.products as products_mod
 
         def forbidden_read(path):
             raise AssertionError("constant-map check must run before any batch read")
@@ -418,7 +418,7 @@ class TestFunctionalProduct:
                 "FLATTGT": np.full(len(VOXEL_COORDS), 2.0),
             },
         )
-        with pytest.raises(RefmapError, match="constant") as excinfo:
+        with pytest.raises(ReferenceSetError, match="constant") as excinfo:
             build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
         message = str(excinfo.value)
         assert "flat" in message  # the set
@@ -441,7 +441,7 @@ class TestFunctionalProduct:
         refset = _make_refset(
             "corr", {"A": a, "B": a + 0.01 * rng.standard_normal(len(VOXEL_COORDS))}
         )
-        with caplog.at_level(logging.INFO, logger="lacuna.refmaps.products"):
+        with caplog.at_level(logging.INFO, logger="lacuna.reference.products"):
             build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
         assert "target pair(s) with |r| >=" in caplog.text
         assert "A vs B" in caplog.text
@@ -459,7 +459,7 @@ class TestFunctionalProduct:
         b_c = b - b.mean()
         b_orth = b_c - (b_c @ a_c) / (a_c @ a_c) * a_c + b.mean()
         refset = _make_refset("indep", {"A": a, "B": b_orth})
-        with caplog.at_level(logging.INFO, logger="lacuna.refmaps.products"):
+        with caplog.at_level(logging.INFO, logger="lacuna.reference.products"):
             build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
         assert "target pair(s) with |r| >=" not in caplog.text
 
@@ -531,7 +531,7 @@ class TestStructuralProduct:
     def test_unknown_combination_rule_raises(self, small_refset, tiny_tck, tmp_path):
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
         prod = load_structural_product(tmp_path)
-        with pytest.raises(RefmapError, match="endpoint_combine"):
+        with pytest.raises(ReferenceSetError, match="endpoint_combine"):
             prod.combined_values("median")
 
     @staticmethod
@@ -658,7 +658,7 @@ class TestStructuralProduct:
     def test_normalized_set_stores_pre_normalization_values(self, tmp_path, tiny_tck):
         """The set on disk is z-scored; the product must store what the maps
         held BEFORE that transform, plus the parameters to undo/redo it."""
-        from lacuna.refmaps.store import build_reference_set
+        from lacuna.reference.store import build_reference_set
 
         source = tmp_path / "maps"
         source.mkdir()
@@ -699,7 +699,7 @@ class TestStructuralProduct:
         """Regression guard for the schema change: for the `mean` rule the
         product must yield exactly what the old implementation stored --
         the mean of the two values sampled from the NORMALIZED maps."""
-        from lacuna.refmaps.store import build_reference_set
+        from lacuna.reference.store import build_reference_set
 
         source = tmp_path / "maps"
         source.mkdir()
@@ -786,7 +786,7 @@ class TestStructuralProduct:
 
         monkeypatch.setattr(mrtrix_mod, "check_mrtrix_available", unavailable)
 
-        with caplog.at_level(logging.WARNING, logger="lacuna.refmaps.products"):
+        with caplog.at_level(logging.WARNING, logger="lacuna.reference.products"):
             build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
         assert "network map" in caplog.text.lower()
         prod = load_structural_product(tmp_path)
@@ -798,7 +798,7 @@ class TestStructuralProduct:
         """No silent fallback: a set that says it was z-scored but cannot say
         with what has no recoverable raw values."""
         small_refset.metadata["normalize"] = "common-support"
-        with pytest.raises(RefmapError, match="normalization parameters"):
+        with pytest.raises(ReferenceSetError, match="normalization parameters"):
             build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=tmp_path)
 
     def test_old_schema_product_is_rejected_with_an_actionable_error(
@@ -808,7 +808,7 @@ class TestStructuralProduct:
         path = tmp_path / "structural_endpoints.h5"
         with h5py.File(path, "r+") as hf:
             hf.attrs["schema_version"] = 1
-        with pytest.raises(RefmapError, match="--overwrite"):
+        with pytest.raises(ReferenceSetError, match="--overwrite"):
             load_structural_product(tmp_path)
 
     def test_empty_tractogram(self, small_refset, tmp_path):
@@ -837,7 +837,7 @@ class TestProgressReporting:
     spying on the shared helper."""
 
     def _spy(self, monkeypatch):
-        import lacuna.refmaps.products as products_mod
+        import lacuna.reference.products as products_mod
 
         seen: list[dict] = []
         original = products_mod.progress_bar
@@ -978,7 +978,7 @@ class TestStoredDensityCombineRule:
             metadata={"density_source": "stored"},
         )
         assert prod.combined_values("product").shape == (4, 1)
-        with pytest.raises(RefmapError, match="stored density"):
+        with pytest.raises(ReferenceSetError, match="stored density"):
             prod.combined_values("mean")
 
     def test_mean_rule_still_works_for_affine_sets(self):

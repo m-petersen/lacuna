@@ -1,4 +1,4 @@
-"""Unit tests for lacuna.refmaps.types module.
+"""Unit tests for lacuna.reference.types module.
 
 Tests for ReferenceMapSet dataclass: construction, properties, and methods.
 """
@@ -28,7 +28,7 @@ class TestReferenceMapSetConstruction:
 
     def test_basic_construction(self):
         """ReferenceMapSet can be created with required arguments."""
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.types import ReferenceMapSet
 
         maps = _make_maps("serotonin", "dopamine")
         refset = ReferenceMapSet(
@@ -47,7 +47,7 @@ class TestReferenceMapSetConstruction:
 
     def test_construction_with_metadata(self):
         """ReferenceMapSet accepts optional metadata dict."""
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.types import ReferenceMapSet
 
         maps = _make_maps("serotonin")
         meta = {"source": "JuSpace", "version": "1.0"}
@@ -64,7 +64,7 @@ class TestReferenceMapSetConstruction:
 
     def test_empty_maps_raises_value_error(self):
         """ReferenceMapSet raises ValueError when maps dict is empty."""
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.types import ReferenceMapSet
 
         with pytest.raises(ValueError, match="maps"):
             ReferenceMapSet(
@@ -77,7 +77,7 @@ class TestReferenceMapSetConstruction:
 
     def test_metadata_default_not_shared(self):
         """Default metadata dict is not shared between instances."""
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.types import ReferenceMapSet
 
         maps = _make_maps("serotonin")
         a = ReferenceMapSet(
@@ -95,7 +95,7 @@ def test_set_has_name():
     import nibabel as nib
     import numpy as np
 
-    from lacuna.refmaps.types import ReferenceMapSet
+    from lacuna.reference.types import ReferenceMapSet
 
     img = nib.Nifti1Image(np.ones((2, 2, 2), dtype="float32"), np.eye(4))
     s = ReferenceMapSet(
@@ -113,7 +113,7 @@ class TestReferenceMapSetTargets:
 
     def test_targets_preserves_insertion_order(self):
         """targets property returns keys in set insertion order."""
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.types import ReferenceMapSet
 
         maps = _make_maps("serotonin", "acetylcholine", "dopamine")
         refset = ReferenceMapSet(
@@ -124,7 +124,7 @@ class TestReferenceMapSetTargets:
 
     def test_targets_single_map(self):
         """targets works with a single-map set."""
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.types import ReferenceMapSet
 
         refset = ReferenceMapSet(
             name="nt",
@@ -141,7 +141,7 @@ class TestReferenceMapSetGetMap:
 
     @pytest.fixture
     def refset(self):
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.types import ReferenceMapSet
 
         return ReferenceMapSet(
             name="nt",
@@ -167,7 +167,7 @@ class TestReferenceMapSetToMatrix:
 
     @pytest.fixture
     def refset_and_mask(self):
-        from lacuna.refmaps.types import ReferenceMapSet
+        from lacuna.reference.types import ReferenceMapSet
 
         shape = (3, 3, 3)
         affine = np.eye(4)
@@ -220,20 +220,20 @@ class TestPlaceholderClasses:
 
     def test_parcel_atlas_exists(self):
         """ParcelAtlas placeholder class is importable."""
-        from lacuna.refmaps.types import ParcelAtlas  # noqa: F401
+        from lacuna.reference.types import ParcelAtlas  # noqa: F401
 
     def test_surface_atlas_exists(self):
         """SurfaceAtlas placeholder class is importable."""
-        from lacuna.refmaps.types import SurfaceAtlas  # noqa: F401
+        from lacuna.reference.types import SurfaceAtlas  # noqa: F401
 
     def test_parcel_atlas_docstring(self):
-        from lacuna.refmaps.types import ParcelAtlas
+        from lacuna.reference.types import ParcelAtlas
 
         assert ParcelAtlas.__doc__ is not None
         assert "Not implemented" in ParcelAtlas.__doc__
 
     def test_surface_atlas_docstring(self):
-        from lacuna.refmaps.types import SurfaceAtlas
+        from lacuna.reference.types import SurfaceAtlas
 
         assert SurfaceAtlas.__doc__ is not None
         assert "Not implemented" in SurfaceAtlas.__doc__
