@@ -151,6 +151,18 @@ class Fingerprint(BaseAnalysis):
         / ``desc-spatialsumpos``). Each file always carries both
         aggregates as ``mean``/``sumpos`` TSV columns. Only meaningful
         together with ``functional_score`` ``spatial``/``both``.
+    normalize_targets : {"none", "demean", "zscore"}, default "none"
+        Normalize each subject's fingerprint ACROSS its targets before it is
+        written. ``demean`` subtracts that subject's mean over targets;
+        ``zscore`` also divides by their standard deviation. Both remove the
+        overall magnitude of the fingerprint -- which for most lenses tracks
+        lesion size -- so what is left is its SHAPE: which targets stand out
+        relative to the subject's own profile. ``zscore`` additionally removes
+        how peaked the profile is. NaN targets stay NaN and are ignored by the
+        mean/SD. The value written per target changes accordingly, and the
+        ``value``/``mean``/``share``/``sumpos`` columns move with it; ``t``,
+        ``sd``, ``se`` and the counts keep their own units. Recorded in the
+        result metadata and in provenance.
     verbose : bool, default False
         Print progress messages.
     keep_intermediate : bool, default False
@@ -217,6 +229,17 @@ class Fingerprint(BaseAnalysis):
     #: the sum of the positive in-lesion values ("sumpos", size-coupled).
     SPATIAL_SCORES = ("mean", "sumpos", "both")
 
+    #: Per-subject normalization of a fingerprint ACROSS its targets, applied
+    #: to every lens after scoring. "demean" subtracts the subject's mean over
+    #: targets; "zscore" also divides by their standard deviation.
+    NORMALIZATIONS = ("none", "demean", "zscore")
+
+    #: Metadata entries normalized alongside ``value``: the alternative
+    #: aggregates of the same fingerprint. Statistics and counts (t, sd, se,
+    #: n_subjects) are left in their own units -- rescaling them across
+    #: targets would be meaningless.
+    _NORMALIZED_METADATA = ("value", "mean", "share", "sumpos")
+
     def __init__(
         self,
         ntatlas_dir: str | Path,
@@ -226,6 +249,7 @@ class Fingerprint(BaseAnalysis):
         structural_score: str = "mean",
         functional_score: str = "temporal",
         spatial_score: str = "mean",
+        normalize_targets: str = "none",
         verbose: bool = False,
         keep_intermediate: bool = False,
     ) -> None:
@@ -247,6 +271,12 @@ class Fingerprint(BaseAnalysis):
                 f"spatial_score must be one of {self.SPATIAL_SCORES}, " f"got {spatial_score!r}."
             )
         self.spatial_score = spatial_score
+        if normalize_targets not in self.NORMALIZATIONS:
+            raise ValueError(
+                f"normalize_targets must be one of {self.NORMALIZATIONS}, "
+                f"got {normalize_targets!r}."
+            )
+        self.normalize_targets = normalize_targets
         self.ntatlas_dir = Path(ntatlas_dir)
         if not self.ntatlas_dir.exists():
             raise RefmapError(
@@ -574,8 +604,50 @@ class Fingerprint(BaseAnalysis):
                     if self._wants_functional_spatial:
                         lens_results.extend(self._functional_spatial_results(name, mask_data))
                 for result in lens_results:
-                    results[result.name] = result
+                    results[result.name] = self._normalized(result)
         return results
+
+    def _normalized(self, result: ParcelData) -> ParcelData:
+        """Apply ``normalize_targets`` to one lens result, in place.
+
+        The mode is always recorded, so a fingerprint file states what was
+        done to it even when nothing was.
+        """
+        result.metadata = {**(result.metadata or {}), "normalize_targets": self.normalize_targets}
+        if self.normalize_targets == "none":
+            return result
+        result.data = self._across_targets(result.data, result.name)
+        for key in self._NORMALIZED_METADATA:
+            values = result.metadata.get(key)
+            if isinstance(values, dict) and set(values) == set(result.data):
+                result.metadata[key] = self._across_targets(values, f"{result.name}.{key}")
+        return result
+
+    def _across_targets(self, values: dict[str, float], what: str) -> dict[str, float]:
+        """Center (and for zscore, scale) one fingerprint over its targets.
+
+        NaN targets are ignored by the mean/SD and stay NaN. A profile that
+        cannot be normalized -- no finite targets, or, for zscore, fewer than
+        two or no spread -- becomes all-NaN rather than a fabricated zero, and
+        says so.
+        """
+        finite = np.array([v for v in values.values() if np.isfinite(v)], dtype=float)
+        if finite.size == 0:
+            return dict.fromkeys(values, float("nan"))
+        scale = 1.0
+        if self.normalize_targets == "zscore":
+            scale = float(finite.std(ddof=1)) if finite.size > 1 else 0.0
+            if not scale > 0:
+                logger.warning(
+                    "Fingerprint: cannot z-score '%s' across targets (%d finite "
+                    "target(s), spread %.3g); all target scores are NaN.",
+                    what,
+                    int(finite.size),
+                    scale,
+                )
+                return dict.fromkeys(values, float("nan"))
+        centre = float(finite.mean())
+        return {t: (float(v) - centre) / scale for t, v in values.items()}
 
     # ------------------------------------------------------------------
     # Focal lens
@@ -1307,6 +1379,7 @@ class Fingerprint(BaseAnalysis):
                     str(self.tractogram_path) if self.tractogram_path is not None else None
                 ),
                 "structural_score": self.structural_score,
+                "normalize_targets": self.normalize_targets,
             }
         )
         return params

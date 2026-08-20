@@ -17,9 +17,18 @@ While Lacuna is in alpha, minor releases may include breaking changes.
   MRtrix-ready scaffold directories (`--prepare-only`), and parcel
   results annotated with region names. Features are addressed by the
   *measure* being tested (`tmap`, `damagepct`, the ntf lens), with the
-  element space it lives on as a qualifier flag — `--atlas` for parcel
-  data, `--refmap` for fingerprints — needed only when one measure
-  exists in several of them.
+  atlas it lives on as a qualifier flag (`--atlas`), needed only when
+  one measure exists on several atlases. Fingerprints have no such
+  qualifier: one ntf run covers one reference-map set.
+- **`lacuna run ntf --normalize-targets`**: normalize each subject's
+  fingerprint across its targets before writing it — `demean` subtracts
+  that subject's mean over targets, `zscore` also divides by their
+  standard deviation. Both drop the overall magnitude of the
+  fingerprint, which mostly tracks lesion size, leaving its shape: which
+  targets stand out relative to the subject's own profile. Applies to
+  every lens, moves the `value`/`mean`/`share`/`sumpos` columns together
+  while leaving `t`/`sd`/`se` and the counts in their own units, and is
+  recorded in the sidecar and provenance. Default `none`.
 - **`lacuna report`**: HTML reports from lacuna outputs — per-subject
   pages, a cohort index, and group pages for statistics runs; static
   figures via nilearn (slice mosaics, matrix heatmaps) and HTML region

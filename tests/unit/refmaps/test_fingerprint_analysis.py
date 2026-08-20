@@ -1618,3 +1618,129 @@ class TestEmptyLesionFunctionalIdentity:
         parcel = result.results["Fingerprint"]["fingerprint_small_functional"]
         assert all(v == 0.0 for v in parcel.data.values())
         assert parcel.metadata["n_subjects"] == N_SUBJECTS
+
+
+# ----------------------------------------------------------------------
+# Per-subject normalization across targets
+# ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def wide_refset():
+    """Four targets with distinct in-lesion means, so a profile has spread."""
+    n_vox = len(VOXEL_COORDS)
+    lesion = len(LESION_COORDS)
+    targets = {}
+    for i, level in enumerate([1.0, 2.0, 4.0, 8.0], start=1):
+        values = np.full(n_vox, level, dtype=float)
+        values[lesion:] = 0.5 * level  # outside the lesion, irrelevant to focal
+        targets[f"T{i}"] = values
+    return _make_refset("wide", targets)
+
+
+@pytest.fixture
+def wide_dir(tmp_path, wide_refset):
+    root = tmp_path / "atlas_wide"
+    save_set(wide_refset, root)
+    return root
+
+
+def _focal(atlas_dir, **kwargs):
+    from lacuna.analysis.fingerprint import Fingerprint
+
+    analysis = Fingerprint(ntatlas_dir=atlas_dir, lenses=["focal"], **kwargs)
+    result = analysis.run(_lesion_subject())
+    return result.results["Fingerprint"]["fingerprint_wide_focal"]
+
+
+class TestNormalizeTargets:
+    def test_default_leaves_scores_untouched(self, wide_dir):
+        parcel = _focal(wide_dir)
+        assert parcel.metadata["normalize_targets"] == "none"
+        assert [parcel.data[f"T{i}"] for i in (1, 2, 3, 4)] == pytest.approx([1.0, 2.0, 4.0, 8.0])
+
+    def test_demean_centres_and_preserves_differences(self, wide_dir):
+        raw = _focal(wide_dir).data
+        parcel = _focal(wide_dir, normalize_targets="demean")
+
+        values = np.array([parcel.data[t] for t in raw])
+        assert values.mean() == pytest.approx(0.0, abs=1e-12)
+        # centering is a shift: every pairwise difference survives it
+        assert values[1] - values[0] == pytest.approx(raw["T2"] - raw["T1"])
+        assert parcel.metadata["normalize_targets"] == "demean"
+
+    def test_zscore_centres_and_scales(self, wide_dir):
+        raw = _focal(wide_dir).data
+        parcel = _focal(wide_dir, normalize_targets="zscore")
+
+        values = np.array([parcel.data[t] for t in raw])
+        assert values.mean() == pytest.approx(0.0, abs=1e-12)
+        assert values.std(ddof=1) == pytest.approx(1.0)
+        # a shape-preserving map: the target ranking is unchanged
+        assert list(np.argsort(values)) == list(np.argsort([raw[t] for t in raw]))
+
+    def test_nan_targets_stay_nan_and_are_ignored(self, tmp_path):
+        """A target the lesion misses must not drag the mean or gain a value."""
+        n_vox = len(VOXEL_COORDS)
+        lesion = len(LESION_COORDS)
+        targets = {"T1": np.full(n_vox, 1.0), "T2": np.full(n_vox, 3.0), "T3": np.full(n_vox, 5.0)}
+        blind = np.zeros(n_vox)
+        blind[lesion:] = 2.0  # nonzero only outside the lesion -> NaN focal score
+        targets["T4"] = blind
+        root = tmp_path / "atlas_nan"
+        save_set(_make_refset("wide", targets), root)
+
+        parcel = _focal(root, normalize_targets="demean")
+        assert np.isnan(parcel.data["T4"])
+        finite = [parcel.data[t] for t in ("T1", "T2", "T3")]
+        assert np.mean(finite) == pytest.approx(0.0, abs=1e-12)  # centered on 1,3,5
+
+    def test_zscore_without_spread_is_nan_and_warns(self, tmp_path, caplog):
+        n_vox = len(VOXEL_COORDS)
+        flat = {f"T{i}": np.full(n_vox, 2.0) for i in (1, 2, 3)}
+        root = tmp_path / "atlas_flat"
+        save_set(_make_refset("wide", flat), root)
+
+        with caplog.at_level("WARNING"):
+            parcel = _focal(root, normalize_targets="zscore")
+        assert all(np.isnan(v) for v in parcel.data.values())
+        assert "cannot z-score" in caplog.text
+
+    def test_aggregates_follow_value_but_statistics_do_not(
+        self, tmp_path, fake_connectome, small_refset
+    ):
+        """The functional lens keeps t/sd in their own units."""
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        root = tmp_path / "atlas_functional"
+        save_set(small_refset, root)
+        build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=root)
+
+        def run(**kwargs):
+            analysis = Fingerprint(
+                ntatlas_dir=root,
+                lenses=["functional"],
+                connectome_path=fake_connectome,
+                **kwargs,
+            )
+            return analysis.run(_lesion_subject()).results["Fingerprint"][
+                "fingerprint_small_functional"
+            ]
+
+        raw, scaled = run(), run(normalize_targets="zscore")
+        assert scaled.data != pytest.approx(raw.data)
+        assert scaled.metadata["value"] == pytest.approx(scaled.data)  # moves with value
+        for key in ("t", "sd"):
+            assert scaled.metadata[key] == pytest.approx(raw.metadata[key])
+
+    def test_invalid_mode_raises(self, wide_dir):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        with pytest.raises(ValueError, match="normalize_targets must be one of"):
+            Fingerprint(ntatlas_dir=wide_dir, lenses=["focal"], normalize_targets="standardize")
+
+    def test_recorded_in_provenance(self, wide_dir):
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        analysis = Fingerprint(ntatlas_dir=wide_dir, lenses=["focal"], normalize_targets="zscore")
+        assert analysis._get_parameters()["normalize_targets"] == "zscore"

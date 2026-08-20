@@ -223,7 +223,7 @@ def build_scaffold(
         "analysis": feature.analysis,
         "feature": feature.token,  # the measure
         "desc": feature.desc,
-        "atlas": feature.atlas,  # element space: atlas, or refmap set for ntf
+        "atlas": feature.atlas,  # element space: the atlas; None for voxel and ntf
         "kind": feature.kind,
         "tool": tool,
         "subjects": [s for s, _ in inputs],

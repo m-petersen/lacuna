@@ -955,16 +955,15 @@ def export_bids_derivatives(
                 # ParcelData -> TSV (goes to anat/ for BIDS compliance)
                 elif isinstance(value, ParcelDataType) and export_parcel_data:
                     if _namespace == "Fingerprint":
-                        # Fingerprint (ntf) results: refmap-<set>_lens-<lens>
-                        # entities and a dedicated 'fingerprint' suffix instead
-                        # of atlas/parcelstats. Dispatched on the namespace
-                        # (the analysis class that produced the result), not
-                        # on duck-typed metadata keys, so a non-ntf ParcelData
-                        # can never be misrouted here. 'refmap' is sanitized
-                        # defensively with to_bids_label even though
-                        # 'lacuna prepare ntf' already rejects non-slug set
-                        # names -- entities must survive filename round-trips
-                        # regardless of how the set was built.
+                        # Fingerprint (ntf) results: a lens-<lens> entity and
+                        # a dedicated 'fingerprint' suffix instead of
+                        # atlas/parcelstats. Dispatched on the namespace (the
+                        # analysis class that produced the result), not on
+                        # duck-typed metadata keys, so a non-ntf ParcelData can
+                        # never be misrouted here. The reference-map set is not
+                        # in the filename: ntf runs against one set at a time,
+                        # so the entity would be constant noise. It stays in
+                        # the JSON sidecar's metadata.
                         ntf_metadata = value.metadata or {}
                         lens = ntf_metadata.get("lens")
                         # The functional lens records its method (e.g.
@@ -980,7 +979,6 @@ def export_bids_derivatives(
                         )
                         bf = BidsFilename(
                             method=METHOD_ABBREVIATIONS.get(_namespace, "ntf"),
-                            refmap=to_bids_label(str(ntf_metadata.get("set", ""))),
                             lens=lens,
                             desc=desc,
                             suffix="fingerprint",
@@ -1426,7 +1424,10 @@ def aggregate_parcelstats(
             parcelstats_files.append(f)
 
     if not parcelstats_files:
-        raise BidsError(f"No parcelstats files found matching {patterns!r} in {derivatives_dir}")
+        raise BidsError(
+            f"No element tables (*_parcelstats.tsv / *_fingerprint.tsv) found "
+            f"matching {patterns!r} in {derivatives_dir}"
+        )
 
     # Apply filters if specified
     if label_filter:
@@ -1436,7 +1437,7 @@ def aggregate_parcelstats(
             if f"label-{label_filter}" in f.name or f"_label-{label_filter}_" in f.name
         ]
         if not parcelstats_files:
-            raise BidsError(f"No parcelstats files found with label '{label_filter}'")
+            raise BidsError(f"No element tables found with label '{label_filter}'")
 
     if analysis_filter:
         # Two sets of keywords per analysis:
@@ -1489,7 +1490,7 @@ def aggregate_parcelstats(
 
         parcelstats_files = [f for f in parcelstats_files if _matches_analysis(f)]
         if not parcelstats_files:
-            raise BidsError(f"No parcelstats files found for analysis '{analysis_filter}'")
+            raise BidsError(f"No element tables found for analysis '{analysis_filter}'")
 
     # Group files by output type (only sub- is stripped; ses-/label- are preserved)
     # Example: sub-CAS001_ses-01_label-acuteinfarct_atlas-schaefer2018_..._parcelstats.tsv

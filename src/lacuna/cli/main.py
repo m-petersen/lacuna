@@ -172,6 +172,8 @@ class RunConfig:
                 analysis_options["functional_score"] = args.functional_score
             if getattr(args, "spatial_score", None) is not None:
                 analysis_options["spatial_score"] = args.spatial_score
+            if getattr(args, "normalize_targets", None) is not None:
+                analysis_options["normalize_targets"] = args.normalize_targets
 
         return cls(
             bids_dir=args.bids_dir,
@@ -442,6 +444,8 @@ def _handle_collect_command(args: Namespace) -> int:
             output_dir=output_dir,
             pattern=glob_patterns,
             overwrite=overwrite,
+            analysis_filter=getattr(args, "analysis", None),
+            label_filter=getattr(args, "label", None),
         )
 
         if not created_files:
@@ -450,7 +454,7 @@ def _handle_collect_command(args: Namespace) -> int:
                     "No new files created (all outputs already exist). Use --overwrite to replace."
                 )
             else:
-                logger.warning("No parcelstats files found to aggregate")
+                logger.warning("No element tables found to aggregate")
             return EXIT_SUCCESS
 
         logger.info(f"Created {len(created_files)} group-level TSV file(s):")

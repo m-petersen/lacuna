@@ -45,9 +45,17 @@ class TestDiscoverFeatures:
         assert features[("fnm", "tmap", None)].tool == "mrclusterstats"
         assert features[("fd", "testatlas", "testatlas")].tool == "vectorstats"
 
-    def test_qualifier_flag(self, synth_derivatives):
-        for f in discover_features(synth_derivatives):
-            assert f.qualifier_flag == "--atlas"
+    def test_ntf_features_have_no_element_space(self, tmp_path):
+        import pandas as pd
+
+        for sub in ("sub-01", "sub-02"):
+            path = tmp_path / sub / "anat" / f"{sub}_method-ntf_lens-focal_fingerprint.tsv"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]}).to_csv(
+                path, sep="\t", index=False
+            )
+        feature = next(f for f in discover_features(tmp_path) if f.analysis == "ntf")
+        assert (feature.token, feature.atlas, feature.kind) == ("focal", None, "parcel")
 
     def test_mask_files_ignored(self, synth_derivatives):
         # mask.nii.gz files have no method- entity and must not appear
@@ -89,7 +97,7 @@ class TestFormatOverview:
             "analysis",
             "measure",
             "variant",
-            "atlas/set",
+            "atlas",
             "kind",
             "subjects",
         ]
@@ -107,7 +115,7 @@ class TestFormatOverview:
                     root
                     / sub
                     / "anat"
-                    / f"{sub}_method-ntf_refmap-nt_lens-functional_desc-{desc}_fingerprint.tsv"
+                    / f"{sub}_method-ntf_lens-functional_desc-{desc}_fingerprint.tsv"
                 )
                 path.parent.mkdir(parents=True, exist_ok=True)
                 pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]}).to_csv(

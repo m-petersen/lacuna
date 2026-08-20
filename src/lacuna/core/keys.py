@@ -314,16 +314,15 @@ BIDS_DESC_OVERRIDE: dict[str, str] = {
 class BidsFilename:
     """Structured representation of a BIDS-compliant filename.
 
-    Entity ordering: method > space > atlas > refmap > lens > desc > suffix.
-    None fields are omitted from the string representation. ``refmap``/
-    ``lens`` are used by the Fingerprint (``ntf``) analysis to disambiguate
-    reference-map set and lens instead of the ``atlas``/``desc`` entities.
+    Entity ordering: method > space > atlas > lens > desc > suffix.
+    None fields are omitted from the string representation. ``lens`` is
+    used by the Fingerprint (``ntf``) analysis to name the lens instead of
+    the ``atlas`` entity.
     """
 
     method: str | None = None
     space: str | None = None
     atlas: str | None = None
-    refmap: str | None = None
     lens: str | None = None
     desc: str | None = None
     suffix: str | None = None
@@ -336,8 +335,6 @@ class BidsFilename:
             parts.append(f"space-{self.space}")
         if self.atlas:
             parts.append(f"atlas-{self.atlas}")
-        if self.refmap:
-            parts.append(f"refmap-{self.refmap}")
         if self.lens:
             parts.append(f"lens-{self.lens}")
         if self.desc:

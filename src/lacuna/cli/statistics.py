@@ -58,22 +58,15 @@ def _run(args: argparse.Namespace) -> int:
         print("Error: --design and --contrasts are required.", file=sys.stderr)
         return 1
 
-    # the element space is selected by a different flag per analysis:
-    # --refmap names an ntf reference-map set, --atlas an atlas. Each is
-    # meaningless for the other, so using the wrong one is an error rather
-    # than a silently ignored argument.
+    # --atlas names the element space of a parcel feature. ntf has none
+    # (one run covers one reference-map set), so pairing it with --atlas
+    # is an error rather than a silently ignored argument.
     is_ntf = args.analysis == "ntf"
-    if args.refmap is not None and not is_ntf:
-        print(
-            f"Error: --refmap applies to ntf (fingerprint) features only, "
-            f"not '{args.analysis}'; name an atlas with --atlas instead.",
-            file=sys.stderr,
-        )
-        return 1
     if args.atlas is not None and is_ntf:
         print(
-            "Error: --atlas does not apply to ntf features; select the "
-            "reference-map set with --refmap instead.",
+            "Error: --atlas does not apply to ntf features; a fingerprint's "
+            "elements are the reference-map targets of the set it was run "
+            "against.",
             file=sys.stderr,
         )
         return 1
@@ -84,8 +77,7 @@ def _run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    qualifier_flag = "--refmap" if is_ntf else "--atlas"
-    qualifier = args.refmap if is_ntf else args.atlas
+    qualifier = args.atlas
 
     matches = [f for f in features if f.analysis == args.analysis and f.token == args.feature]
     if args.score is not None:
@@ -107,7 +99,7 @@ def _run(args: argparse.Namespace) -> int:
     if qualifier is not None:
         if matches and all(f.kind == "voxel" for f in matches):
             print(
-                f"Error: {qualifier_flag} applies to parcel features "
+                f"Error: --atlas applies to parcel features "
                 f"only; '{args.analysis} {args.feature}' is a "
                 f"voxel feature.",
                 file=sys.stderr,
@@ -118,7 +110,7 @@ def _run(args: argparse.Namespace) -> int:
         print(
             f"Error: no feature '{args.feature}' found for analysis "
             f"'{args.analysis}' in {args.derivatives_dir}"
-            + (f" with {qualifier_flag} '{qualifier}'" if qualifier else ""),
+            + (f" with --atlas '{qualifier}'" if qualifier else ""),
             file=sys.stderr,
         )
         print(format_overview(features, args.derivatives_dir))
@@ -139,9 +131,8 @@ def _run(args: argparse.Namespace) -> int:
         available = ", ".join(sorted(f.atlas or "-" for f in matches))
         print(
             f"Error: measure '{args.feature}' is ambiguous for analysis "
-            f"'{args.analysis}' — it exists for several "
-            f"{'reference-map sets' if is_ntf else 'atlases'}; "
-            f"select one with {qualifier_flag} ({available})",
+            f"'{args.analysis}' — it exists for several atlases; "
+            f"select one with --atlas ({available})",
             file=sys.stderr,
         )
         return 1

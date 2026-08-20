@@ -174,7 +174,7 @@ class TestAggregateParcelstats:
         empty_dir = tmp_path / "empty"
         empty_dir.mkdir()
 
-        with pytest.raises(BidsError, match="No parcelstats files found"):
+        with pytest.raises(BidsError, match="No element tables"):
             aggregate_parcelstats(empty_dir)
 
     def test_aggregate_parcelstats_nonexistent_dir_raises(self, tmp_path):
@@ -469,5 +469,5 @@ class TestAggregateAnalysisFilter:
 
     def test_filter_no_match_raises(self, mixed_derivatives):
         """An analysis filter with no matches raises BidsError."""
-        with pytest.raises(BidsError, match="No parcelstats files found"):
+        with pytest.raises(BidsError, match="No element tables"):
             aggregate_parcelstats(mixed_derivatives, analysis_filter="nonexistent", progress=False)

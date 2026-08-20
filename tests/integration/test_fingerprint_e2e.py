@@ -272,7 +272,7 @@ def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:
         output_dir
         / sub
         / "anat"
-        / f"{sub}_label-lesion_method-ntf_refmap-{REFSET_NAME}_lens-{lens}{suffix}_fingerprint.tsv"
+        / f"{sub}_label-lesion_method-ntf_lens-{lens}{suffix}_fingerprint.tsv"
     )
 
 
@@ -343,7 +343,6 @@ class TestStatisticsAndReport:
         assert result == 0
         captured = capsys.readouterr()
         assert "ntf" in captured.out
-        assert REFSET_NAME in captured.out
         for lens in ("focal", "structural", "functional"):
             assert lens in captured.out
 
@@ -353,8 +352,8 @@ class TestStatisticsAndReport:
         html = (ntf_pipeline["output_dir"] / "reports" / "sub-01_report.html").read_text()
         # one <h2> group per lens variant instead of an 'ntf' umbrella
         assert "<h2>ntf</h2>" not in html
-        assert f"<h2>{REFSET_NAME} — focal</h2>" in html
-        assert f"<h2>{REFSET_NAME} — functional</h2>" in html
+        assert "<h2>focal</h2>" in html
+        assert "<h2>functional</h2>" in html
         # --structural-score both: one group per aggregate, desc-qualified
-        assert f"<h2>{REFSET_NAME} — structural (mean)</h2>" in html
-        assert f"<h2>{REFSET_NAME} — structural (share)</h2>" in html
+        assert "<h2>structural (mean)</h2>" in html
+        assert "<h2>structural (share)</h2>" in html

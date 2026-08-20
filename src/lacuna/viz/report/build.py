@@ -992,17 +992,18 @@ def _ntf_overlap_sections(
     reports_dir: Path,
     bundle: bool,
 ) -> list[dict]:
-    """One lens-overlap radar per reference-map set with >= 2 lenses.
+    """One lens-overlap radar for a subject with >= 2 lenses.
 
     Appended after the per-lens ntf sections: every lens's fingerprint
     z-scored within the subject and overlaid on one radar (same NT-system
     axis ordering as the per-lens radars; lens color replaces the
-    per-target system markers).
+    per-target system markers). One ntf run covers one reference-map set,
+    so there is exactly one overlap per subject.
     """
     from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
 
     variants = _ntf_desc_variants(parcel_features)
-    by_set: dict[str, dict[str, dict]] = {}
+    values_by_lens: dict[str, dict] = {}
     for feature in parcel_features:
         if subject_name not in feature.files:
             continue
@@ -1021,38 +1022,27 @@ def _ntf_overlap_sections(
             _load_parcel_data,
             path,
             f"ntf-overlap-{_feature_id(feature)}",
-            feature.atlas or feature.token,
+            feature.token,
         )
         if load_result["ok"]:
-            by_set.setdefault(feature.atlas or "set", {})[label] = load_result["value"].data
+            values_by_lens[label] = load_result["value"].data
 
-    sections: list[dict] = []
-    for set_name, values_by_lens in sorted(by_set.items()):
-        if len(values_by_lens) < 2:
-            continue
-        slot = f"{subject_name}: ntf {set_name} overlap radar"
-        out_path = image_root / subject_name / f"ntf_{set_name}_overlap_radar.png"
-        result = _safe_render(
-            warnings,
-            slot,
-            render_fingerprint_overlap_radar,
-            values_by_lens,
-            title=f"{set_name} — lens overlap",
-            output_path=out_path,
-        )
-        if not result["ok"]:
-            sections.append(
-                {"heading": f"{set_name} — lens overlap", "body_html": _error_card(result["error"])}
-            )
-            continue
-        fig = {"ok": True, "src": _to_src(result["value"], reports_dir, bundle)}
-        sections.append(
-            {
-                "heading": f"{set_name} — lens overlap",
-                "body_html": _img_html(fig, f"ntf / {set_name} lens overlap radar"),
-            }
-        )
-    return sections
+    if len(values_by_lens) < 2:
+        return []
+
+    heading = "lens overlap"
+    result = _safe_render(
+        warnings,
+        f"{subject_name}: ntf overlap radar",
+        render_fingerprint_overlap_radar,
+        values_by_lens,
+        title=heading,
+        output_path=image_root / subject_name / "ntf_overlap_radar.png",
+    )
+    if not result["ok"]:
+        return [{"heading": heading, "body_html": _error_card(result["error"])}]
+    fig = {"ok": True, "src": _to_src(result["value"], reports_dir, bundle)}
+    return [{"heading": heading, "body_html": _img_html(fig, "ntf lens overlap radar")}]
 
 
 def _existing_subject_pages(reports_dir: Path) -> list[tuple[str, str]]:

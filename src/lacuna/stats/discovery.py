@@ -2,12 +2,12 @@
 
 A *feature* is a group-comparable output present across subjects. Every
 feature is identified by a **measure** — the quantity being tested — and,
-for parcel data, an **element space** — the atlas (or reference-map set)
-whose elements the measure is defined on. The measure is the CLI's
-``<feature>`` token; the element space is a qualifier flag (``--atlas`` /
-``--refmap``) needed only when one measure exists in several element
-spaces. This mirrors voxel data, where the coordinate space defines the
-elements and the ``desc`` entity names the measure.
+for atlas-based parcel data, an **element space** — the atlas whose
+elements the measure is defined on. The measure is the CLI's
+``<feature>`` token; the element space is ``--atlas``, needed only when
+one measure exists on several atlases. This mirrors voxel data, where
+the coordinate space defines the elements and the ``desc`` entity names
+the measure.
 
 - voxel features: NIfTI maps with ``method-`` and ``desc-`` entities,
   analyzed with ``mrclusterstats``. Measure = ``desc`` (e.g. fnm
@@ -19,9 +19,9 @@ elements and the ``desc`` entity names the measure.
   used as the measure token as a fallback, so the feature stays
   addressable from the CLI (see ``discover_features``).
 - fingerprint (ntf) features: ``*_fingerprint.tsv`` files with
-  ``method-``, ``refmap-`` and ``lens-`` entities, also parcel-kind.
-  Measure = ``lens`` (e.g. ``focal``, ``functional``), element space =
-  the reference-map set (``refmap``).
+  ``method-`` and ``lens-`` entities, also parcel-kind. Measure =
+  ``lens`` (e.g. ``focal``, ``functional``); no element space — ntf runs
+  against one reference-map set at a time, so nothing needs naming.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ class FeatureInfo:
     token: str  # CLI <feature> token: the MEASURE (desc, or lens for ntf)
     kind: str  # "voxel" or "parcel"
     desc: str | None  # desc entity (lens for ntf); None if absent
-    atlas: str | None  # element space: atlas, or refmap set for ntf; None for voxel
+    atlas: str | None  # element space: the atlas; None for voxel and ntf
     files: SubjectFiles = field(default_factory=dict)
 
     @property
@@ -54,11 +54,6 @@ class FeatureInfo:
     @property
     def n_subjects(self) -> int:
         return len(self.files)
-
-    @property
-    def qualifier_flag(self) -> str:
-        """CLI flag that selects this feature's element space."""
-        return "--refmap" if self.analysis == "ntf" else "--atlas"
 
 
 def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
@@ -76,9 +71,8 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
       instead (the element space still holds the atlas). Such a feature
       is addressed as ``lacuna statistics <dir> <analysis> <atlas>`` —
       the same string as before this file gained a ``desc`` entity.
-    - ``*_fingerprint.tsv`` with ``method-``, ``refmap-`` and ``lens-``
-      (ntf outputs) → parcel feature, measure = ``lens``, element space
-      = the ``refmap`` set.
+    - ``*_fingerprint.tsv`` with ``method-`` and ``lens-`` (ntf outputs)
+      → parcel feature, measure = ``lens``, no element space.
 
     Files without the required entities (e.g. lesion masks) are ignored.
     """
@@ -103,24 +97,23 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
             # carries the atlas, so it stays unique per element space.
             key = (method, desc or atlas, desc, "parcel", atlas)
         elif name.endswith("_fingerprint.tsv"):
-            # Fingerprint (ntf) outputs: refmap-<set>_lens-<lens> entities
-            # instead of atlas/desc. The lens is the measure (the CLI
-            # token); the reference-map set is the element space, i.e.
-            # what --refmap selects (the ntf analogue of --atlas).
+            # Fingerprint (ntf) outputs: a lens-<lens> entity instead of
+            # atlas/desc. The lens is the measure (the CLI token); there
+            # is no element space, since one ntf run covers one
+            # reference-map set.
             entities = _parse_bids_filename(name)
-            method, refmap, lens, sub = (
+            method, lens, sub = (
                 entities.get("method"),
-                entities.get("refmap"),
                 entities.get("lens"),
                 entities.get("sub"),
             )
-            if not (method and refmap and lens and sub):
+            if not (method and lens and sub):
                 continue
             # The desc entity (the lens's method/aggregate, e.g. the
             # structural mean/share files) keeps variants of one lens
             # apart; collapsing them would leave subjects with several
             # candidate files per feature.
-            key = (method, lens, entities.get("desc"), "parcel", refmap)
+            key = (method, lens, entities.get("desc"), "parcel", None)
         elif name.endswith(".nii.gz"):
             entities = _parse_bids_filename(name)
             method, desc, sub = entities.get("method"), entities.get("desc"), entities.get("sub")
@@ -147,13 +140,13 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
             f"No statistics-ready features found in {derivatives_dir}.\n"
             "Expected lacuna outputs like '*_method-fnm_desc-tmap_*.nii.gz', "
             "'*_method-fd_*parcelstats.tsv', or "
-            "'*_method-ntf_refmap-*_lens-*_fingerprint.tsv' under sub-*/ directories."
+            "'*_method-ntf_lens-*_fingerprint.tsv' under sub-*/ directories."
         )
 
     # The variant column carries the desc entity when it names something the
     # measure does not (ntf --score variants of one lens); a desc that IS the
     # measure (fd damagepct, fnm tmap) would just repeat the column.
-    header = ["analysis", "measure", "variant", "atlas/set", "kind", "subjects"]
+    header = ["analysis", "measure", "variant", "atlas", "kind", "subjects"]
     rows = [
         [
             f.analysis,
@@ -174,7 +167,7 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
     lines += [fmt(r) for r in rows]
     lines += [
         "",
-        "The <measure> column is the CLI feature token; the atlas/set and variant only",
+        "The <measure> column is the CLI feature token; the atlas and variant only",
         "have to be named when one measure exists in several. Ready-to-copy commands:",
         "",
     ]
@@ -189,9 +182,9 @@ def feature_command(
 ) -> str:
     """A copy-pasteable ``lacuna statistics`` command line for ``feature``.
 
-    The element-space flag (``--atlas``/``--refmap``) is included only when
-    ``features`` holds the same analysis+measure in more than one element
-    space, i.e. exactly when the CLI would refuse the command as ambiguous.
+    ``--atlas`` is included only when ``features`` holds the same
+    analysis+measure on more than one atlas, i.e. exactly when the CLI
+    would refuse the command as ambiguous.
     """
     parts = [
         "lacuna statistics",
@@ -204,7 +197,7 @@ def feature_command(
         f for f in features if f.analysis == feature.analysis and f.token == feature.token
     ]
     if len({f.atlas for f in same_token}) > 1 and feature.atlas:
-        parts += [feature.qualifier_flag, feature.atlas]
+        parts += ["--atlas", feature.atlas]
     # several desc variants of one lens (ntf --structural-score both) are
     # told apart by --score, not by the element-space flag
     if len({f.desc for f in same_token}) > 1 and feature.desc:

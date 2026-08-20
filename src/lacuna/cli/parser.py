@@ -817,6 +817,8 @@ def _build_ntf_parser(subparsers) -> None:
             "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt\n"
             "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt --lenses focal\n"
             "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \\\n"
+            "      --normalize-targets zscore\n"
+            "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \\\n"
             "      --lenses structural --struct-connectome-path /path/to/tractogram.tck"
         ),
         formatter_class=RawDescriptionHelpFormatter,
@@ -911,6 +913,21 @@ def _build_ntf_parser(subparsers) -> None:
         ),
     )
     g_ntf.add_argument(
+        "--normalize-targets",
+        choices=["none", "demean", "zscore"],
+        default="none",
+        help=(
+            "Normalize each subject's fingerprint ACROSS its targets, for every "
+            "lens. 'demean': subtract that subject's mean over targets. "
+            "'zscore': also divide by their standard deviation. Both drop the "
+            "overall magnitude of the fingerprint -- which mostly tracks lesion "
+            "size -- leaving its SHAPE: which targets stand out relative to the "
+            "subject's own profile. Default: none (raw scores). The mode is not "
+            "part of the filename, so write runs that differ only in it to "
+            "different --output-dir."
+        ),
+    )
+    g_ntf.add_argument(
         "--func-connectome-path",
         dest="func_connectome_path",
         type=Path,
@@ -944,14 +961,17 @@ def _build_collect_parser(subparsers) -> None:
     """
     collect_parser = subparsers.add_parser(
         "collect",
-        help="Aggregate parcelstats across subjects",
+        help="Aggregate per-subject element tables across subjects",
         description=(
-            "Aggregate subject-level parcelstats TSV files into group-level tables.\n\n"
-            "Scans a derivatives directory for *_parcelstats.tsv files and combines\n"
-            "them into group-level TSV files.\n\n"
+            "Aggregate subject-level element tables into group-level tables:\n"
+            "one row per subject, one column per element.\n\n"
+            "Scans a derivatives directory for *_parcelstats.tsv (atlas parcels)\n"
+            "and *_fingerprint.tsv (ntf reference-map targets) and combines each\n"
+            "output type into its own group-level TSV.\n\n"
             "Examples:\n"
             "  lacuna collect /output\n"
-            "  lacuna collect /output --pattern '*roidisconnection*'\n"
+            "  lacuna collect /output --analysis ntf\n"
+            "  lacuna collect /output --pattern '*lens-focal*'\n"
             "  lacuna collect /output --output-dir /results --pattern '*acuteinfarct*'"
         ),
         formatter_class=RawDescriptionHelpFormatter,
@@ -967,10 +987,29 @@ def _build_collect_parser(subparsers) -> None:
     # Filtering options
     g_filter = collect_parser.add_argument_group("Filtering options")
     g_filter.add_argument(
+        "--analysis",
+        type=str,
+        metavar="ANALYSIS",
+        help=(
+            "Only aggregate one analysis's outputs (fd, fnm, snm, afnm, ntf). "
+            "Matched against the method entity in the filename"
+        ),
+    )
+    g_filter.add_argument(
+        "--label",
+        type=str,
+        metavar="LABEL",
+        help="Only aggregate files carrying this mask label (e.g. lesion, WMH)",
+    )
+    g_filter.add_argument(
         "--pattern",
         type=str,
         metavar="GLOB",
-        help="Glob pattern to filter parcelstats files (e.g., '*acuteinfarct*', '*lesion*')",
+        help=(
+            "Glob pattern to filter the files (e.g., '*acuteinfarct*', "
+            "'*lens-focal*'). Matched against both *_parcelstats.tsv and "
+            "*_fingerprint.tsv unless the pattern names one of them"
+        ),
     )
 
     # Output options
@@ -1649,9 +1688,9 @@ def _build_statistics_parser(subparsers) -> None:
             "not add one). The contrast file is a plain MRtrix numeric matrix.\n\n"
             "<feature> is the MEASURE to test: a desc entity for voxel maps and\n"
             "parcel tables (tmap, disconnectionpct, damagepct, ...) or a lens for\n"
-            "ntf (focal, functional, ...). For parcel data the atlas (--atlas) or\n"
-            "reference-map set (--refmap) says which elements the measure lives on,\n"
-            "and only has to be given when one measure exists in several of them.\n\n"
+            "ntf (focal, functional, ...). For fd/afnm parcel data the atlas\n"
+            "(--atlas) says which elements the measure lives on, and only has to\n"
+            "be given when one measure exists on several atlases.\n\n"
             "Run without <analysis> to list available features:\n"
             "  lacuna statistics /output\n\n"
             "Examples:\n"
@@ -1660,7 +1699,7 @@ def _build_statistics_parser(subparsers) -> None:
             "  lacuna statistics /output fd damagepct /stats \\\n"
             "      --atlas schaefer2018parcels400networks17 \\\n"
             "      --design design.tsv --contrasts contrasts.txt\n"
-            "  lacuna statistics /output ntf functional /stats --refmap nt \\\n"
+            "  lacuna statistics /output ntf functional /stats \\\n"
             "      --design design.tsv --contrasts contrasts.txt\n"
             "  lacuna statistics /output snm disconnectionpct /stats \\\n"
             "      --design design.tsv --contrasts contrasts.txt --prepare-only"
@@ -1727,15 +1766,6 @@ def _build_statistics_parser(subparsers) -> None:
         help=(
             "Atlas the measure is defined on (parcel features: fd, afnm). "
             "Only needed when the same measure exists for several atlases"
-        ),
-    )
-    g_model.add_argument(
-        "--refmap",
-        type=str,
-        metavar="SET",
-        help=(
-            "Reference-map set the measure is defined on (ntf features). "
-            "Only needed when the same lens exists for several sets"
         ),
     )
     g_model.add_argument(

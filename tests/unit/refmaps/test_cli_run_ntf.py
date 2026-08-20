@@ -463,7 +463,7 @@ class TestEndToEndExport:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_refmap-testset_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
         )
         assert expected.exists(), sorted(p.name for p in output_dir.rglob("*"))
 
@@ -477,6 +477,44 @@ class TestEndToEndExport:
         sidecar_data = json.loads(sidecar.read_text())
         assert sidecar_data["Metadata"]["set"] == "testset"
         assert sidecar_data["Metadata"]["lens"] == "focal"
+
+    @pytest.mark.fast
+    def test_normalize_targets_zscores_the_written_values(self, bids_root, refmaps_dir, tmp_path):
+        """--normalize-targets zscore rewrites 'value' as a per-subject
+        z-score across targets, and the sidecar says so."""
+        from lacuna.cli.main import main
+
+        output_dir = tmp_path / "output"
+        result = main(
+            [
+                "run",
+                "ntf",
+                str(bids_root),
+                str(output_dir),
+                "--ntatlas-dir",
+                str(refmaps_dir),
+                "--mask-space",
+                SPACE,
+                "--lenses",
+                "focal",
+                "--normalize-targets",
+                "zscore",
+            ]
+        )
+        assert result == 0
+
+        written = (
+            output_dir
+            / "sub-01"
+            / "anat"
+            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
+        )
+        values = pd.read_csv(written, sep="\t")["value"].to_numpy()
+        assert values.mean() == pytest.approx(0.0, abs=1e-12)
+        assert values.std(ddof=1) == pytest.approx(1.0)
+
+        sidecar = json.loads(written.with_suffix(".json").read_text())
+        assert sidecar["Metadata"]["normalize_targets"] == "zscore"
 
     @pytest.mark.fast
     def test_lenses_focal_restricts_to_focal_output(self, bids_root, refmaps_dir, tmp_path):
@@ -556,7 +594,7 @@ class TestFunctionalExtraColumns:
             result,
             tmp_path,
             subject_id="sub-01",
-            desc="method-ntf_refmap-testset_lens-functional_desc-spatialmean_fingerprint",
+            desc="method-ntf_lens-functional_desc-spatialmean_fingerprint",
         )
         assert "desc-spatialmean" in tsv_path.name
         df = pd.read_csv(tsv_path, sep="\t")
@@ -588,7 +626,7 @@ class TestFunctionalExtraColumns:
             result,
             tmp_path,
             subject_id="sub-01",
-            desc="method-ntf_refmap-testset_lens-functional_desc-temporal_fingerprint",
+            desc="method-ntf_lens-functional_desc-temporal_fingerprint",
         )
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df.columns) == ["element", "value", "t", "sd"]
@@ -625,7 +663,7 @@ class TestFunctionalExtraColumns:
             result,
             tmp_path,
             subject_id="sub-01",
-            desc="method-ntf_refmap-testset_lens-structural_fingerprint",
+            desc="method-ntf_lens-structural_fingerprint",
         )
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df.columns) == ["element", "value", "mean", "share"]
@@ -710,14 +748,14 @@ class TestExportDispatchAndSanitization:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_refmap-mypetmaps_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
         )
         assert expected.exists(), sorted(p.name for p in (output_dir / "sub-01" / "anat").iterdir())
-        # No unsanitized/truncated variant should appear anywhere.
-        leftover = list((output_dir / "sub-01" / "anat").glob("*my_pet_maps*"))
-        assert not leftover
-        leftover_truncated = list((output_dir / "sub-01" / "anat").glob("*refmap-my_*"))
-        assert not leftover_truncated
+        # The set name is not a filename entity, so an unsafe one cannot leak
+        # into the name in any form.
+        anat = output_dir / "sub-01" / "anat"
+        assert not list(anat.glob("*my_pet_maps*"))
+        assert not list(anat.glob("*refmap-*"))
 
     def test_non_fingerprint_namespace_not_misrouted_even_with_set_and_lens_keys(self, tmp_path):
         """A ParcelData from a different analysis that happens to carry 'set'

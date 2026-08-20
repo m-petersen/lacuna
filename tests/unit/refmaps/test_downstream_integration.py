@@ -2,10 +2,10 @@
 to recognize Fingerprint (ntf) outputs.
 
 Fingerprint (Task 7) exports ``*_fingerprint.tsv`` files instead of the
-usual ``*_parcelstats.tsv``, keyed by ``refmap``/``lens`` entities instead
-of ``atlas``/``desc``:
+usual ``*_parcelstats.tsv``, keyed by a ``lens`` entity instead of
+``atlas``/``desc``:
 
-    sub-XX[_ses-YY]_label-<label>_method-ntf_refmap-<set>_lens-<lens>
+    sub-XX[_ses-YY]_label-<label>_method-ntf_lens-<lens>
         [_desc-<method>]_fingerprint.tsv
 
 This file exercises every downstream consumer of lacuna outputs against
@@ -16,8 +16,6 @@ sections), ``lacuna check ntf`` (completeness), and ``lacuna collect``
 """
 
 from __future__ import annotations
-
-from dataclasses import replace
 
 import nibabel as nib
 import numpy as np
@@ -54,17 +52,16 @@ def write_mask(path, seed=0, shape=(5, 5, 5)):
 
 @pytest.fixture
 def ntf_derivatives(tmp_path):
-    """2 subjects with ntf fingerprint outputs: one refmap set, two lenses."""
+    """2 subjects with ntf fingerprint outputs: two lenses."""
     root = tmp_path / "derivatives"
     for i, sub in enumerate(["sub-01", "sub-02"]):
         anat = root / sub / "anat"
         write_fingerprint(
-            anat / f"{sub}_label-lesion_method-ntf_refmap-gsp1000_lens-focal_fingerprint.tsv",
+            anat / f"{sub}_label-lesion_method-ntf_lens-focal_fingerprint.tsv",
             seed=i,
         )
         write_fingerprint(
-            anat
-            / f"{sub}_label-lesion_method-ntf_refmap-gsp1000_lens-functional_desc-temporal_fingerprint.tsv",
+            anat / f"{sub}_label-lesion_method-ntf_lens-functional_desc-temporal_fingerprint.tsv",
             seed=10 + i,
             extra_cols={
                 "t": [1.0, -2.0, 0.5],
@@ -82,13 +79,12 @@ def ntf_both_scores_derivatives(tmp_path):
     root = tmp_path / "derivatives"
     anat = root / "sub-01" / "anat"
     write_fingerprint(
-        anat / "sub-01_label-lesion_method-ntf_refmap-nt_lens-focal_fingerprint.tsv",
+        anat / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv",
         seed=0,
     )
     for i, score in enumerate(["mean", "share"]):
         write_fingerprint(
-            anat
-            / f"sub-01_label-lesion_method-ntf_refmap-nt_lens-structural_desc-{score}_fingerprint.tsv",
+            anat / f"sub-01_label-lesion_method-ntf_lens-structural_desc-{score}_fingerprint.tsv",
             seed=1 + i,
             extra_cols={"mean": [0.1, 0.2, 0.3], "share": [0.4, 0.5, 0.6]},
         )
@@ -103,15 +99,13 @@ class TestStatisticsDiscovery:
 
         features = discover_features(ntf_derivatives)
         ntf_features = [f for f in features if f.analysis == "ntf"]
-        # the LENS is the measure (the CLI token); the reference-map set is
-        # the element space, selected with --refmap
+        # the LENS is the measure (the CLI token); ntf has no element space
         assert {f.token for f in ntf_features} == {"focal", "functional"}
         # desc carries the REAL desc entity (the lens's method/aggregate),
         # not a copy of the lens
         assert {f.desc for f in ntf_features} == {None, "temporal"}
         for f in ntf_features:
-            assert f.atlas == "gsp1000"
-            assert f.qualifier_flag == "--refmap"
+            assert f.atlas is None
             assert f.kind == "parcel"
             assert f.tool == "vectorstats"
             assert f.n_subjects == 2
@@ -137,19 +131,23 @@ class TestStatisticsDiscovery:
         share = next(f for f in features if f.token == "structural" and f.desc == "share")
         cmd = feature_command(share, ntf_both_scores_derivatives, features)
         assert "--score share" in cmd
-        # same set on both, so --refmap is NOT the right disambiguator
-        assert "--refmap" not in cmd
+        # the aggregates differ by desc, not by an element space
+        assert "--atlas" not in cmd
 
-    def test_ntf_command_uses_refmap_flag_when_ambiguous(self, ntf_derivatives, tmp_path):
+    def test_ntf_command_needs_no_element_space_flag(self, ntf_derivatives, tmp_path):
         from lacuna.stats.discovery import discover_features, feature_command
 
         features = discover_features(ntf_derivatives)
         functional = next(f for f in features if f.token == "functional")
-        # only one set here, so no qualifier is needed
-        assert "--refmap" not in feature_command(functional, ntf_derivatives, features)
-        # with a second set the same lens becomes ambiguous
-        other = replace(functional, atlas="hcp")
-        assert "--refmap hcp" in feature_command(other, ntf_derivatives, [*features, other])
+        cmd = feature_command(functional, ntf_derivatives, features)
+        assert "--atlas" not in cmd and "--refmap" not in cmd
+        assert cmd.split()[:5] == [
+            "lacuna",
+            "statistics",
+            str(ntf_derivatives),
+            "ntf",
+            "functional",
+        ]
 
     def test_overview_lists_ntf_features(self, ntf_derivatives):
         from lacuna.stats.discovery import discover_features, format_overview
@@ -157,7 +155,7 @@ class TestStatisticsDiscovery:
         features = discover_features(ntf_derivatives)
         overview = format_overview(features, ntf_derivatives)
         assert "ntf" in overview
-        assert "gsp1000" in overview
+        assert "focal" in overview and "functional" in overview
 
     def test_statistics_cli_overview_lists_ntf(self, ntf_derivatives, capsys):
         from lacuna.cli import main
@@ -165,7 +163,7 @@ class TestStatisticsDiscovery:
         result = main(["statistics", str(ntf_derivatives)])
         assert result == 0
         captured = capsys.readouterr()
-        assert "gsp1000" in captured.out
+        assert "focal" in captured.out and "functional" in captured.out
         assert "ntf" in captured.out
 
     def test_ignores_fingerprint_files_missing_required_entities(self, tmp_path):
@@ -194,7 +192,7 @@ class TestReportBuild:
             ntf_derivatives
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_refmap-gsp1000_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
         )
         df = pd.read_csv(stale, sep="\t").rename(columns={"element": "region"})
         df.to_csv(stale, sep="\t", index=False)
@@ -353,9 +351,9 @@ class TestReportBuild:
         build_reports(ntf_derivatives)
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
         assert "<h2>ntf</h2>" not in html
-        assert "<h2>gsp1000 — focal</h2>" in html
-        assert "<h2>gsp1000 — functional</h2>" in html
-        assert "<h2>gsp1000 — lens overlap</h2>" in html
+        assert "<h2>focal</h2>" in html
+        assert "<h2>functional</h2>" in html
+        assert "<h2>lens overlap</h2>" in html
 
     def test_ntf_table_is_folded_like_roi_tables(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
@@ -363,8 +361,8 @@ class TestReportBuild:
         build_reports(ntf_derivatives)
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
         assert '<details class="roi-fold">' in html
-        assert "<summary>gsp1000 — focal — 3 elements</summary>" in html
-        assert "<summary>gsp1000 — functional — 3 elements</summary>" in html
+        assert "<summary>focal — 3 elements</summary>" in html
+        assert "<summary>functional — 3 elements</summary>" in html
         assert 'class="parcel-table-wrap"' in html
 
     def test_ntf_table_ranks_by_signed_value(self, tmp_path):
@@ -375,7 +373,7 @@ class TestReportBuild:
 
         root = tmp_path / "derivatives"
         write_fingerprint(
-            root / "sub-01" / "anat" / "sub-01_label-lesion_method-ntf_refmap-gsp1000"
+            root / "sub-01" / "anat" / "sub-01_label-lesion_method-ntf"
             "_lens-focal_fingerprint.tsv",
             regions=["small_pos", "big_neg"],
             values=[0.1, -0.9],
@@ -392,9 +390,9 @@ class TestReportBuild:
 
         build_reports(ntf_both_scores_derivatives)
         html = (ntf_both_scores_derivatives / "reports" / "sub-01_report.html").read_text()
-        assert "nt — structural (mean)" in html
-        assert "nt — structural (share)" in html
-        assert "nt — focal" in html
+        assert "structural (mean)" in html
+        assert "structural (share)" in html
+        assert "focal" in html
         assert "focal (" not in html  # no bogus qualifier on single variants
         # one radar per aggregate, at non-colliding paths
         radars = sorted(
@@ -527,7 +525,7 @@ class TestCheckNtf:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_refmap-gsp1000_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
         )
 
         result = main(["check", "ntf", str(bids_dir), str(output_dir), "--quiet"])
@@ -547,7 +545,7 @@ class TestCheckNtf:
                 output_dir
                 / sub
                 / "anat"
-                / f"{sub}_label-lesion_method-ntf_refmap-gsp1000_lens-focal_fingerprint.tsv"
+                / f"{sub}_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
             )
 
         result = main(["check", "ntf", str(bids_dir), str(output_dir), "--quiet"])
@@ -561,8 +559,7 @@ class TestCollect:
         from lacuna.io.bids import aggregate_parcelstats
 
         result = aggregate_parcelstats(ntf_derivatives, progress=False)
-        # two output types: refmap-gsp1000_lens-focal and
-        # refmap-gsp1000_lens-functional_desc-temporal
+        # two output types: lens-focal and lens-functional_desc-temporal
         ntf_keys = [k for k in result if "method-ntf" in k]
         assert len(ntf_keys) == 2
         for key in ntf_keys:
@@ -584,9 +581,7 @@ class TestCollect:
         derivatives_dir = tmp_path / "lacuna"
         for sub in ["sub-01", "sub-02"]:
             anat = derivatives_dir / sub / "anat"
-            write_fingerprint(
-                anat / f"{sub}_label-lesion_method-ntf_refmap-gsp1000_lens-focal_fingerprint.tsv"
-            )
+            write_fingerprint(anat / f"{sub}_label-lesion_method-ntf_lens-focal_fingerprint.tsv")
             pd.DataFrame({"element": ["A"], "value": [0.5]}).to_csv(
                 anat / f"{sub}_label-lesion_method-fd_atlas-jhu_parcelstats.tsv",
                 sep="\t",

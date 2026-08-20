@@ -3,6 +3,7 @@
 import json
 
 import pandas as pd
+import pytest
 
 from lacuna.cli.main import main
 
@@ -101,26 +102,26 @@ class TestArgumentValidation:
         )
         assert exit_code == 1
 
-    def test_refmap_rejected_for_non_ntf(
-        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, capsys
+    def test_refmap_flag_no_longer_exists(
+        self, synth_derivatives, design_tsv, contrasts_txt, tmp_path
     ):
-        exit_code = main(
-            [
-                "statistics",
-                str(synth_derivatives),
-                "fd",
-                "testatlas",
-                str(tmp_path / "out"),
-                "--design",
-                str(design_tsv),
-                "--contrasts",
-                str(contrasts_txt),
-                "--refmap",
-                "gsp1000",
-            ]
-        )
-        assert exit_code == 1
-        assert "--refmap" in capsys.readouterr().err
+        # ntf runs against one reference-map set, so there is nothing to select
+        with pytest.raises(SystemExit):
+            main(
+                [
+                    "statistics",
+                    str(synth_derivatives),
+                    "ntf",
+                    "focal",
+                    str(tmp_path / "out"),
+                    "--design",
+                    str(design_tsv),
+                    "--contrasts",
+                    str(contrasts_txt),
+                    "--refmap",
+                    "gsp1000",
+                ]
+            )
 
     def test_atlas_rejected_for_voxel_feature(
         self, synth_derivatives, design_tsv, contrasts_txt, tmp_path, capsys

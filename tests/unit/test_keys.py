@@ -212,7 +212,7 @@ class TestBidsFilenameStr:
     """Tests for BidsFilename.__str__() entity ordering and omission."""
 
     def test_entity_ordering(self):
-        """Entities are ordered: method > space > atlas > refmap > lens > desc > suffix."""
+        """Entities are ordered: method > space > atlas > lens > desc > suffix."""
         bf = BidsFilename(
             method="snm",
             space="MNI152NLin6Asym",
@@ -227,17 +227,17 @@ class TestBidsFilenameStr:
             "_desc-disconnectionpct_connmatrix"
         )
 
-    def test_entity_ordering_refmap_and_lens(self):
-        """refmap/lens sit between atlas and desc (ntf's Fingerprint export)."""
+    def test_entity_ordering_lens(self):
+        """lens sits between atlas and desc (ntf's Fingerprint export); the
+        reference-map set is not a filename entity."""
         bf = BidsFilename(
             method="ntf",
-            refmap="nt",
             lens="functional",
             desc="temporal",
             suffix="fingerprint",
         )
         result = str(bf)
-        assert result == "method-ntf_refmap-nt_lens-functional_desc-temporal_fingerprint"
+        assert result == "method-ntf_lens-functional_desc-temporal_fingerprint"
 
     def test_omit_none_fields(self):
         """None fields are omitted from output."""
