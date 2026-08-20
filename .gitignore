@@ -117,6 +117,8 @@ methods_plots/
 
 # Superpowers
 superpowers/
+docs/superpowers/
+
 # Agent worktrees (Claude Code isolation)
 .worktrees/
 
