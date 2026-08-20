@@ -51,6 +51,10 @@ class ReferenceMapSet:
     resolution: float
     domain: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    #: Optional non-negative density profile per target, for sets whose
+    #: normalization has no per-target affine inverse (see density_values,
+    #: added in the next task).
+    density_maps: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.maps:
@@ -89,6 +93,46 @@ class ReferenceMapSet:
         if target not in self.maps:
             raise KeyError(target)
         return self.maps[target]
+
+    def pattern_map(self, target: str):
+        """The target's SPATIAL PATTERN: the stored, normalized map.
+
+        This is what the focal and functional lenses read. Values may be
+        negative; magnitudes are only comparable within a target.
+        """
+        return self.get_map(target)
+
+    def normalization_params(self) -> dict[str, tuple[float, float]]:
+        """Per-target ``(mean, sd)`` this set's normalization applied.
+
+        A set that was never normalized holds raw values already, so the
+        identity transform is correct for it.
+
+        Raises
+        ------
+        RefmapError
+            If the set was normalized but does not record the parameters --
+            there is no way to recover raw values, and silently treating
+            z-scores as raw densities would corrupt any non-affine endpoint
+            combination rule.
+        """
+        from lacuna.refmaps.errors import RefmapError
+
+        params = self.metadata.get("normalize_params")
+        if isinstance(params, dict) and set(params) >= set(self.targets):
+            return {t: (float(params[t]["mean"]), float(params[t]["sd"])) for t in self.targets}
+
+        normalize = self.metadata.get("normalize")
+        if normalize in (None, "none"):
+            return dict.fromkeys(self.targets, (0.0, 1.0))
+
+        raise RefmapError(
+            f"Reference set '{self.name}' was normalized (normalize={normalize!r}) "
+            "but its provenance does not record the per-target normalization "
+            "parameters, so raw values cannot be recovered. Rebuild the set "
+            "(lacuna fetch ntatlas --output-dir <dir> --force for the bundled "
+            "collection, or re-save a custom one via the Python API)."
+        )
 
     def to_matrix(self, mask: np.ndarray) -> np.ndarray:
         """Extract masked voxels for all targets into a 2-D matrix.
