@@ -210,7 +210,7 @@ def build_scaffold(
     if feature.kind == "voxel" and mask_path is None:
         raise StatisticsError("A brain mask is required for voxel-level statistics")
     if feature.kind == "parcel" and threshold is not None:
-        raise StatisticsError("--threshold applies to mrclusterstats (voxel features) only")
+        raise StatisticsError("--threshold applies to voxel features only")
 
     options = {
         "nshuffles": nshuffles,
@@ -347,7 +347,7 @@ def _write_vector_data(inputs: Inputs, output_dir: Path) -> list[str]:
         elif elements != ref_elements:
             raise StatisticsError(
                 f"Element names/order in {tsv_path.name} ({subject}) differ from "
-                f"{ref_subject}. vectorstats requires identical elements across "
+                f"{ref_subject}. Group statistics require identical elements across "
                 f"subjects."
             )
         try:

@@ -108,7 +108,7 @@ def _run(args: argparse.Namespace) -> int:
         if matches and all(f.kind == "voxel" for f in matches):
             print(
                 f"Error: {qualifier_flag} applies to parcel features "
-                f"(vectorstats) only; '{args.analysis} {args.feature}' is a "
+                f"only; '{args.analysis} {args.feature}' is a "
                 f"voxel feature.",
                 file=sys.stderr,
             )
@@ -165,7 +165,7 @@ def _run(args: argparse.Namespace) -> int:
     if feature.kind == "voxel":
         mask_path = resolve_mask(inputs, args.mask)
     elif args.mask is not None:
-        print("Error: --mask applies to voxel features (mrclusterstats) only.", file=sys.stderr)
+        print("Error: --mask applies to voxel features only.", file=sys.stderr)
         return 1
 
     result = build_scaffold(
@@ -183,7 +183,7 @@ def _run(args: argparse.Namespace) -> int:
         overwrite=args.overwrite,
     )
 
-    print(f"Statistics scaffold ({result.tool}) written to {result.scaffold_dir}")
+    print(f"Statistics scaffold written to {result.scaffold_dir}")
     if args.prepare_only:
         print(
             f"Prepare-only: inspect/edit the scaffold, then execute it with\n"

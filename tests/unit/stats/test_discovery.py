@@ -74,14 +74,54 @@ class TestFormatOverview:
         text = format_overview(discover_features(synth_derivatives), synth_derivatives)
         assert "fnm" in text
         assert "tmap" in text
-        assert "mrclusterstats" in text
-        assert "vectorstats" in text
+        # the overview describes features, it does not name the MRtrix
+        # binaries that happen to implement the permutation testing
+        assert "mrclusterstats" not in text
+        assert "vectorstats" not in text
+        assert "voxel" in text
+        assert "parcel" in text
         assert "testatlas" in text
 
     def test_overview_columns_name_measure_and_element_space(self, two_atlas_derivatives):
         text = format_overview(discover_features(two_atlas_derivatives), two_atlas_derivatives)
         header = next(line for line in text.splitlines() if "analysis" in line)
-        assert header.split() == ["analysis", "measure", "atlas/set", "tool", "subjects"]
+        assert header.split() == [
+            "analysis",
+            "measure",
+            "variant",
+            "atlas/set",
+            "kind",
+            "subjects",
+        ]
+
+    def test_overview_distinguishes_variants_of_one_measure(self, tmp_path):
+        """Two variants of one lens (--score) must not read as duplicate rows;
+        the variant column carries the desc that tells them apart. A desc that
+        IS the measure (fd damagepct) shows '-' instead of repeating it."""
+        import pandas as pd
+
+        root = tmp_path / "derivatives"
+        for desc in ("temporal", "spatialmean"):
+            for sub in ("sub-01", "sub-02"):
+                path = (
+                    root
+                    / sub
+                    / "anat"
+                    / f"{sub}_method-ntf_refmap-nt_lens-functional_desc-{desc}_fingerprint.tsv"
+                )
+                path.parent.mkdir(parents=True, exist_ok=True)
+                pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]}).to_csv(
+                    path, sep="\t", index=False
+                )
+        text = format_overview(discover_features(root), root)
+        rows = [
+            ln
+            for ln in text.splitlines()
+            if ln.strip().startswith("ntf ") and "lacuna statistics" not in ln
+        ]
+        assert len(rows) == 2
+        assert any("temporal" in r for r in rows)
+        assert any("spatialmean" in r for r in rows)
 
     def test_overview_prints_copyable_commands(self, two_atlas_derivatives):
         text = format_overview(discover_features(two_atlas_derivatives), two_atlas_derivatives)

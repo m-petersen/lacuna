@@ -1641,7 +1641,7 @@ def _build_statistics_parser(subparsers) -> None:
         help="Group-level permutation statistics on lacuna outputs (MRtrix3)",
         description=(
             "Group-level statistical inference on lacuna outputs using MRtrix3\n"
-            "permutation testing: mrclusterstats for voxel maps, vectorstats for\n"
+            "permutation testing: cluster-based for voxel maps, element-wise for\n"
             "parcel data. The tool is chosen automatically from the feature.\n\n"
             "The design TSV selects the subjects: first column participant_id,\n"
             "optional session_id column, remaining columns are numeric covariates\n"
@@ -1769,7 +1769,7 @@ def _build_statistics_parser(subparsers) -> None:
         metavar="VALUE",
         help=(
             "Cluster-forming threshold for standard cluster-based analysis "
-            "(disables TFCE; mrclusterstats only)"
+            "(disables TFCE; voxel features only)"
         ),
     )
     g_stat.add_argument(

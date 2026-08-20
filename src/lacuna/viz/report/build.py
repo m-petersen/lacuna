@@ -1845,7 +1845,7 @@ def _build_group_page(
     # element space too when the scaffold recorded one
     atlas = prov.get("atlas")
     measure = f"{atlas} — {feature}" if atlas and atlas != feature else feature
-    heading = f"{analysis} / {measure} ({tool})"
+    heading = f"{analysis} / {measure}"
     provenance_items = []
     for key, value in prov.items():
         if key == "source_files":

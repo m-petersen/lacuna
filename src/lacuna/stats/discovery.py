@@ -150,8 +150,21 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
             "'*_method-ntf_refmap-*_lens-*_fingerprint.tsv' under sub-*/ directories."
         )
 
-    header = ["analysis", "measure", "atlas/set", "tool", "subjects"]
-    rows = [[f.analysis, f.token, f.atlas or "-", f.tool, str(f.n_subjects)] for f in features]
+    # The variant column carries the desc entity when it names something the
+    # measure does not (ntf --score variants of one lens); a desc that IS the
+    # measure (fd damagepct, fnm tmap) would just repeat the column.
+    header = ["analysis", "measure", "variant", "atlas/set", "kind", "subjects"]
+    rows = [
+        [
+            f.analysis,
+            f.token,
+            f.desc if f.desc and f.desc != f.token else "-",
+            f.atlas or "-",
+            f.kind,
+            str(f.n_subjects),
+        ]
+        for f in features
+    ]
     widths = [max(len(header[i]), *(len(r[i]) for r in rows)) for i in range(len(header))]
 
     def fmt(row: list[str]) -> str:
@@ -161,8 +174,8 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
     lines += [fmt(r) for r in rows]
     lines += [
         "",
-        "The <measure> column is the CLI feature token; the atlas/set only has to be",
-        "named when one measure exists in several of them. Ready-to-copy commands:",
+        "The <measure> column is the CLI feature token; the atlas/set and variant only",
+        "have to be named when one measure exists in several. Ready-to-copy commands:",
         "",
     ]
     lines += [f"  {feature_command(f, derivatives_dir, features)}" for f in features]

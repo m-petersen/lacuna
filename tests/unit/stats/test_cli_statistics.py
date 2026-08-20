@@ -15,7 +15,8 @@ class TestOverviewMode:
         assert exit_code == 0
         out = capsys.readouterr().out
         assert "tmap" in out
-        assert "vectorstats" in out
+        assert "vectorstats" not in out
+        assert "mrclusterstats" not in out
 
     def test_missing_dir_errors(self, tmp_path, capsys):
         exit_code = main(["statistics", str(tmp_path / "nope")])
