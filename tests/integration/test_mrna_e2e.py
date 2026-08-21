@@ -28,11 +28,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from lacuna.analysis.transcriptome import Transcriptome
+from lacuna.core.subject_data import SubjectData
+from lacuna.io.bids import export_bids_derivatives
 from lacuna.reference.mrna.build import build_mrna_set
 from lacuna.reference.mrna.collections import parse_collection
 from lacuna.reference.mrna.fetch import ensure_mrna_inputs
 from lacuna.reference.mrna.parcels import combine_parcellations, combine_tables
 from lacuna.reference.store import load_set
+from lacuna.stats.design import load_design
+from lacuna.stats.discovery import discover_features
+from lacuna.stats.scaffold import build_scaffold, resolve_inputs
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_network]
 
@@ -208,3 +214,83 @@ def test_patterns_are_centred_over_covered_parcels(mrna_pipeline):
         if abs(mean) >= 0.5:
             offenders.append((target, mean))
     assert not offenders, f"pattern mean(s) not near zero: {offenders}"
+
+
+# ----------------------------------------------------------------------
+# 8. The full round trip: a synthetic lesion, scored by ``Transcriptome``
+#    against the real fetched gene-set reference set (focal lens only --
+#    structural/functional need connectomes, which are out of scope here),
+#    exported through the real BIDS path, discovered by
+#    ``lacuna.stats.discovery`` with no tf-specific code, and turned into a
+#    real vectorstats scaffold.
+#
+# This is the strong form of Phase 1's central claim: discovery keys on
+# ``method`` + ``lens`` generically, so a second fingerprint pipeline needs
+# NO changes to statistics discovery. That was already proven for tf with
+# synthetic reference-set fixtures (tests/unit/analysis/test_transcriptome.py,
+# tests/unit/stats). Here the reference set is the real 24-gene-set,
+# 432-parcel ``CellTypesPsychEncodeTPM`` collection this module's
+# ``mrna_pipeline`` fixture just fetched and built -- so the scaffold's
+# element names, checked at the end, are real gene-set names pulled out of
+# a real derivatives tree, not synthetic labels.
+# ----------------------------------------------------------------------
+
+
+def test_round_trip_from_real_reference_set_to_statistics_scaffold(
+    mrna_pipeline, synthetic_mask_img, tmp_path
+):
+    refset = mrna_pipeline["refset"]
+    analysis = Transcriptome(refset_dir=mrna_pipeline["output_dir"], lenses=["focal"])
+
+    # 1. Score a synthetic lesion for two subjects (the shared
+    #    ``synthetic_mask_img`` fixture -- the lesion helper already used
+    #    throughout tests/integration -- reused unmodified for both).
+    output_dir = tmp_path / "derivatives"
+    subjects = ["sub-01", "sub-02"]
+    for subject_id in subjects:
+        subject = SubjectData(
+            mask_img=synthetic_mask_img,
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+            metadata={"subject_id": subject_id},
+        )
+        result = analysis.run(subject)
+        export_bids_derivatives(result, output_dir)
+
+    # 2. The real BIDS export path wrote the expected filename for both
+    #    subjects.
+    written = [
+        output_dir / sub / "anat" / f"{sub}_label-lesion_method-tf_lens-focal_fingerprint.tsv"
+        for sub in subjects
+    ]
+    for path in written:
+        assert path.exists(), sorted(p.name for p in (output_dir / subjects[0] / "anat").iterdir())
+
+    # 3. Statistics discovery -- generic on method + lens, no tf-specific
+    #    code anywhere in lacuna.stats.discovery -- finds it.
+    features = discover_features(output_dir)
+    feature = next(f for f in features if f.analysis == "tf" and f.token == "focal")
+    assert feature.kind == "parcel"
+    assert feature.n_subjects == len(subjects)
+
+    # 4. Build the real vectorstats scaffold -- the actual thing
+    #    ``lacuna statistics`` hands off to MRtrix -- and check its element
+    #    names are the real gene-set names.
+    design_path = tmp_path / "design.tsv"
+    pd.DataFrame({"participant_id": subjects, "intercept": [1, 1], "group": [0, 1]}).to_csv(
+        design_path, sep="\t", index=False
+    )
+    contrasts_path = tmp_path / "contrasts.txt"
+    contrasts_path.write_text("0 1\n")
+
+    design = load_design(design_path)
+    inputs = resolve_inputs(feature, design)
+    scaffold_dir = tmp_path / "stats_out"
+    build_scaffold(feature, design, inputs, contrasts_path, scaffold_dir)
+
+    assert (scaffold_dir / "input_files.txt").exists()
+    assert (scaffold_dir / "design_matrix.txt").exists()
+    elements_path = scaffold_dir / "elements.tsv"
+    assert elements_path.exists()
+    elements = pd.read_csv(elements_path, sep="\t")
+    assert sorted(elements["element"]) == sorted(refset.targets)

@@ -91,6 +91,18 @@ While Lacuna is in alpha, minor releases may include breaking changes.
   integration. Cohort runs read the connectome and the tractogram once for
   the whole batch rather than once per lesion.
 
+- **`lacuna run tf` (transcriptomic fingerprinting)**: the same three-lens
+  fingerprinting as `ntf`, scored against gene-set expression instead of PET
+  maps — `--mrna-dir` points at a directory `lacuna fetch mrna` produced, the
+  way `--ntatlas-dir` points at a neurotransmitter atlas. `lacuna prepare tf`
+  precomputes the same per-lens products. Its outputs are ordinary fingerprint
+  files, so `lacuna statistics`, `lacuna collect` and `lacuna report` pick them
+  up with no new tooling — the same feature discovery and the same vectorstats
+  scaffolds that already served `ntf` now hand a gene set's name to every row
+  of a group-statistics result. Radar axes are ordered alphabetically, since
+  gene sets carry no grouping analogous to `ntf`'s neurotransmitter systems,
+  which keep their system-ordered axes and colouring.
+
 ### Fixed
 
 - **ROI painting no longer rejects a region with no data.** A region whose
@@ -104,6 +116,12 @@ While Lacuna is in alpha, minor releases may include breaking changes.
   neurotransmitter collection's `collection.json` matched neither the
   package-data globs nor `MANIFEST.in`, so `lacuna fetch ntatlas` failed on
   any install that was not an editable checkout.
+
+- **Report figure filenames are now namespaced per pipeline.** A report
+  covering both `ntf` and `tf` results for the same subject used to have one
+  pipeline's radar/facet images overwrite the other's, since both wrote to
+  the same filename. Images are now named after the pipeline that produced
+  them, so a report with both survives intact.
 
 
 ## [0.1.0] - 2026-06-12
