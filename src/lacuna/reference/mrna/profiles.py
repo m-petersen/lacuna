@@ -74,8 +74,16 @@ def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> np.ndarray:
     return np.where(denominator > 0, out, np.nan)
 
 
+#: Missing-gene lists are named in full only up to this length; past it the
+#: message would swamp the log rather than help a human read it.
+_MAX_NAMED_MISSING = 10
+
+
 def build_profiles(
-    table: pd.DataFrame, gene_sets: dict[str, dict[str, float]]
+    table: pd.DataFrame,
+    gene_sets: dict[str, dict[str, float]],
+    *,
+    user_supplied: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Collapse ``table`` (genes x parcels) into per-set parcel profiles.
 
@@ -85,6 +93,14 @@ def build_profiles(
         Gene expression indexed by gene symbol, columns are parcels.
     gene_sets:
         Set name -> {gene symbol: weight}.
+    user_supplied:
+        Whether ``gene_sets`` came from a user's own collection rather than
+        a curated one shipped with lacuna. When True, genes missing from
+        ``table`` are logged at WARNING (rather than INFO) and named --
+        sorted, up to :data:`_MAX_NAMED_MISSING` -- so a user who supplied,
+        say, 50 genes and lost half of them to NiSpace's donor-stability
+        filter finds out from the log rather than from a radar that quietly
+        looks complete.
 
     Returns
     -------
@@ -110,13 +126,28 @@ def build_profiles(
         present = [g for g in genes if g in table.index]
         missing = [g for g in genes if g not in table.index]
         if missing:
-            logger.info(
-                "gene set %r: %d of %d genes not found in the expression " "table: %s",
-                set_name,
-                len(missing),
-                len(genes),
-                ", ".join(missing),
-            )
+            if user_supplied:
+                named = sorted(missing)
+                shown = ", ".join(named[:_MAX_NAMED_MISSING])
+                if len(named) > _MAX_NAMED_MISSING:
+                    shown += ", ..."
+                logger.warning(
+                    "gene set %r: %d of %d genes not found in the expression "
+                    "table (NiSpace keeps only genes that pass its "
+                    "donor-stability filter): %s",
+                    set_name,
+                    len(missing),
+                    len(genes),
+                    shown,
+                )
+            else:
+                logger.info(
+                    "gene set %r: %d of %d genes not found in the expression " "table: %s",
+                    set_name,
+                    len(missing),
+                    len(genes),
+                    ", ".join(missing),
+                )
         if not present:
             logger.warning(
                 "gene set %r retained no gene from the expression table; " "dropping it",

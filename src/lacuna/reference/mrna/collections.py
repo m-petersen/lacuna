@@ -1,14 +1,16 @@
-"""Parse NiSpace gene-set collection files into ``{set: {gene: weight}}``.
+"""Parse gene-set collection files into ``{set: {gene: weight}}``.
 
-Two formats ship upstream and both reduce to the same shape:
+Three formats are recognised, told apart by content rather than extension:
 
-- JSON ``{set: [gene, ...]}`` -- cell types, SynGO, GO terms, cortical
-  layers, chromosomes, ProteinAtlas, HPO. Every gene weighs 1.
-- CSV ``set,map,weight`` -- the ``*Weights`` variants (BrainSpan,
-  GWASAtlas, ASDModules, FXSEditDiff).
-
-Both use the ``.collect`` extension, so the format is detected from the
-content rather than the filename.
+- CSV ``set,map,weight`` -- the NiSpace ``*Weights`` variants (BrainSpan,
+  GWASAtlas, ASDModules, FXSEditDiff). Detected by its literal header line.
+- JSON ``{set: [gene, ...]}`` -- the other NiSpace collections: cell types,
+  SynGO, GO terms, cortical layers, chromosomes, ProteinAtlas, HPO. Every
+  gene weighs 1. Detected by a leading ``{`` or ``[``.
+- Plain gene list -- anything else: one gene symbol per line, ``#``
+  comments, for a user's own gene set (e.g. from a paper's supplementary
+  table). Every gene weighs 1 and the file becomes a single set named
+  after the file's stem.
 """
 
 from __future__ import annotations
@@ -30,6 +32,11 @@ GeneSets = dict[str, dict[str, float]]
 def parse_collection(path: str | Path) -> GeneSets:
     """Read a collection file into ``{set_name: {gene: weight}}``.
 
+    Detects the format from the content, in order: a leading ``set,map,weight``
+    header reads as the weighted CSV format; a leading ``{`` or ``[`` reads as
+    the JSON format; anything else reads as a plain gene list, one symbol per
+    line. See the module docstring for the three formats.
+
     Sets left empty (upstream, or after de-duplication) are dropped with a
     warning rather than carried as axes that can never score.
     """
@@ -38,10 +45,13 @@ def parse_collection(path: str | Path) -> GeneSets:
         raise ReferenceSetError(f"Collection file not found: {path}")
 
     text = path.read_text()
-    if text.lstrip().startswith(_WEIGHTED_HEADER):
+    stripped = text.lstrip()
+    if stripped.startswith(_WEIGHTED_HEADER):
         sets = _parse_weighted(text, path)
-    else:
+    elif stripped.startswith("{") or stripped.startswith("["):
         sets = _parse_json(text, path)
+    else:
+        sets = _parse_gene_list(text, path)
 
     empty = [name for name, genes in sets.items() if not genes]
     for name in empty:
@@ -82,3 +92,26 @@ def _parse_weighted(text: str, path: Path) -> GeneSets:
     for name, gene, weight in zip(frame["set"], frame["map"], weights, strict=True):
         sets.setdefault(str(name), {})[str(gene)] = float(weight)
     return sets
+
+
+def _parse_gene_list(text: str, path: Path) -> GeneSets:
+    """One gene symbol per line, ``#`` comments, all weighted 1.
+
+    The whole file becomes a single set named after ``path.stem`` -- the
+    format a user hand-writes or pastes from a paper's supplementary table.
+    """
+    genes: dict[str, float] = {}
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if any(ch.isspace() for ch in line):
+            raise ReferenceSetError(
+                f"Collection {path} line {lineno}: {line!r} contains whitespace "
+                "-- expected one gene symbol per line (a TSV, or a pasted "
+                "table header?)"
+            )
+        genes[line] = 1.0
+    if not genes:
+        raise ReferenceSetError(f"Collection {path} lists no genes")
+    return {path.stem: genes}

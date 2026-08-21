@@ -56,3 +56,51 @@ class TestErrors:
     def test_missing_file_raises(self, tmp_path):
         with pytest.raises(ReferenceSetError, match="not found"):
             parse_collection(tmp_path / "absent.collect")
+
+
+class TestPlainGeneLists:
+    def test_a_bare_list_is_one_set_named_after_the_file(self, tmp_path):
+        path = tmp_path / "my_favourites.txt"
+        path.write_text("GFAP\nAQP4\nSLC1A2\n")
+        assert parse_collection(path) == {
+            "my_favourites": {"GFAP": 1.0, "AQP4": 1.0, "SLC1A2": 1.0}
+        }
+
+    def test_comments_and_blanks_are_skipped(self, tmp_path):
+        path = tmp_path / "genes.txt"
+        path.write_text("# from Smith et al. 2024, Table S3\nGFAP\n\n  AQP4  \n")
+        assert parse_collection(path) == {"genes": {"GFAP": 1.0, "AQP4": 1.0}}
+
+    def test_a_trailing_comment_is_stripped(self, tmp_path):
+        path = tmp_path / "genes.txt"
+        path.write_text("GFAP  # astrocyte marker\nAQP4\n")
+        assert parse_collection(path) == {"genes": {"GFAP": 1.0, "AQP4": 1.0}}
+
+    def test_duplicates_are_collapsed(self, tmp_path):
+        path = tmp_path / "genes.txt"
+        path.write_text("GFAP\nGFAP\n")
+        assert parse_collection(path) == {"genes": {"GFAP": 1.0}}
+
+    def test_a_json_file_is_still_read_as_json(self, tmp_path):
+        """The new format must not swallow the existing ones."""
+        path = tmp_path / "sets.json"
+        path.write_text(json.dumps({"Astro": ["GFAP"]}))
+        assert parse_collection(path) == {"Astro": {"GFAP": 1.0}}
+
+    def test_a_weighted_csv_is_still_read_as_weighted(self, tmp_path):
+        path = tmp_path / "w.collect"
+        path.write_text("set,map,weight\nA,GFAP,0.5\n")
+        assert parse_collection(path) == {"A": {"GFAP": 0.5}}
+
+    def test_an_empty_list_raises(self, tmp_path):
+        path = tmp_path / "genes.txt"
+        path.write_text("# nothing but a comment\n")
+        with pytest.raises(ReferenceSetError, match="no gene"):
+            parse_collection(path)
+
+    def test_a_line_with_internal_whitespace_is_rejected(self, tmp_path):
+        """Catches a TSV or a pasted table header being read as a gene name."""
+        path = tmp_path / "genes.txt"
+        path.write_text("GFAP\ngene symbol\n")
+        with pytest.raises(ReferenceSetError, match="whitespace"):
+            parse_collection(path)

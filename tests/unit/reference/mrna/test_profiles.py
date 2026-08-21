@@ -137,3 +137,29 @@ class TestScaleGuard:
         oversized = {f"S{i}": {"A": 1.0} for i in range(MAX_GENE_SETS + 1)}
         with pytest.raises(ReferenceSetError, match="MAX_GENE_SETS"):
             build_profiles(table, oversized)
+
+
+class TestCoverageReporting:
+    def test_user_supplied_missing_genes_are_a_warning_naming_them(self, caplog):
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        with caplog.at_level("WARNING"):
+            build_profiles(
+                table,
+                {"mine": {"A": 1.0, "GHOST1": 1.0, "GHOST2": 1.0}},
+                user_supplied=True,
+            )
+        assert "GHOST1" in caplog.text
+        assert "GHOST2" in caplog.text
+
+    def test_curated_missing_genes_stay_at_info(self, caplog):
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        with caplog.at_level("WARNING"):
+            build_profiles(table, {"Astro": {"A": 1.0, "GHOST": 1.0}})
+        assert "GHOST" not in caplog.text
+
+    def test_a_long_missing_list_is_truncated(self, caplog):
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        missing = {f"GHOST{i}": 1.0 for i in range(30)}
+        with caplog.at_level("WARNING"):
+            build_profiles(table, {"mine": {"A": 1.0, **missing}}, user_supplied=True)
+        assert "..." in caplog.text
