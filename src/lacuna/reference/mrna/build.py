@@ -83,7 +83,12 @@ def build_mrna_set(
     output_dir: str | Path,
     user_supplied: bool = False,
 ) -> ReferenceMapSet:
-    """Paint a gene-set collection into a whole-brain ``ReferenceMapSet``.
+    """Paint a gene-set collection into a whole-brain ``ReferenceMapSet``,
+    saving it into ``output_dir``.
+
+    Like :func:`lacuna.prepare.fingerprint.build_bundled_ntatlas`, this both
+    builds and persists: ``output_dir`` is left as a complete reference-set
+    directory, alongside the intermediates it was painted from.
 
     Parameters
     ----------
