@@ -32,6 +32,7 @@ def handle_statistics_command(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     from lacuna.cli.main import _setup_logging
+    from lacuna.reference.pipelines import is_fingerprint
     from lacuna.stats.design import load_contrasts, load_design
     from lacuna.stats.discovery import discover_features, format_overview
     from lacuna.stats.runner import run_scaffold
@@ -58,22 +59,23 @@ def _run(args: argparse.Namespace) -> int:
         print("Error: --design and --contrasts are required.", file=sys.stderr)
         return 1
 
-    # --atlas names the element space of a parcel feature. ntf has none
-    # (one run covers one reference-map set), so pairing it with --atlas
-    # is an error rather than a silently ignored argument.
-    is_ntf = args.analysis == "ntf"
-    if args.atlas is not None and is_ntf:
+    # --atlas names the element space of a parcel feature. A fingerprint
+    # pipeline (ntf, tf, ...) has none (one run covers one reference-map
+    # set), so pairing it with --atlas is an error rather than a silently
+    # ignored argument.
+    is_fingerprint_analysis = is_fingerprint(args.analysis)
+    if args.atlas is not None and is_fingerprint_analysis:
         print(
-            "Error: --atlas does not apply to ntf features; a fingerprint's "
-            "elements are the reference-map targets of the set it was run "
-            "against.",
+            f"Error: --atlas does not apply to {args.analysis} features; a "
+            "fingerprint's elements are the reference-map targets of the "
+            "set it was run against.",
             file=sys.stderr,
         )
         return 1
-    if args.score is not None and not is_ntf:
+    if args.score is not None and not is_fingerprint_analysis:
         print(
-            f"Error: --score applies to ntf (fingerprint) features only, "
-            f"not '{args.analysis}'.",
+            f"Error: --score applies to fingerprint (ntf, tf, ...) features "
+            f"only, not '{args.analysis}'.",
             file=sys.stderr,
         )
         return 1

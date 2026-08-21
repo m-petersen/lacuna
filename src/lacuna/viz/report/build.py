@@ -32,6 +32,7 @@ import jinja2
 
 import lacuna.viz.renderers  # noqa: F401  (triggers renderer registration)
 from lacuna.core.data_types import ParcelData, VoxelMap
+from lacuna.reference.pipelines import is_fingerprint
 from lacuna.utils.progress import progress_bar
 from lacuna.viz.errors import RendererUnavailable
 from lacuna.viz.registry import render
@@ -45,15 +46,19 @@ _ASSETS = Path(__file__).parent / "assets"
 _PVALUE_ALPHA = 0.05
 
 # canonical analysis order on subject pages (lesion section always
-# first); analyses not listed here are appended alphabetically
-_ANALYSIS_ORDER = ("fd", "fnm", "snm", "afnm", "ntf")
+# first). Registered fingerprint pipelines (ntf, tf, ...) sort as a group
+# right after the fixed analyses, alphabetically among themselves, so a
+# new pipeline needs no edit here; anything else unrecognized sorts last.
+_ANALYSIS_ORDER = ("fd", "fnm", "snm", "afnm")
 
 
 def _analysis_sort_key(analysis: str) -> tuple:
     try:
         return (0, _ANALYSIS_ORDER.index(analysis), "")
     except ValueError:
-        return (1, 0, analysis)
+        if is_fingerprint(analysis):
+            return (1, 0, analysis)
+        return (2, 0, analysis)
 
 
 def _feature_sort_key(feature) -> tuple:
@@ -764,11 +769,14 @@ def _feature_section(
             return {"heading": heading, "body_html": _error_card(load_result["error"])}, None
         container = load_result["value"]
 
-        # ntf fingerprints get a radar figure (axes ordered by NT system,
-        # colored per system) above the folded table; the radar also serves
-        # as the section thumbnail on the index.
+        # any fingerprint pipeline's parcel feature gets a radar figure
+        # above the folded table; the radar also serves as the section
+        # thumbnail on the index. render_fingerprint_radar's axis
+        # grouping/coloring is NT-system-aware today (falls back to a
+        # single "Other" bucket for targets outside that grouping, e.g.
+        # tf's gene sets) -- generalizing that grouping is separate work.
         radar_html = ""
-        if feature.analysis == "ntf":
+        if is_fingerprint(feature.analysis):
             from lacuna.viz.ntatlas import render_fingerprint_radar
 
             radar_path = (
@@ -787,16 +795,17 @@ def _feature_section(
                 radar_html = _img_html(fig, f"{feature.analysis} / {heading} radar")
                 thumb = fig["src"]
 
-        # ntf values are signed beta/t-like profiles (can be negative), so
-        # they get the diverging "stat" semantic like SNM's non-load
-        # parcel features; every other analysis's parcel table is
-        # magnitude/percentage-like ("load").
-        table_semantic = "stat" if feature.analysis == "ntf" else "load"
-        # ntf rows are reference-map targets, not atlas regions, and a
-        # fingerprint reads top-coupled to bottom-coupled: rank by signed
-        # value so a strong negative sits at the bottom, not the top.
+        # any fingerprint pipeline's values are signed beta/t-like profiles
+        # (can be negative), so they get the diverging "stat" semantic like
+        # SNM's non-load parcel features; every other analysis's parcel
+        # table is magnitude/percentage-like ("load").
+        table_semantic = "stat" if is_fingerprint(feature.analysis) else "load"
+        # a fingerprint's rows are reference-map targets, not atlas
+        # regions, and it reads top-coupled to bottom-coupled: rank by
+        # signed value so a strong negative sits at the bottom, not the
+        # top.
         table_kwargs = (
-            {"label_header": "target", "rank": "value"} if feature.analysis == "ntf" else {}
+            {"label_header": "target", "rank": "value"} if is_fingerprint(feature.analysis) else {}
         )
         table_result = _safe_render(
             warnings,
@@ -847,7 +856,14 @@ def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | N
     return None
 
 
-# facet headings say what the reader is literally looking at, per lens
+# facet headings say what the reader is literally looking at, per lens.
+# "functional"/"structural" are already domain-neutral and shared by any
+# fingerprint pipeline; "focal" names the target family literally
+# ("neurotransmitter maps") and is intentionally left NT-specific here --
+# generalizing its wording per pipeline (e.g. "gene-set expression maps"
+# for tf) is visualization-layer work, not this task's scope, and ntf's
+# existing report text must stay byte-identical. A tf report that reaches
+# this facet will show mislabeled but non-crashing text until that lands.
 _NTF_FACET_HEADINGS = {
     "focal": "lesion mask on raw neurotransmitter maps",
     "functional": "lesion mask on functional network maps",
@@ -1232,7 +1248,11 @@ def _render_subject_page(
                     bundle,
                 )
             )
-        variants = _ntf_desc_variants(parcel_features) if analysis == "ntf" else {}
+        # desc-variant grouping (a lens with several desc variants, e.g.
+        # ntf's --structural-score both, gets desc-qualified headings) is
+        # a property of the shared fingerprint shape (lens + desc), not
+        # of neurotransmitters specifically.
+        variants = _ntf_desc_variants(parcel_features) if is_fingerprint(analysis) else {}
         parcel_sections: list[dict] = []
         for feature in parcel_features:
             qualifier = (
@@ -1252,11 +1272,12 @@ def _render_subject_page(
             )
             parcel_sections.append(section)
             thumb = thumb or sec_thumb
-        if analysis == "ntf":
-            # ntf renders as one <h2> group per lens variant
-            # (fingerprint + facet) plus an overlap group; any
-            # non-parcel ntf sections (none today) keep the plain
-            # umbrella group.
+        if is_fingerprint(analysis):
+            # a fingerprint pipeline renders as one <h2> group per lens
+            # variant (fingerprint + facet) plus an overlap group -- the
+            # three-lens shape is shared by every registered fingerprint
+            # pipeline, not just ntf; any non-parcel sections (none
+            # today) keep the plain umbrella group.
             if feature_sections:
                 analysis_groups.append({"heading": analysis, "sections": feature_sections})
             analysis_groups.extend(

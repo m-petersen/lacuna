@@ -689,3 +689,39 @@ class TestCollect:
         )
         assert len(result) == 1
         assert "method-ntf" in list(result)[0]
+
+
+class TestReportWithTwoFingerprintPipelines:
+    """The report builder must not special-case ntf by name: a second
+    registered fingerprint pipeline (tf) needs no report changes to render."""
+
+    def test_a_tree_with_ntf_and_tf_renders_both(self, tmp_path):
+        """The registry exists so a second pipeline needs no report changes."""
+        from lacuna.viz.report.build import build_reports
+
+        root = tmp_path / "derivatives"
+        for method in ("ntf", "tf"):
+            for sub in ("sub-01", "sub-02"):
+                write_fingerprint(
+                    root
+                    / sub
+                    / "anat"
+                    / f"{sub}_label-lesion_method-{method}_lens-focal_fingerprint.tsv",
+                    seed=hash(method) % 10,
+                )
+        build_reports(root)
+        html = (root / "reports" / "sub-01_report.html").read_text()
+        # both pipelines' focal fingerprints appear as their own sections
+        assert html.count("focal") >= 2
+        assert "radar" in html
+
+    def test_a_tf_only_tree_does_not_crash_the_section_ordering(self, tmp_path):
+        """_ANALYSIS_ORDER.index() must not raise for a pipeline it predates."""
+        from lacuna.viz.report.build import build_reports
+
+        root = tmp_path / "derivatives"
+        write_fingerprint(
+            root / "sub-01" / "anat" / "sub-01_label-lesion_method-tf_lens-focal_fingerprint.tsv",
+        )
+        build_reports(root)
+        assert (root / "reports" / "sub-01_report.html").exists()
