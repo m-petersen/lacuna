@@ -912,7 +912,7 @@ def _ntf_lesion_facet_sections(
     for lens in dict.fromkeys(f.token for f in parcel_features if f.token in LENS_MAP_TEMPLATES):
         heading = _facet_heading(lens, analysis)
         slot = f"{subject_name}: ntf {lens} lesion facet"
-        out_path = image_root / subject_name / f"ntf_{lens}_lesion_facet.png"
+        out_path = image_root / subject_name / f"{analysis}_{lens}_lesion_facet.png"
         result = _safe_render(
             warnings,
             slot,
@@ -1031,11 +1031,8 @@ def _ntf_overlap_sections(
     from lacuna.reference.pipelines import get_pipeline
     from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
 
-    strategy = (
-        get_pipeline(parcel_features[0].analysis).axis_strategy
-        if parcel_features
-        else "alphabetical"
-    )
+    analysis = parcel_features[0].analysis if parcel_features else None
+    strategy = get_pipeline(analysis).axis_strategy if analysis else "alphabetical"
     variants = _ntf_desc_variants(parcel_features)
     values_by_lens: dict[str, dict] = {}
     for feature in parcel_features:
@@ -1071,7 +1068,7 @@ def _ntf_overlap_sections(
         render_fingerprint_overlap_radar,
         values_by_lens,
         title=heading,
-        output_path=image_root / subject_name / "ntf_overlap_radar.png",
+        output_path=image_root / subject_name / f"{analysis}_overlap_radar.png",
         strategy=strategy,
     )
     if not result["ok"]:

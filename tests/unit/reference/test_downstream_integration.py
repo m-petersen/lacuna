@@ -730,3 +730,28 @@ class TestReportWithTwoFingerprintPipelines:
         )
         build_reports(root)
         assert (root / "reports" / "sub-01_report.html").exists()
+
+    def test_each_pipeline_gets_its_own_facet_and_radar_images(self, tmp_path):
+        """Two pipelines rendering the same lens must not overwrite each
+        other's PNGs -- both <img> tags would then point at one file, showing
+        one pipeline's figure captioned as the other's."""
+        from lacuna.viz.report.build import build_reports
+
+        root = tmp_path / "derivatives"
+        for method in ("ntf", "tf"):
+            for lens in ("focal", "functional"):
+                suffix = "_desc-temporal" if lens == "functional" else ""
+                write_fingerprint(
+                    root
+                    / "sub-01"
+                    / "anat"
+                    / (
+                        f"sub-01_label-lesion_method-{method}_lens-{lens}"
+                        f"{suffix}_fingerprint.tsv"
+                    ),
+                )
+        build_reports(root)
+
+        images = sorted(p.name for p in (root / "reports").rglob("*overlap_radar.png"))
+        assert len(images) == len(set(images)), f"colliding image names: {images}"
+        assert len(images) == 2, images
