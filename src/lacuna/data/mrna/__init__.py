@@ -33,10 +33,24 @@ def _check_parcellation(parcellation: str) -> dict[str, Any]:
     return dataset
 
 
+def table_path(parcellation: str) -> str:
+    """Repo-relative path for a parcellation's gene x parcel expression table."""
+    dataset = _check_parcellation(parcellation)
+    return dataset["table_path_template"].format(parcellation=parcellation)
+
+
 def table_url(parcellation: str) -> str:
     """Raw URL for a parcellation's gene x parcel expression table."""
+    return _url(table_path(parcellation))
+
+
+def parcellation_paths(parcellation: str) -> tuple[str, str]:
+    """``(image_path, labels_path)`` repo-relative paths for NiSpace's own parcellation files."""
     dataset = _check_parcellation(parcellation)
-    return _url(dataset["table_path_template"].format(parcellation=parcellation))
+    return (
+        dataset["parcellation_image_template"].format(parcellation=parcellation),
+        dataset["parcellation_labels_template"].format(parcellation=parcellation),
+    )
 
 
 def parcellation_urls(parcellation: str) -> tuple[str, str]:
@@ -49,17 +63,19 @@ def parcellation_urls(parcellation: str) -> tuple[str, str]:
     right hemisphere first where NiSpace's is left, so a name- or
     index-based join would silently mismatch parcels.
     """
-    dataset = _check_parcellation(parcellation)
-    return (
-        _url(dataset["parcellation_image_template"].format(parcellation=parcellation)),
-        _url(dataset["parcellation_labels_template"].format(parcellation=parcellation)),
-    )
+    image_path, labels_path = parcellation_paths(parcellation)
+    return (_url(image_path), _url(labels_path))
+
+
+def collection_path(collection: str) -> str:
+    """Repo-relative path for a gene-set collection file."""
+    dataset = load_dataset()
+    return dataset["collection_path_template"].format(collection=collection)
 
 
 def collection_url(collection: str) -> str:
     """Raw URL for a gene-set collection file."""
-    dataset = load_dataset()
-    return _url(dataset["collection_path_template"].format(collection=collection))
+    return _url(collection_path(collection))
 
 
 def hashes_url() -> str:
