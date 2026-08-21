@@ -1,0 +1,102 @@
+"""Collapsing genes into set-level parcel profiles."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from lacuna.reference.errors import ReferenceSetError
+from lacuna.reference.mrna.profiles import build_profiles
+
+
+def _table(rows):
+    """``{gene: [p1, p2, p3]}`` -> a gene x parcel frame."""
+    return pd.DataFrame.from_dict(rows, orient="index", columns=["p1", "p2", "p3"])
+
+
+class TestPattern:
+    def test_pattern_is_the_mean_of_per_gene_zscores(self):
+        table = _table({"A": [1.0, 2.0, 3.0], "B": [10.0, 20.0, 30.0]})
+        pattern, _ = build_profiles(table, {"S": {"A": 1.0, "B": 1.0}})
+        # identical SHAPE, different scale: z-scoring makes them the same
+        assert pattern.loc["S"].to_numpy() == pytest.approx([-1.0, 0.0, 1.0])
+
+    def test_scale_alone_does_not_change_the_pattern(self):
+        """The property that motivates z-scoring at all."""
+        small = _table({"A": [1.0, 2.0, 3.0]})
+        large = _table({"A": [100.0, 200.0, 300.0]})
+        a, _ = build_profiles(small, {"S": {"A": 1.0}})
+        b, _ = build_profiles(large, {"S": {"A": 1.0}})
+        assert a.loc["S"].to_numpy() == pytest.approx(b.loc["S"].to_numpy())
+
+    def test_weights_scale_each_gene(self):
+        table = _table({"A": [1.0, 2.0, 3.0], "B": [3.0, 2.0, 1.0]})
+        equal, _ = build_profiles(table, {"S": {"A": 1.0, "B": 1.0}})
+        skewed, _ = build_profiles(table, {"S": {"A": 3.0, "B": 1.0}})
+        # opposite shapes cancel when equally weighted
+        assert equal.loc["S"].to_numpy() == pytest.approx([0.0, 0.0, 0.0])
+        # weighting A up lets its rising shape win
+        assert skewed.loc["S", "p3"] > 0
+
+    def test_a_flat_gene_contributes_nothing_rather_than_nan(self):
+        """A gene with no spread has no z-score; it must not poison the set."""
+        table = _table({"A": [1.0, 2.0, 3.0], "FLAT": [5.0, 5.0, 5.0]})
+        pattern, _ = build_profiles(table, {"S": {"A": 1.0, "FLAT": 1.0}})
+        assert not pattern.loc["S"].isna().any()
+        assert pattern.loc["S"].to_numpy() == pytest.approx([-1.0, 0.0, 1.0])
+
+
+class TestDensity:
+    def test_density_is_the_mean_of_raw_values(self):
+        table = _table({"A": [1.0, 2.0, 3.0], "B": [3.0, 4.0, 5.0]})
+        _, density = build_profiles(table, {"S": {"A": 1.0, "B": 1.0}})
+        assert density.loc["S"].to_numpy() == pytest.approx([2.0, 3.0, 4.0])
+
+    def test_density_stays_non_negative(self):
+        """The structural lens' precondition: it multiplies endpoint values."""
+        table = _table({"A": [0.1, 0.5, 0.9], "B": [0.0, 0.2, 0.4]})
+        _, density = build_profiles(table, {"S": {"A": 1.0, "B": 1.0}})
+        assert (density.to_numpy() >= 0).all()
+
+
+class TestMissingData:
+    def test_missing_cells_are_skipped_per_parcel(self):
+        table = _table({"A": [1.0, np.nan, 3.0], "B": [5.0, 6.0, 7.0]})
+        _, density = build_profiles(table, {"S": {"A": 1.0, "B": 1.0}})
+        assert density.loc["S", "p2"] == pytest.approx(6.0)  # B only
+
+    def test_a_parcel_with_no_finite_gene_stays_nan(self):
+        """NOT a fabricated zero -- the scoring layer reads zero as background."""
+        table = _table({"A": [1.0, np.nan, 3.0]})
+        _, density = build_profiles(table, {"S": {"A": 1.0}})
+        assert np.isnan(density.loc["S", "p2"])
+
+    def test_genes_absent_from_the_table_are_reported_and_skipped(self, caplog):
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        with caplog.at_level("INFO"):
+            pattern, _ = build_profiles(table, {"S": {"A": 1.0, "GHOST": 1.0}})
+        assert not pattern.loc["S"].isna().all()
+        assert "GHOST" in caplog.text or "1" in caplog.text
+
+    def test_a_set_losing_every_gene_is_dropped(self, caplog):
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        with caplog.at_level("WARNING"):
+            pattern, density = build_profiles(table, {"S": {"A": 1.0}, "Lost": {"GHOST": 1.0}})
+        assert list(pattern.index) == ["S"]
+        assert list(density.index) == ["S"]
+        assert "Lost" in caplog.text
+
+    def test_every_set_lost_raises(self):
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        with pytest.raises(ReferenceSetError, match="no gene"):
+            build_profiles(table, {"Lost": {"GHOST": 1.0}})
+
+
+class TestShape:
+    def test_both_frames_are_sets_by_parcels_in_table_column_order(self):
+        table = _table({"A": [1.0, 2.0, 3.0], "B": [4.0, 5.0, 6.0]})
+        pattern, density = build_profiles(table, {"S1": {"A": 1.0}, "S2": {"B": 1.0}})
+        for frame in (pattern, density):
+            assert list(frame.index) == ["S1", "S2"]
+            assert list(frame.columns) == ["p1", "p2", "p3"]

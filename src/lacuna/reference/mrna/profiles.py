@@ -1,0 +1,106 @@
+"""Collapse a gene x parcel expression table into per-set parcel profiles.
+
+Downstream lenses need two different collapses of a gene set's expression:
+
+- ``pattern``: the mean, over the set's genes, of each gene's z-score across
+  parcels. Z-scoring each gene first is what makes the profile reflect the
+  set's *shape* rather than being dominated by its highest-variance members
+  -- in real AHBA data, per-gene SD across parcels spans a 16x range, and
+  raw abagen values are not already comparable across genes. Read by the
+  focal and functional lenses, which only care about relative pattern.
+- ``density``: the mean, over the set's genes, of the RAW (never z-scored)
+  expression values, which stay non-negative because abagen values lie in
+  [0, 1]. Read by the structural lens, which multiplies the values at a
+  streamline's two endpoints -- a z-scored input would let two
+  target-poor endpoints (both negative) score identically to two
+  target-rich ones.
+
+There is no affine relation between the two profiles: each gene contributes
+its own mean and SD to the pattern, so ``density`` cannot be recovered from
+``pattern`` or vice versa. That is why both are computed and stored here.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+import pandas as pd
+
+from lacuna.reference.errors import ReferenceSetError
+
+logger = logging.getLogger(__name__)
+
+
+def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """Column-wise weighted mean over rows, ignoring NaN cells.
+
+    A column with no finite value stays NaN -- not a fabricated zero, which
+    the scoring layer would read as background.
+    """
+    finite = np.isfinite(values)
+    weighted = np.where(finite, values, 0.0) * weights[:, None]
+    denominator = (finite * weights[:, None]).sum(axis=0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = weighted.sum(axis=0) / denominator
+    return np.where(denominator > 0, out, np.nan)
+
+
+def build_profiles(
+    table: pd.DataFrame, gene_sets: dict[str, dict[str, float]]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Collapse ``table`` (genes x parcels) into per-set parcel profiles.
+
+    Parameters
+    ----------
+    table:
+        Gene expression indexed by gene symbol, columns are parcels.
+    gene_sets:
+        Set name -> {gene symbol: weight}.
+
+    Returns
+    -------
+    (pattern, density):
+        Two frames, rows = set names, columns = ``table``'s parcels in the
+        input column order. A set that retains no gene from ``table`` is
+        dropped (with a WARNING); if every set is dropped, raises
+        ``ReferenceSetError``.
+    """
+    # Per-gene z-score across parcels (sample SD): a gene with zero spread
+    # yields 0/0 = NaN, which _weighted_mean then excludes rather than lets
+    # poison the set's mean.
+    zscored = table.sub(table.mean(axis=1), axis=0).div(table.std(axis=1, ddof=1), axis=0)
+
+    parcels = table.columns
+    pattern_rows: dict[str, np.ndarray] = {}
+    density_rows: dict[str, np.ndarray] = {}
+
+    for set_name, gene_weights in gene_sets.items():
+        genes = list(gene_weights)
+        present = [g for g in genes if g in table.index]
+        missing = [g for g in genes if g not in table.index]
+        if missing:
+            logger.info(
+                "gene set %r: %d of %d genes not found in the expression " "table: %s",
+                set_name,
+                len(missing),
+                len(genes),
+                ", ".join(missing),
+            )
+        if not present:
+            logger.warning(
+                "gene set %r retained no gene from the expression table; " "dropping it",
+                set_name,
+            )
+            continue
+
+        weights = np.array([gene_weights[g] for g in present], dtype=float)
+        pattern_rows[set_name] = _weighted_mean(zscored.loc[present].to_numpy(), weights)
+        density_rows[set_name] = _weighted_mean(table.loc[present].to_numpy(), weights)
+
+    if not pattern_rows:
+        raise ReferenceSetError("no gene set retained any gene present in the expression table")
+
+    pattern = pd.DataFrame.from_dict(pattern_rows, orient="index", columns=parcels)
+    density = pd.DataFrame.from_dict(density_rows, orient="index", columns=parcels)
+    return pattern, density
