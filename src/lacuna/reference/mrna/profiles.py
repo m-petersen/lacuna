@@ -106,9 +106,19 @@ def build_profiles(
     -------
     (pattern, density):
         Two frames, rows = set names, columns = ``table``'s parcels in the
-        input column order. A set that retains no gene from ``table`` is
-        dropped (with a WARNING); if every set is dropped, raises
-        ``ReferenceSetError``.
+        input column order. A set DECLARED empty by the collection itself
+        (``gene_weights == {}``) is kept as an all-NaN row -- an
+        intentional placeholder axis, the shape a bundled collection uses
+        to keep its axis set aligned with another pipeline's (``nt-genes``
+        carries six such targets so a transcriptomic fingerprint keeps all
+        22 of ntf's axes). A set that instead LISTS genes but retains none
+        of them in ``table`` is dropped (with a WARNING) -- that is an
+        accident, not a design choice. ``parse_collection`` already drops
+        declared-empty sets for NiSpace and user-supplied files, so a
+        ``{}`` reaching here can only have come from a bundled collection.
+        If no set retains any real (non-NaN) data -- every set either
+        declared empty or lost all its genes -- raises
+        ``ReferenceSetError``, since nothing could ever be scored.
     """
     check_set_count(gene_sets)
 
@@ -123,6 +133,18 @@ def build_profiles(
 
     for set_name, gene_weights in gene_sets.items():
         genes = list(gene_weights)
+        if not genes:
+            # Declared empty by the collection: an intentional placeholder
+            # axis. Bundled collections use this to keep an axis set aligned
+            # with another pipeline's -- nt-genes carries six such targets,
+            # whose genes are absent from the AHBA table, so that a
+            # transcriptomic fingerprint still has all 22 of ntf's axes and
+            # the two can be overlaid. It scores NaN everywhere, which a
+            # radar renders as a visible gap.
+            pattern_rows[set_name] = np.full(len(parcels), np.nan)
+            density_rows[set_name] = np.full(len(parcels), np.nan)
+            continue
+
         present = [g for g in genes if g in table.index]
         missing = [g for g in genes if g not in table.index]
         if missing:
@@ -159,7 +181,7 @@ def build_profiles(
         pattern_rows[set_name] = _weighted_mean(zscored.loc[present].to_numpy(), weights)
         density_rows[set_name] = _weighted_mean(table.loc[present].to_numpy(), weights)
 
-    if not pattern_rows:
+    if not any(np.isfinite(row).any() for row in pattern_rows.values()):
         raise ReferenceSetError("no gene set retained any gene present in the expression table")
 
     pattern = pd.DataFrame.from_dict(pattern_rows, orient="index", columns=parcels)

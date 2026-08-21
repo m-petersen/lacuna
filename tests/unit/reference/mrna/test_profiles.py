@@ -93,6 +93,50 @@ class TestMissingData:
             build_profiles(table, {"Lost": {"GHOST": 1.0}})
 
 
+class TestDeclaredEmpty:
+    """A set with ``{}`` -- no genes listed at all -- is a collection's own
+    intentional placeholder axis (bundled collections use this to keep an
+    axis set aligned with another pipeline's, e.g. nt-genes), distinct from
+    a set that LISTED genes but lost every one of them to the table."""
+
+    def test_a_declared_empty_set_survives_as_all_nan(self):
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        pattern, density = build_profiles(table, {"S": {"A": 1.0}, "Placeholder": {}})
+        assert list(pattern.index) == ["S", "Placeholder"]
+        assert list(density.index) == ["S", "Placeholder"]
+        assert np.isnan(pattern.loc["Placeholder"]).all()
+        assert np.isnan(density.loc["Placeholder"]).all()
+
+    def test_a_declared_empty_set_is_not_warned_about(self, caplog):
+        """It is intentional, not an accident -- no 'dropping it' warning."""
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        with caplog.at_level("WARNING"):
+            build_profiles(table, {"S": {"A": 1.0}, "Placeholder": {}})
+        assert "Placeholder" not in caplog.text
+
+    def test_a_set_losing_every_listed_gene_is_still_dropped_not_kept(self, caplog):
+        """Distinguishes 'declared empty' from 'lost to the table': a set
+        that LISTED a gene still gets the drop-and-warn treatment."""
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        with caplog.at_level("WARNING"):
+            pattern, density = build_profiles(table, {"S": {"A": 1.0}, "Lost": {"GHOST": 1.0}})
+        assert list(pattern.index) == ["S"]
+        assert list(density.index) == ["S"]
+        assert "Lost" in caplog.text
+
+    def test_all_declared_empty_still_raises(self):
+        """Nothing could ever be scored, so this should raise just like the
+        all-lost case, not silently produce an all-NaN reference set."""
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        with pytest.raises(ReferenceSetError, match="no gene"):
+            build_profiles(table, {"Placeholder1": {}, "Placeholder2": {}})
+
+    def test_a_mix_of_declared_empty_and_scored_does_not_raise(self):
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        pattern, _ = build_profiles(table, {"S": {"A": 1.0}, "Placeholder": {}})
+        assert not pattern.loc["S"].isna().all()
+
+
 class TestShape:
     def test_both_frames_are_sets_by_parcels_in_table_column_order(self):
         table = _table({"A": [1.0, 2.0, 3.0], "B": [4.0, 5.0, 6.0]})

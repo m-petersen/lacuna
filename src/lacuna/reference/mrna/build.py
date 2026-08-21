@@ -46,7 +46,7 @@ from pathlib import Path
 import pandas as pd
 
 from lacuna.data.mrna import load_dataset
-from lacuna.reference.mrna.collections import parse_collection
+from lacuna.reference.mrna.collections import load_bundled_collection, parse_collection
 from lacuna.reference.mrna.parcels import combine_parcellations, combine_tables
 from lacuna.reference.mrna.profiles import build_profiles
 from lacuna.reference.roi import _read_labels, build_set_from_roi_table
@@ -82,6 +82,7 @@ def build_mrna_set(
     name: str,
     output_dir: str | Path,
     user_supplied: bool = False,
+    bundled_collection: str | None = None,
 ) -> ReferenceMapSet:
     """Paint a gene-set collection into a whole-brain ``ReferenceMapSet``,
     saving it into ``output_dir``.
@@ -114,6 +115,16 @@ def build_mrna_set(
         missing genes at WARNING (with names) instead of INFO when True --
         the coverage report a user needs when their own gene list loses
         members to NiSpace's donor-stability filter.
+    bundled_collection : str or None
+        Name of a gene-set collection lacuna ships itself (see
+        :data:`~lacuna.reference.mrna.collections.BUNDLED_COLLECTIONS`),
+        e.g. ``"nt-genes"``. When given, takes precedence over
+        ``inputs["collection"]``: the collection is loaded via
+        :func:`~lacuna.reference.mrna.collections.load_bundled_collection`
+        instead of parsed from a file, and ``inputs`` need not carry a
+        ``"collection"`` key at all (the caller should have passed
+        ``collection=None`` to
+        :func:`~lacuna.reference.mrna.fetch.ensure_mrna_inputs`).
 
     Returns
     -------
@@ -146,7 +157,10 @@ def build_mrna_set(
     subcortical_table = pd.read_csv(inputs["subcortical_table"], index_col=0)
     table = combine_tables(cortical_table, subcortical_table, labels)
 
-    gene_sets = parse_collection(inputs["collection"])
+    if bundled_collection is not None:
+        gene_sets = load_bundled_collection(bundled_collection)
+    else:
+        gene_sets = parse_collection(inputs["collection"])
     pattern, density = build_profiles(table, gene_sets, user_supplied=user_supplied)
 
     pattern_path = output_dir / _PATTERN_FILENAME
@@ -179,10 +193,13 @@ def build_mrna_set(
         normalize="none",
     )
 
+    collection_label = (
+        bundled_collection if bundled_collection is not None else Path(inputs["collection"]).stem
+    )
     pattern_set.density_maps = density_set.maps
     pattern_set.metadata["source"] = {
         "type": "gene_table",
-        "collection": Path(inputs["collection"]).stem,
+        "collection": collection_label,
         "parcellations": dataset["parcellations"],
         "subcortex_precedence": True,
     }

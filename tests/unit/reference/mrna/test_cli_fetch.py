@@ -27,6 +27,14 @@ class TestParser:
                 ["fetch", "mrna", "--collection", "SynGO", "--collection-file", "x.txt"]
             )
 
+    def test_bundled_collection_and_collection_file_are_mutually_exclusive(self):
+        """The mutex group is on the flags, not the value -- a bundled name
+        wired through --collection still trips it."""
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(
+                ["fetch", "mrna", "--collection", "nt-genes", "--collection-file", "x.txt"]
+            )
+
     def test_mrna_appears_in_the_fetch_listing(self, capsys):
         main(["fetch", "--list"])
         assert "mrna" in capsys.readouterr().out
@@ -45,6 +53,28 @@ class TestCommand:
         assert code == 0
         assert ensure.call_args.kwargs["collection"] == "SynGO"
         assert build.called
+
+    def test_a_bundled_collection_skips_the_download(self, tmp_path):
+        """'nt-genes' is shipped with lacuna itself; --collection nt-genes
+        must not attempt to download a NiSpace collection of that name."""
+        with (
+            patch("lacuna.reference.mrna.fetch.ensure_mrna_inputs") as ensure,
+            patch("lacuna.reference.mrna.build.build_mrna_set") as build,
+        ):
+            ensure.return_value = {}
+            code = main(
+                [
+                    "fetch",
+                    "mrna",
+                    "--collection",
+                    "nt-genes",
+                    "--output-dir",
+                    str(tmp_path / "out"),
+                ]
+            )
+        assert code == 0
+        assert ensure.call_args.kwargs["collection"] is None
+        assert build.call_args.kwargs.get("bundled_collection") == "nt-genes"
 
     def test_collection_file_skips_the_download_of_a_collection(self, tmp_path):
         genes = tmp_path / "mine.txt"

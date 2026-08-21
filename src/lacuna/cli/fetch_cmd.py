@@ -107,11 +107,13 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
 def _handle_mrna(args: argparse.Namespace) -> int:
     """Download the AHBA mRNA inputs and build a painted gene-set reference set.
 
-    Two ways to choose the targets: ``--collection`` downloads a NiSpace
-    gene-set collection; ``--collection-file`` supplies one locally instead
-    -- it REPLACES rather than merges with a NiSpace collection, and is
-    scored in user-supplied mode so genes missing from the expression table
-    are reported loudly rather than quietly dropped.
+    Two ways to choose the targets: ``--collection`` names either a
+    collection lacuna ships itself (see ``BUNDLED_COLLECTIONS``, e.g.
+    ``"nt-genes"``) or a NiSpace collection to download -- the bundled name
+    wins if a name were ever to match both; ``--collection-file`` supplies
+    one locally instead -- it REPLACES rather than merges with either, and
+    is scored in user-supplied mode so genes missing from the expression
+    table are reported loudly rather than quietly dropped.
 
     ``build_mrna_set`` both paints the set and persists it into
     ``output_dir`` (one NIfTI per target plus ``provenance.json``, via
@@ -123,9 +125,11 @@ def _handle_mrna(args: argparse.Namespace) -> int:
     from lacuna.reference.errors import ReferenceSetError
     from lacuna.reference.mrna import build as mrna_build
     from lacuna.reference.mrna import fetch as mrna_fetch
+    from lacuna.reference.mrna.collections import BUNDLED_COLLECTIONS
 
     collection_file = getattr(args, "collection_file", None)
     collection = getattr(args, "collection", None)
+    bundled_collection = None
 
     if collection_file is not None:
         collection_file = _Path(collection_file)
@@ -133,6 +137,10 @@ def _handle_mrna(args: argparse.Namespace) -> int:
             print(f"Error: Collection file not found: {collection_file}")
             return 1
         target_name = collection_file.stem
+        download_collection = None
+    elif collection in BUNDLED_COLLECTIONS:
+        target_name = collection
+        bundled_collection = collection
         download_collection = None
     else:
         target_name = collection
@@ -149,6 +157,8 @@ def _handle_mrna(args: argparse.Namespace) -> int:
     print("Fetching transcriptomic (AHBA) mRNA reference maps...")
     if collection_file is not None:
         print(f"  Collection: {collection_file} (user-supplied)")
+    elif bundled_collection is not None:
+        print(f"  Collection: {bundled_collection} (bundled)")
     else:
         print(f"  Collection: {collection}")
     print(f"  Output: {output_dir}")
@@ -166,6 +176,7 @@ def _handle_mrna(args: argparse.Namespace) -> int:
             name="mrna",
             output_dir=output_dir,
             user_supplied=collection_file is not None,
+            bundled_collection=bundled_collection,
         )
     except (ReferenceSetError, OSError, ValueError) as e:
         print(f"Error: {e}")
