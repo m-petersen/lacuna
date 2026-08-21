@@ -420,8 +420,16 @@ def _write_functional_networkmaps(
     """
     paths = []
     for j, target in enumerate(refset.targets):
-        volume = np.zeros(tuple(mask_shape), dtype=np.float32)
-        volume[mask_indices[0], mask_indices[1], mask_indices[2]] = mean_correlations[:, j]
+        column = mean_correlations[:, j]
+        if np.all(np.isnan(column)):
+            # Target empty on the connectome grid (see build_functional_product).
+            # NaN everywhere, not zeros: a zero-filled volume would read as a
+            # real correlation of zero to the spatial scorer and to anyone
+            # opening the file, and the per-target map must exist either way.
+            volume = np.full(tuple(mask_shape), np.nan, dtype=np.float32)
+        else:
+            volume = np.zeros(tuple(mask_shape), dtype=np.float32)
+            volume[mask_indices[0], mask_indices[1], mask_indices[2]] = column
         path = _networkmap_path(output_dir, target)
         path.parent.mkdir(parents=True, exist_ok=True)
         nib.save(nib.Nifti1Image(volume, np.asarray(mask_affine)), path)
@@ -726,32 +734,59 @@ def build_functional_product(
     mask_shape = mask_info["mask_shape"]
 
     matrix = _refset_matrix_on_grid(refset, mask_indices, mask_affine, mask_shape)
-    mask1 = _stage1_mask(matrix)
+
+    # A target with no nonzero voxel anywhere on the connectome grid carries no
+    # spatial pattern to correlate against -- an intentionally empty gene set,
+    # for instance. Intersecting it into the stage-1 mask would empty the mask
+    # and take every other target down with it, which breaks the univariate
+    # contract: no target's presence may change another's score. Drop it from
+    # the intersection and carry it through as a NaN axis, exactly as the focal
+    # lens already treats it.
+    informative = matrix.any(axis=1)
+    if not informative.any():
+        raise ReferenceSetError(
+            f"Set '{refset.name}': every target map is empty on the connectome's "
+            "voxel grid, so there is nothing to build a functional product from."
+        )
+    informative_names = [refset.targets[i] for i in np.flatnonzero(informative)]
+    if not informative.all():
+        empty_names = ", ".join(f"'{refset.targets[i]}'" for i in np.flatnonzero(~informative))
+        logger.warning(
+            "Set '%s': target(s) %s are empty on the connectome's voxel grid. They are "
+            "excluded from the stage-1 mask and scored NaN by the functional lens; the "
+            "remaining %d target(s) are unaffected.",
+            refset.name,
+            empty_names,
+            len(informative_names),
+        )
+
+    informative_matrix = matrix[informative]
+    mask1 = _stage1_mask(informative_matrix)
     if not mask1.any():
         raise ReferenceSetError(
             f"Set '{refset.name}': stage-1 mask is empty (no voxel is nonzero across "
-            "all target maps within the connectome mask)."
+            "all non-empty target maps within the connectome mask)."
         )
     # Constant maps are rejected HERE, before any connectome batch is
     # read: the same condition raised from inside the per-subject loop
     # (see the backstop in _stage1_timeseries) would surface an hour
     # into a GSP1000 pass, and with only column indices instead of the
     # set and target names a CLI user can actually act on.
-    flat = np.flatnonzero(matrix[:, mask1].std(axis=1) == 0)
+    flat = np.flatnonzero(informative_matrix[:, mask1].std(axis=1) == 0)
     if flat.size:
-        flat_names = ", ".join(f"'{refset.targets[i]}'" for i in flat)
+        flat_names = ", ".join(f"'{informative_names[i]}'" for i in flat)
         raise ReferenceSetError(
             f"Set '{refset.name}': target map(s) {flat_names} are constant "
             "over the stage-1 mask, so their spatial correlation with the "
             "BOLD signal is undefined. This usually means a map is empty "
             "or near-empty on the connectome's voxel grid."
         )
-    _log_target_correlations(refset.name, refset.targets, matrix, mask1)
+    _log_target_correlations(refset.name, informative_names, informative_matrix, mask1)
     rows_per_subject: list[np.ndarray] = []
     # Running sum of per-subject voxel-target correlations for the network
     # maps -- accumulated during the same pass, so the maps cost no extra
     # connectome read.
-    netmap_sum = np.zeros((len(mask_indices[0]), len(refset.targets)))
+    netmap_sum = np.zeros((len(mask_indices[0]), len(informative_names)))
 
     subject_keys: list[str] = []
     batch_iter = progress_bar(
@@ -770,7 +805,7 @@ def build_functional_product(
         for i in range(n_subjects):
             subject_keys.append(subject_key(bf, i))
             bold = batch_ts[i]  # (n_timepoints, n_voxels)
-            rows = _stage1_timeseries(bold, matrix, mask1)
+            rows = _stage1_timeseries(bold, informative_matrix, mask1)
             rows_per_subject.append(rows)
             netmap_sum += _voxel_target_correlations(bold, rows)
         del batch_ts
@@ -779,10 +814,20 @@ def build_functional_product(
         raise ReferenceSetError(f"Connectome at {connectome_path} yielded zero subjects.")
 
     created_at = datetime.now(timezone.utc).isoformat()
-    stacked = np.stack(rows_per_subject, axis=0).astype(np.float32)  # (n_sub, T, k)
+    # Scatter the informative-only results back to full set width. Empty
+    # targets keep their place in the axis order and carry NaN, so a set's
+    # target list means the same thing at every lens.
+    scored = np.stack(rows_per_subject, axis=0).astype(np.float32)  # (n_sub, T, k_inf)
+    stacked = np.full(
+        (scored.shape[0], scored.shape[1], len(refset.targets)), np.nan, dtype=np.float32
+    )
+    stacked[:, :, informative] = scored
+
+    netmap_mean = np.full((netmap_sum.shape[0], len(refset.targets)), np.nan)
+    netmap_mean[:, informative] = netmap_sum / len(subject_keys)
     netmap_paths = _write_functional_networkmaps(
         refset,
-        netmap_sum / len(subject_keys),
+        netmap_mean,
         mask_indices,
         mask_affine,
         mask_shape,

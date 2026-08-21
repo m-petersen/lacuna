@@ -304,6 +304,60 @@ class TestFunctionalProduct:
         with pytest.raises(ReferenceSetError):
             build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
 
+    def test_empty_target_does_not_veto_the_others(self, fake_connectome, tmp_path):
+        """An empty target must not change any other target's stage-1 timeseries.
+
+        A declared-empty axis (an intentionally empty gene set, say) is all
+        zeros, so intersecting it into the stage-1 mask would empty the mask
+        and fail the whole build. It must instead be dropped from the
+        intersection and scored NaN, leaving the informative targets bit-for-bit
+        identical to a set that never contained it -- that is the univariate
+        contract.
+        """
+        rng = np.random.default_rng(23)
+        n_vox = len(VOXEL_COORDS)
+        a, b = rng.standard_normal(n_vox), rng.standard_normal(n_vox)
+
+        with_empty = build_functional_product(
+            _make_refset("withempty", {"A": a, "Z": np.zeros(n_vox), "B": b}),
+            connectome_path=fake_connectome,
+            output_dir=tmp_path / "with",
+        )
+        without = build_functional_product(
+            _make_refset("without", {"A": a, "B": b}),
+            connectome_path=fake_connectome,
+            output_dir=tmp_path / "without",
+        )
+
+        assert with_empty.targets == ["A", "Z", "B"]
+        z = with_empty.targets.index("Z")
+        assert np.all(np.isnan(with_empty.timeseries[:, :, z]))
+
+        for target in ("A", "B"):
+            np.testing.assert_array_equal(
+                with_empty.timeseries[:, :, with_empty.targets.index(target)],
+                without.timeseries[:, :, without.targets.index(target)],
+            )
+
+    def test_empty_target_networkmap_is_all_nan(self, fake_connectome, tmp_path):
+        """The empty target still gets a map file, and it is NaN, not zeros.
+
+        The spatial scorer requires one network map per target, so the file
+        must exist; zeros would read as a genuine correlation of zero.
+        """
+        n_vox = len(VOXEL_COORDS)
+        rng = np.random.default_rng(24)
+        build_functional_product(
+            _make_refset("nanmap", {"A": rng.standard_normal(n_vox), "Z": np.zeros(n_vox)}),
+            connectome_path=fake_connectome,
+            output_dir=tmp_path,
+        )
+        z_map = tmp_path / "target-Z_lens-functional_networkmap.nii.gz"
+        a_map = tmp_path / "target-A_lens-functional_networkmap.nii.gz"
+        assert z_map.exists() and a_map.exists()
+        assert np.all(np.isnan(np.asarray(nib.load(z_map).dataobj)))
+        assert np.any(np.isfinite(np.asarray(nib.load(a_map).dataobj)))
+
     def test_each_target_is_correlated_independently(self, fake_connectome, tmp_path):
         """Stage 1 must equal a naive per-frame, per-target correlation loop.
 
