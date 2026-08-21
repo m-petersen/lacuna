@@ -72,3 +72,40 @@ def combine_parcellations(
 
     image = nib.Nifti1Image(combined.astype(np.int16), cortical_image.affine)
     return image, [*cortical_labels, *subcortical_labels]
+
+
+def combine_tables(cortical_table, subcortical_table, labels: list[str]):
+    """Join two gene x parcel tables into one, columns in ``labels`` order.
+
+    Only genes present in BOTH tables survive: a gene missing from either
+    has no whole-brain profile, and carrying it with half its parcels
+    silently NaN would bias every set it belongs to. Gene order follows the
+    cortical table, so the result is deterministic. The dropped count is
+    logged.
+    """
+    import pandas as pd
+
+    subcortical_genes = set(subcortical_table.index)
+    shared = [gene for gene in cortical_table.index if gene in subcortical_genes]
+    if not shared:
+        raise ReferenceSetError(
+            "The cortical and subcortical expression tables share no genes; "
+            "they are probably from different NiSpace releases."
+        )
+    dropped = len(set(cortical_table.index) | subcortical_genes) - len(shared)
+    if dropped:
+        logger.info(
+            "Expression tables: %d gene(s) present in only one table were dropped; "
+            "%d shared gene(s) retained.",
+            dropped,
+            len(shared),
+        )
+
+    table = pd.concat([cortical_table.loc[shared], subcortical_table.loc[shared]], axis=1)
+    if list(table.columns) != list(labels):
+        raise ReferenceSetError(
+            f"Combined table has {len(table.columns)} column(s) that do not match the "
+            f"{len(labels)} parcellation label(s) in order; the tables and the "
+            f"parcellations must come from the same NiSpace commit."
+        )
+    return table

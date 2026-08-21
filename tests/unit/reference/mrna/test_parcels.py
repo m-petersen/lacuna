@@ -53,3 +53,68 @@ class TestCombineParcellations:
         subcortex = _image([[[0, 0]]])
         with pytest.raises(ReferenceSetError, match="label"):
             combine_parcellations(cortex, ["only-one"], subcortex, [])
+
+
+class TestCombineTables:
+    def _frame(self, genes, columns):
+        import pandas as pd
+
+        data = np.arange(len(genes) * len(columns), dtype=float).reshape(len(genes), len(columns))
+        return pd.DataFrame(data, index=genes, columns=columns)
+
+    def test_columns_follow_the_combined_label_order(self):
+        from lacuna.reference.mrna.parcels import combine_tables
+
+        cortical = self._frame(["G1", "G2"], ["ctxA", "ctxB"])
+        subcortical = self._frame(["G1", "G2"], ["subA"])
+        table = combine_tables(cortical, subcortical, ["ctxA", "ctxB", "subA"])
+        assert list(table.columns) == ["ctxA", "ctxB", "subA"]
+        assert list(table.index) == ["G1", "G2"]
+
+    def test_values_land_under_the_right_parcel(self):
+        import pandas as pd
+
+        from lacuna.reference.mrna.parcels import combine_tables
+
+        cortical = pd.DataFrame([[1.0, 2.0]], index=["G1"], columns=["ctxA", "ctxB"])
+        subcortical = pd.DataFrame([[9.0]], index=["G1"], columns=["subA"])
+        table = combine_tables(cortical, subcortical, ["ctxA", "ctxB", "subA"])
+        assert table.loc["G1", "ctxA"] == 1.0
+        assert table.loc["G1", "ctxB"] == 2.0
+        assert table.loc["G1", "subA"] == 9.0
+
+    def test_only_genes_in_both_tables_survive(self, caplog):
+        from lacuna.reference.mrna.parcels import combine_tables
+
+        cortical = self._frame(["G1", "G2", "G3"], ["ctxA"])
+        subcortical = self._frame(["G2", "G3", "G4"], ["subA"])
+        with caplog.at_level("INFO"):
+            table = combine_tables(cortical, subcortical, ["ctxA", "subA"])
+        assert list(table.index) == ["G2", "G3"]
+        assert "G1" not in table.index and "G4" not in table.index
+        assert "2" in caplog.text  # two genes dropped
+
+    def test_gene_order_is_deterministic(self):
+        """Painting and profile building both index by position later."""
+        from lacuna.reference.mrna.parcels import combine_tables
+
+        cortical = self._frame(["G3", "G1", "G2"], ["ctxA"])
+        subcortical = self._frame(["G1", "G2", "G3"], ["subA"])
+        table = combine_tables(cortical, subcortical, ["ctxA", "subA"])
+        assert list(table.index) == ["G3", "G1", "G2"]  # cortical table's order
+
+    def test_label_mismatch_raises(self):
+        from lacuna.reference.mrna.parcels import combine_tables
+
+        cortical = self._frame(["G1"], ["ctxA"])
+        subcortical = self._frame(["G1"], ["subA"])
+        with pytest.raises(ReferenceSetError, match="column"):
+            combine_tables(cortical, subcortical, ["ctxA", "WRONG"])
+
+    def test_no_shared_genes_raises(self):
+        from lacuna.reference.mrna.parcels import combine_tables
+
+        cortical = self._frame(["G1"], ["ctxA"])
+        subcortical = self._frame(["G9"], ["subA"])
+        with pytest.raises(ReferenceSetError, match="no genes"):
+            combine_tables(cortical, subcortical, ["ctxA", "subA"])
