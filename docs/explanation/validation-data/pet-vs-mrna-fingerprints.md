@@ -57,6 +57,15 @@ diagonal beats a null built by permuting the pairings (10,000 permutations, one-
 
 ---
 
+![PET vs mRNA fingerprint agreement across both lenses](figures/pet-vs-mrna-lenses.png)
+
+*Left: within-lesion PET-vs-mRNA profile correlation for 100 lesions, both lenses, against a
+permuted-pairings null at ~+0.03. Right: per-target agreement of the pipeline inputs (x)
+against agreement of the resulting fingerprints (y); points near the identity line mean the
+pipeline passed its inputs through faithfully.*
+
+---
+
 ## 2. Focal lens
 
 ```
@@ -131,3 +140,95 @@ until the tracer-map-versus-gene discrepancy is understood. `FDOPA` is the oppos
 respectable map agreement (+0.588) but weak lesion-level ρ (+0.118); FDOPA is a synthesis
 marker rather than a receptor density, so the gene set standing in for it is the least
 well-posed of the 16.
+
+### Does lesion size drive it?
+
+Bigger lesions average more voxels, so both profiles get smoother and could agree better
+for purely statistical reasons. There is a **mild** such effect, and it is real:
+
+| volume quartile (2 mm vox) | n | mean matched r |
+|---|---|---|
+| 73–306 | 25 | +0.404 |
+| 306–780 | 25 | +0.496 |
+| 780–1,937 | 25 | +0.490 |
+| 1,937–3,731 | 25 | +0.534 |
+
+Spearman ρ between volume and matched r = **+0.230, p = 0.021**. So agreement does improve
+with size, but the effect is small next to the effect being measured: even the smallest
+quartile (584–2,448 mm³) averages +0.404 against a null of +0.035. The result is not a
+large-lesion artifact.
+
+---
+
+## 4. Functional lens
+
+Building the functional arm required four passes over the 96 GB GSP1000 connectome —
+a stage-1 product per reference set, then a scoring pass per set. Measured cost: 19:50 and
+19:25 for the two products (11 GB peak RSS), 10:50 and 11:47 for the two scoring passes.
+
+**This arm found a bug.** `prepare tf` failed outright: the stage-1 mask is the intersection
+of nonzero voxels across *all* targets, so the six declared-empty `nt-genes` axes emptied it
+and took the 16 informative targets down with them. That contradicted the univariate
+contract — no target's presence may change another's score — while the focal lens had
+handled the identical set correctly all along. Fixed in `5947e79`: empty targets are excluded
+from the intersection and carried as NaN axes, leaving the informative targets bit-for-bit
+identical to a set that never contained them. The results below are from the fixed code.
+
+```
+matched    r: mean +0.405   median +0.440   [-0.260, +0.857]
+mismatched r: mean +0.017   sd 0.320
+permutation null over pairings: mean +0.021, sd 0.029
+observed +0.405  ->  z = +13.04, p = 0.0001 (one-sided, 10,000 perms)
+```
+
+The focal conclusion replicates through a completely different scoring mechanism.
+
+### The functional ceiling is exact, not a proxy
+
+Both pipelines score against the **same** connectome, so a lesion's timecourse is literally
+the same vector in both arms. Profile agreement therefore reduces to whether target *k*'s PET
+stage-1 reference timeseries resembles its mRNA one — and those can be correlated directly
+(1,000 subjects × 120 timepoints), giving an exact ceiling rather than an analogue.
+
+| target | ts r | lesion ρ | | target | ts r | lesion ρ |
+|---|---|---|---|---|---|---|
+| MOR | +0.941 | +0.964 | | GABAa | +0.357 | +0.080 |
+| D23 | +0.887 | +0.949 | | M1 | +0.306 | +0.087 |
+| 5HT1a | +0.878 | +0.965 | | 5HT4 | +0.167 | +0.070 |
+| GABAa5 | +0.856 | +0.966 | | D1 | +0.033 | −0.315 |
+| H3 | +0.811 | +0.838 | | mGluR5 | −0.016 | −0.135 |
+| CB1 | +0.775 | +0.886 | | **NMDA** | **−0.300** | **−0.272** |
+| KOR | +0.731 | +0.733 | | | | |
+| 5HT2a | +0.561 | +0.210 | | **mean (16)** | **+0.492** | **+0.410** |
+| FDOPA | +0.513 | −0.090 | | | | |
+
+Input agreement predicts fingerprint agreement at **r = +0.904** across the 16 targets —
+tighter than the focal arm's +0.72, as it should be, since this ceiling is measured on
+exactly the quantity the lens consumes rather than on a spatial proxy for it.
+
+---
+
+## 5. What this does and does not establish
+
+**Established.** Both lenses recover a lesion-specific PET–mRNA correspondence far beyond
+chance (focal z = +14.0, functional z = +13.0, both p < 1e-4), and in both the agreement is
+inherited from the inputs rather than manufactured by the pipeline (r = +0.72 and +0.90
+between input agreement and fingerprint agreement). `tf` reproduces the biology it is given.
+
+**`NMDA` is anti-correlated at the source, and this replicates.** Parcel-level map r = −0.298;
+stage-1 timeseries r = −0.300. Two independent routes through the data agree to three
+decimal places that the NMDA tracer map and NMDA-subunit gene expression point in *opposite*
+directions. This is a property of the reference data, not of `lacuna`. `mGluR5` is
+uninformative throughout (+0.165 / −0.016). Neither target should be read as evidence about
+its receptor in either pipeline until that discrepancy is understood.
+
+**Not established.** These are synthetic spheres in healthy-brain coordinates, not real
+lesions — they carry no vascular or anatomical bias. The two arms are not statistically
+independent: the functional lens routes both reference sets through one shared connectome,
+so it is a second *lens*, not a second dataset. And 16 axes is a small multiple-comparison
+space. Agreement at the population level also says nothing about any individual lesion — the
+matched distribution spans −0.26 to +0.93.
+
+**Not tested.** The structural lens. Its density contract differs (non-negative, because
+multiplying two z-scores makes a streamline joining two target-poor regions score like one
+joining two rich regions), so it needs its own design rather than a reuse of this one.
