@@ -711,9 +711,14 @@ class TestReportWithTwoFingerprintPipelines:
                 )
         build_reports(root)
         html = (root / "reports" / "sub-01_report.html").read_text()
-        # both pipelines' focal fingerprints appear as their own sections
-        assert html.count("focal") >= 2
-        assert "radar" in html
+        # each pipeline gets its own "focal" lens group (the ntf-only
+        # special case in the report builder must not swallow tf's), each
+        # with its own radar figure, and both render as fingerprint parcel
+        # tables (label_header="target") rather than the generic atlas
+        # table used by non-fingerprint analyses.
+        assert html.count("<h2>focal</h2>") == 2
+        assert html.count("radar.png") == 2
+        assert "<th>target</th>" in html
 
     def test_a_tf_only_tree_does_not_crash_the_section_ordering(self, tmp_path):
         """_ANALYSIS_ORDER.index() must not raise for a pipeline it predates."""

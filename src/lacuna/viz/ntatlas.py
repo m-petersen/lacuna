@@ -245,20 +245,55 @@ SYSTEM_COLORS = {
 }
 
 
-def fingerprint_axis_order(targets) -> list[str]:
-    """Targets ordered by NT system (alphabetical, 'Other' last), then name."""
-    systems = _target_systems()
+def fingerprint_axis_order(targets, strategy: str = "nt-system") -> list[str]:
+    """Targets ordered per the pipeline's axis strategy.
 
-    def key(target: str):
-        system = systems.get(target, "Other")
-        return (system == "Other", system, target)
+    ``"nt-system"`` groups by neurotransmitter system (alphabetical, 'Other'
+    last), then name -- this is ntf's ordering and the default, unchanged
+    from before ``strategy`` existed. Any other value, including an unknown
+    one, sorts plainly by name: a plot is not worth crashing a report over
+    a bad strategy name, and gene-set targets (tf) have no NT system to
+    group by in the first place.
+    """
+    if strategy == "nt-system":
+        systems = _target_systems()
 
-    return sorted(targets, key=key)
+        def key(target: str):
+            system = systems.get(target, "Other")
+            return (system == "Other", system, target)
+
+        return sorted(targets, key=key)
+    return sorted(targets)
 
 
-def render_fingerprint_radar(values, *, title: str, output_path: Path) -> Path:
-    """One fingerprint as a radar PNG: axes ordered by NT system, colored per
-    system, values as a filled outline with per-target markers.
+def _axis_colors(targets, strategy: str) -> dict[str, str]:
+    """One display color per target, per axis strategy.
+
+    ``"nt-system"`` colors by neurotransmitter system (today's ntf
+    behavior). Any other strategy has no grouping to communicate, so every
+    target gets the same neutral color -- the same one ``"nt-system"``
+    already uses for targets outside its systems.
+    """
+    if strategy == "nt-system":
+        systems = _target_systems()
+        return {
+            target: SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"])
+            for target in targets
+        }
+    return dict.fromkeys(targets, SYSTEM_COLORS["Other"])
+
+
+def render_fingerprint_radar(
+    values, *, title: str, output_path: Path, strategy: str = "nt-system"
+) -> Path:
+    """One fingerprint as a radar PNG: axes ordered and colored per
+    ``strategy``, values as a filled outline with per-target markers.
+
+    ``strategy="nt-system"`` (ntf's, and the default) groups and colors
+    axes by neurotransmitter system, with a legend naming the systems
+    present. Any other strategy (``"alphabetical"``, tf's) sorts by name
+    and uses a single neutral color for every axis -- there is no grouping
+    to communicate, so no legend is drawn either.
 
     NaN values (e.g. a focal lens outside the set's support, or a structural
     lens with no intersecting streamlines) break the outline and get no
@@ -273,7 +308,8 @@ def render_fingerprint_radar(values, *, title: str, output_path: Path) -> Path:
     import numpy as np
 
     systems = _target_systems()
-    targets = fingerprint_axis_order(values)
+    targets = fingerprint_axis_order(values, strategy=strategy)
+    colors = _axis_colors(targets, strategy)
     data = np.array([float(values[t]) for t in targets])
     n = len(targets)
     # Plain increasing angles: with theta zero at N and direction -1 below,
@@ -299,8 +335,7 @@ def render_fingerprint_radar(values, *, title: str, output_path: Path) -> Path:
 
         for angle, value, target in zip(angles, data, targets, strict=True):
             if np.isfinite(value):
-                color = SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"])
-                ax.plot(angle, value, "o", markersize=5.5, color=color, zorder=4)
+                ax.plot(angle, value, "o", markersize=5.5, color=colors[target], zorder=4)
 
         # zero reference ring when the profile crosses zero
         if lo < 0.0 < hi:
@@ -313,32 +348,33 @@ def render_fingerprint_radar(values, *, title: str, output_path: Path) -> Path:
         ax.set_xticks(angles)
         ax.set_xticklabels(targets, fontsize=8)
         for label, target in zip(ax.get_xticklabels(), targets, strict=True):
-            label.set_color(SYSTEM_COLORS.get(systems.get(target, "Other"), SYSTEM_COLORS["Other"]))
+            label.set_color(colors[target])
         ax.tick_params(axis="y", labelsize=7, colors="#888888")
         ax.set_yticks(np.linspace(lo, hi, 4))
         ax.grid(color="#DDDDDD", linewidth=0.6)
         ax.spines["polar"].set_color("#CCCCCC")
         ax.set_title(title, fontsize=11, pad=18, color="#2F3B4C")
 
-        present = []
-        for target in targets:
-            system = systems.get(target, "Other")
-            if system not in present:
-                present.append(system)
-        from matplotlib.lines import Line2D
+        if strategy == "nt-system":
+            present = []
+            for target in targets:
+                system = systems.get(target, "Other")
+                if system not in present:
+                    present.append(system)
+            from matplotlib.lines import Line2D
 
-        handles = [
-            Line2D([], [], marker="o", linestyle="", color=SYSTEM_COLORS[s], label=s)
-            for s in present
-        ]
-        ax.legend(
-            handles=handles,
-            loc="center left",
-            bbox_to_anchor=(1.12, 0.5),
-            frameon=False,
-            fontsize=8,
-            handletextpad=0.4,
-        )
+            handles = [
+                Line2D([], [], marker="o", linestyle="", color=SYSTEM_COLORS[s], label=s)
+                for s in present
+            ]
+            ax.legend(
+                handles=handles,
+                loc="center left",
+                bbox_to_anchor=(1.12, 0.5),
+                frameon=False,
+                fontsize=8,
+                handletextpad=0.4,
+            )
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
@@ -375,15 +411,18 @@ def _overlap_colors(labels) -> dict[str, str]:
     return colors
 
 
-def render_fingerprint_overlap_radar(values_by_lens, *, title: str, output_path: Path) -> Path:
+def render_fingerprint_overlap_radar(
+    values_by_lens, *, title: str, output_path: Path, strategy: str = "nt-system"
+) -> Path:
     """All lenses of one subject overlaid on a single radar.
 
     Cross-lens magnitudes are not comparable, so each lens's vector is
     z-scored within the subject before plotting (NaN-aware) -- the overlay
     compares SHAPES, exactly the quantity that is comparable across lenses.
-    Axis ordering matches the per-lens radars (NT system, then alphabet);
+    Axis ordering matches the per-lens radars (``strategy``, same default);
     per-target system markers are deliberately omitted here -- color
-    distinguishes the lenses instead.
+    distinguishes the lenses instead, so ``strategy`` only ever affects
+    axis order here, never color.
     """
     import warnings as _warnings
 
@@ -396,7 +435,9 @@ def render_fingerprint_overlap_radar(values_by_lens, *, title: str, output_path:
     if len(values_by_lens) < 2:
         raise ValueError(f"Overlap radar needs at least two lenses, got {len(values_by_lens)}.")
 
-    targets = fingerprint_axis_order(set().union(*(v.keys() for v in values_by_lens.values())))
+    targets = fingerprint_axis_order(
+        set().union(*(v.keys() for v in values_by_lens.values())), strategy=strategy
+    )
     n = len(targets)
     angles = np.arange(n) * 2 * np.pi / n  # axis 0 at top, clockwise (see below)
 

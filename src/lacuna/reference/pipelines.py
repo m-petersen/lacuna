@@ -48,6 +48,20 @@ class FingerprintPipeline:
         reference-set directory, e.g. ``"lacuna prepare ntf"``. Named in
         error messages when a lens's product (or its containing directory)
         needs to be (re)built.
+    axis_strategy : str
+        NAME of the radar-axis ordering/coloring strategy for this
+        pipeline's fingerprints, resolved by the viz layer
+        (``lacuna.viz.ntatlas.fingerprint_axis_order``). A name rather than
+        a callable so this registry never has to import plotting code.
+        ``"nt-system"`` groups and colors axes by neurotransmitter system;
+        ``"alphabetical"`` sorts by target name with a single color -- the
+        right default for a domain (like tf's gene sets) with no such
+        grouping.
+    map_noun : str
+        The noun this pipeline uses for its raw per-target maps in report
+        prose, e.g. ``"neurotransmitter maps"`` / ``"gene-set expression
+        maps"``. Used to phrase the focal-lens lesion facet caption in the
+        pipeline's own vocabulary instead of a hardcoded NT-specific one.
     """
 
     method: str
@@ -58,6 +72,8 @@ class FingerprintPipeline:
     dir_flag: str = ""
     fetch_command: str = ""
     prepare_command: str = ""
+    axis_strategy: str = "alphabetical"
+    map_noun: str = ""
 
 
 FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
@@ -69,6 +85,8 @@ FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
         dir_flag="--ntatlas-dir",
         fetch_command="lacuna fetch ntatlas",
         prepare_command="lacuna prepare ntf",
+        axis_strategy="nt-system",
+        map_noun="neurotransmitter maps",
     ),
     "tf": FingerprintPipeline(
         method="tf",
@@ -78,6 +96,8 @@ FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
         dir_flag="--mrna-dir",
         fetch_command="lacuna fetch mrna",
         prepare_command="lacuna prepare tf",
+        axis_strategy="alphabetical",
+        map_noun="gene-set expression maps",
     ),
 }
 

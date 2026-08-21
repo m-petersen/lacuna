@@ -771,12 +771,13 @@ def _feature_section(
 
         # any fingerprint pipeline's parcel feature gets a radar figure
         # above the folded table; the radar also serves as the section
-        # thumbnail on the index. render_fingerprint_radar's axis
-        # grouping/coloring is NT-system-aware today (falls back to a
-        # single "Other" bucket for targets outside that grouping, e.g.
-        # tf's gene sets) -- generalizing that grouping is separate work.
+        # thumbnail on the index. Axis grouping/coloring follows the
+        # pipeline's registered axis_strategy (nt-system for ntf,
+        # alphabetical for tf's gene sets) -- the registry names the
+        # strategy, render_fingerprint_radar resolves it.
         radar_html = ""
         if is_fingerprint(feature.analysis):
+            from lacuna.reference.pipelines import get_pipeline
             from lacuna.viz.ntatlas import render_fingerprint_radar
 
             radar_path = (
@@ -789,6 +790,7 @@ def _feature_section(
                 container.data,
                 title=f"{heading} fingerprint",
                 output_path=radar_path,
+                strategy=get_pipeline(feature.analysis).axis_strategy,
             )
             if radar_result["ok"]:
                 fig = {"ok": True, "src": _to_src(radar_result["value"], reports_dir, bundle)}
@@ -857,18 +859,26 @@ def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | N
 
 
 # facet headings say what the reader is literally looking at, per lens.
-# "functional"/"structural" are already domain-neutral and shared by any
-# fingerprint pipeline; "focal" names the target family literally
-# ("neurotransmitter maps") and is intentionally left NT-specific here --
-# generalizing its wording per pipeline (e.g. "gene-set expression maps"
-# for tf) is visualization-layer work, not this task's scope, and ntf's
-# existing report text must stay byte-identical. A tf report that reaches
-# this facet will show mislabeled but non-crashing text until that lands.
-_NTF_FACET_HEADINGS = {
-    "focal": "lesion mask on raw neurotransmitter maps",
+# "functional"/"structural" are domain-neutral and shared verbatim by any
+# fingerprint pipeline. "focal" names the target family literally, and that
+# family differs by pipeline (ntf's raw NT maps vs. tf's gene-set
+# expression maps), so its wording comes from the registry's per-pipeline
+# map_noun rather than being hardcoded -- ntf keeps its exact existing
+# text ("neurotransmitter maps") since that is also its map_noun.
+_FACET_HEADINGS = {
     "functional": "lesion mask on functional network maps",
     "structural": "lesion mask on structural network maps",
 }
+
+
+def _facet_heading(lens: str, analysis: str) -> str:
+    """Caption for one lens's lesion facet section, in that pipeline's own
+    vocabulary for "focal" (see ``_FACET_HEADINGS`` above)."""
+    if lens == "focal":
+        from lacuna.reference.pipelines import get_pipeline
+
+        return f"lesion mask on raw {get_pipeline(analysis).map_noun}"
+    return _FACET_HEADINGS[lens]
 
 
 def _ntf_lesion_facet_sections(
@@ -897,9 +907,10 @@ def _ntf_lesion_facet_sections(
 
     from lacuna.viz.ntatlas import LENS_MAP_TEMPLATES, render_lesion_overlap_facet
 
+    analysis = parcel_features[0].analysis
     sections: dict[str, dict] = {}
     for lens in dict.fromkeys(f.token for f in parcel_features if f.token in LENS_MAP_TEMPLATES):
-        heading = _NTF_FACET_HEADINGS[lens]
+        heading = _facet_heading(lens, analysis)
         slot = f"{subject_name}: ntf {lens} lesion facet"
         out_path = image_root / subject_name / f"ntf_{lens}_lesion_facet.png"
         result = _safe_render(
@@ -1010,14 +1021,21 @@ def _ntf_overlap_sections(
 ) -> list[dict]:
     """One lens-overlap radar for a subject with >= 2 lenses.
 
-    Appended after the per-lens ntf sections: every lens's fingerprint
-    z-scored within the subject and overlaid on one radar (same NT-system
-    axis ordering as the per-lens radars; lens color replaces the
-    per-target system markers). One ntf run covers one reference-map set,
-    so there is exactly one overlap per subject.
+    Appended after the per-lens sections of any fingerprint pipeline: every
+    lens's fingerprint z-scored within the subject and overlaid on one
+    radar (same axis ordering, per the pipeline's axis_strategy, as the
+    per-lens radars; lens color replaces the per-target markers). One
+    fingerprint run covers one reference-map set, so there is exactly one
+    overlap per subject.
     """
+    from lacuna.reference.pipelines import get_pipeline
     from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
 
+    strategy = (
+        get_pipeline(parcel_features[0].analysis).axis_strategy
+        if parcel_features
+        else "alphabetical"
+    )
     variants = _ntf_desc_variants(parcel_features)
     values_by_lens: dict[str, dict] = {}
     for feature in parcel_features:
@@ -1054,6 +1072,7 @@ def _ntf_overlap_sections(
         values_by_lens,
         title=heading,
         output_path=image_root / subject_name / "ntf_overlap_radar.png",
+        strategy=strategy,
     )
     if not result["ok"]:
         return [{"heading": heading, "body_html": _error_card(result["error"])}]
