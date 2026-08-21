@@ -158,6 +158,11 @@ with size, but the effect is small next to the effect being measured: even the s
 quartile (584–2,448 mm³) averages +0.404 against a null of +0.035. The result is not a
 large-lesion artifact.
 
+The effect is also **specific to the focal lens**. Repeating the test on the functional
+fingerprints gives ρ = **−0.04, p = 0.73** — no size dependence at all. That is the expected
+contrast: the focal lens is a spatial average, so it genuinely gets less noisy as the lesion
+grows, while the functional lens scores through connectivity and has no such mechanism.
+
 ---
 
 ## 4. Functional lens
@@ -209,6 +214,11 @@ exactly the quantity the lens consumes rather than on a spatial proxy for it.
 ---
 
 ## 5. What this does and does not establish
+
+**Specificity is stronger than the mean correlation alone conveys.** Treated as a retrieval
+problem — given a lesion's PET profile, how highly does its *own* mRNA profile rank among all
+100 candidates? — the correct match lands at median rank 6 of 100 (focal) and 10 of 100
+(functional), and inside the top 10 for 60% / 52% of lesions against 10% by chance.
 
 **Established.** Both lenses recover a lesion-specific PET–mRNA correspondence far beyond
 chance (focal z = +14.0, functional z = +13.0, both p < 1e-4), and in both the agreement is
