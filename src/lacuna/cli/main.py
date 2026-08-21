@@ -39,6 +39,26 @@ EXIT_IO_ERROR = 74
 EXIT_BIDS_ERROR = 64
 EXIT_ANALYSIS_ERROR = 65
 
+#: argparse subparser aliases for fingerprint pipelines that are not
+#: themselves registry keys -- the dest stores whatever alias was typed
+#: (e.g. "neurotransmitterfingerprinting"), not the canonical "ntf". Only
+#: ntf has one today; tf has no alias.
+_FINGERPRINT_ANALYSIS_ALIASES = {"neurotransmitterfingerprinting": "ntf"}
+
+
+def _fingerprint_method(analysis: str) -> str | None:
+    """The ``FINGERPRINT_PIPELINES`` key *analysis* names, or ``None``.
+
+    Resolves argparse aliases (see ``_FINGERPRINT_ANALYSIS_ALIASES``) to
+    their canonical registry key first, so an aliased invocation (e.g.
+    ``lacuna run neurotransmitterfingerprinting``) is recognized exactly
+    like its canonical spelling.
+    """
+    from lacuna.reference.pipelines import is_fingerprint
+
+    canonical = _FINGERPRINT_ANALYSIS_ALIASES.get(analysis, analysis)
+    return canonical if is_fingerprint(canonical) else None
+
 
 @dataclass
 class RunConfig:
@@ -96,14 +116,15 @@ class RunConfig:
         if hasattr(args, "keep_intermediate") and args.keep_intermediate:
             analysis_options["keep_intermediate"] = args.keep_intermediate
 
-        # FNM/SNM connectome path - always provided as path. Fingerprint (ntf)
-        # takes connectome_path/tractogram_path as direct constructor kwargs
-        # (raw paths, not registry names) - handled in the ntf-specific block
-        # below, not via the registry-registration path.
+        # FNM/SNM connectome path - always provided as path. Fingerprint
+        # pipelines (ntf, tf) take connectome_path/tractogram_path as direct
+        # constructor kwargs (raw paths, not registry names) - handled in
+        # the fingerprint-specific block below, not via the
+        # registry-registration path.
         if (
             hasattr(args, "connectome_path")
             and args.connectome_path
-            and args.analysis not in ("ntf", "neurotransmitterfingerprinting")
+            and _fingerprint_method(args.analysis) is None
         ):
             analysis_options["_connectome_path"] = args.connectome_path
         if hasattr(args, "method") and args.method:
@@ -156,10 +177,19 @@ class RunConfig:
             if getattr(args, "lesion_weighting", None) is not None:
                 analysis_options["lesion_weighting"] = args.lesion_weighting
 
-        # Fingerprint (ntf)-specific options. One atlas per directory: the
-        # --ntatlas-dir IS the prepared atlas (flat layout).
-        if args.analysis in ("ntf", "neurotransmitterfingerprinting"):
-            analysis_options["refset_dir"] = args.ntatlas_dir
+        # Fingerprint pipeline (ntf, tf)-specific options. One reference set
+        # per directory: the pipeline's dir flag (--ntatlas-dir, --mrna-dir)
+        # IS the prepared set (flat layout). Both flags feed the same
+        # engine parameter; the attribute to read is derived from the
+        # pipeline's own dir_flag rather than hardcoded per pipeline, so a
+        # third fingerprint pipeline needs no change here.
+        fingerprint_method = _fingerprint_method(args.analysis)
+        if fingerprint_method is not None:
+            from lacuna.reference.pipelines import get_pipeline
+
+            pipeline = get_pipeline(fingerprint_method)
+            dir_attr = pipeline.dir_flag.lstrip("-").replace("-", "_")
+            analysis_options["refset_dir"] = getattr(args, dir_attr)
             if getattr(args, "lenses", None):
                 analysis_options["lenses"] = args.lenses
             if getattr(args, "func_connectome_path", None) is not None:
@@ -239,11 +269,15 @@ class RunConfig:
                     "(or --custom-parcellation), together with --matrix-path."
                 )
 
-        # ntf is the neurotransmitter fingerprinting target: refuse an atlas
-        # whose recorded domain is anything else. The Fingerprint engine
-        # itself is domain-agnostic; other domains are simply not exposed on
-        # this CLI target.
-        if self.analysis in ("ntf", "neurotransmitterfingerprinting"):
+        # Each fingerprint pipeline (ntf, tf) is scoped to one domain: refuse
+        # a reference set whose recorded domain is anything else. The
+        # Fingerprint engine itself is domain-agnostic; other domains are
+        # simply not exposed on a given CLI target.
+        fingerprint_method = _fingerprint_method(self.analysis)
+        if fingerprint_method is not None:
+            from lacuna.reference.pipelines import get_pipeline
+
+            pipeline = get_pipeline(fingerprint_method)
             refset_dir = self.analysis_options.get("refset_dir")
             if refset_dir is not None:
                 provenance = Path(refset_dir) / "provenance.json"
@@ -251,11 +285,12 @@ class RunConfig:
                     import json as _json
 
                     domain = _json.loads(provenance.read_text()).get("domain")
-                    if domain != "neurotransmitter":
+                    if domain != pipeline.domain:
                         raise ValueError(
                             f"The atlas at {refset_dir} has domain '{domain}'; "
-                            "'lacuna run ntf' only works with neurotransmitter "
-                            "atlas data (from 'lacuna fetch ntatlas')."
+                            f"'lacuna run {pipeline.method}' only works with "
+                            f"{pipeline.domain} atlas data (from "
+                            f"'{pipeline.fetch_command}')."
                         )
 
         # Validate atlas names for RD and FNM (parcel_names list)
@@ -1598,6 +1633,7 @@ def _run_analysis_workflow(config: RunConfig) -> int:
         "acceleratedfunctionalnetworkmapping": "AcceleratedFunctionalNetworkMapping",
         "ntf": "Fingerprint",
         "neurotransmitterfingerprinting": "Fingerprint",
+        "tf": "Transcriptome",
     }
 
     analysis_class_name = analysis_name_map.get(config.analysis.lower())

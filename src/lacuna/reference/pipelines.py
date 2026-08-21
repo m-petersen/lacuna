@@ -28,6 +28,12 @@ class FingerprintPipeline:
         Structural endpoint combination rule. ``"product"`` multiplies the
         raw values at a streamline's two ends; it is the only rule the
         structural aggregates are defined for.
+    domain : str
+        The reference-set ``domain`` this pipeline's CLI targets require
+        (recorded in a saved set's ``provenance.json``). The scoring engine
+        itself is domain-agnostic; ``run``/``prepare`` refuse a set whose
+        recorded domain does not match, so a reference set built for one
+        pipeline cannot be silently scored (or extended) by another.
     dir_flag : str
         The CLI flag name for this pipeline's reference-set directory, e.g.
         ``"--ntatlas-dir"``. Error messages that tell a user which flag to
@@ -48,6 +54,7 @@ class FingerprintPipeline:
     display_name: str
     analysis_class: str
     endpoint_combine: str = "product"
+    domain: str = ""
     dir_flag: str = ""
     fetch_command: str = ""
     prepare_command: str = ""
@@ -58,6 +65,7 @@ FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
         method="ntf",
         display_name="Neurotransmitter fingerprinting",
         analysis_class="Fingerprint",
+        domain="neurotransmitter",
         dir_flag="--ntatlas-dir",
         fetch_command="lacuna fetch ntatlas",
         prepare_command="lacuna prepare ntf",
@@ -66,6 +74,7 @@ FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
         method="tf",
         display_name="Transcriptomic fingerprinting",
         analysis_class="Transcriptome",
+        domain="transcriptomic",
         dir_flag="--mrna-dir",
         fetch_command="lacuna fetch mrna",
         prepare_command="lacuna prepare tf",

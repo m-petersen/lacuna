@@ -61,6 +61,7 @@ def _build_product_if_missing(
     product_filename: str,
     build_fn,
     label: str,
+    cli_label: str = "prepare ntf",
 ) -> bool:
     """Build a product unless it already exists (then note the skip).
 
@@ -68,23 +69,25 @@ def _build_product_if_missing(
     this to decide whether the atlas report needs refreshing.
 
     Emits a line with the elapsed time of the build: these are the
-    multi-minute-to-multi-hour steps of ``lacuna prepare ntf``, and a user
-    who came back to the terminal needs to see what was built and what it
-    cost without re-deriving it from timestamps.
+    multi-minute-to-multi-hour steps of ``lacuna prepare ntf``/``lacuna
+    prepare tf``, and a user who came back to the terminal needs to see
+    what was built and what it cost without re-deriving it from
+    timestamps. *cli_label* names the actual invocation (``"prepare ntf"``
+    or ``"prepare tf"``) so the log line matches the command the user ran.
     """
     path = output_dir / product_filename
     if path.exists() and not overwrite:
         print(
-            f"[prepare ntf] {label} product already exists at {path}; "
+            f"[{cli_label}] {label} product already exists at {path}; "
             "skipping (use --overwrite to rebuild)."
         )
         return False
 
-    print(f"[prepare ntf] building {label} product for atlas '{refset.name}' ...")
+    print(f"[{cli_label}] building {label} product for atlas '{refset.name}' ...")
     started = time.perf_counter()
     build_fn(refset)
     elapsed = format_duration(time.perf_counter() - started)
-    print(f"[prepare ntf] built {label} product -> {path} in {elapsed}.")
+    print(f"[{cli_label}] built {label} product -> {path} in {elapsed}.")
     return True
 
 
@@ -131,29 +134,46 @@ def build_bundled_ntatlas(
 
 
 def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
-    """Entry point for ``lacuna prepare ntf``: add products to an atlas.
+    """Entry point for ``lacuna prepare ntf`` / ``lacuna prepare tf``: add
+    per-lens products to a prepared reference-map set.
 
-    ``--ntatlas-dir`` must already be a prepared atlas (from
-    ``lacuna fetch ntatlas``, or a custom one saved via the Python API);
-    this invocation only builds the requested per-lens products into it.
+    The reference-set directory (from ``lacuna fetch ntatlas`` / ``lacuna
+    fetch mrna``, or a custom one saved via the Python API) must already
+    exist; this invocation only builds the requested per-lens products
+    into it. The product builders themselves
+    (:func:`~lacuna.reference.products.build_functional_product`,
+    :func:`~lacuna.reference.products.build_structural_product`) are
+    domain-agnostic and shared unchanged between pipelines -- only the
+    directory flag, the expected domain and the CLI vocabulary in error
+    messages differ, and those come from the pipeline registry.
+
+    Which pipeline is being prepared is read from ``args.prepare_target``,
+    defaulting to ``"ntf"`` when absent (a bare ``Namespace`` built without
+    it, as in direct/unit-level calls, prepares the original NT target).
     """
+    from lacuna.reference.pipelines import get_pipeline
+
+    pipeline = get_pipeline(getattr(args, "prepare_target", None) or "ntf")
+    dir_attr = pipeline.dir_flag.lstrip("-").replace("-", "_")
+    cli_label = f"prepare {pipeline.method}"
+
     verbose = getattr(args, "verbose_count", 0) > 0
     try:
         overwrite = getattr(args, "overwrite", False)
-        output_dir = Path(args.ntatlas_dir)
+        output_dir = Path(getattr(args, dir_attr))
 
         if not (output_dir / PROVENANCE_FILENAME).exists():
             raise ReferenceSetError(
                 f"{output_dir} is not a prepared atlas (no provenance.json). "
-                "Fetch the bundled neurotransmitter atlas first: "
-                f"lacuna fetch ntatlas --output-dir {output_dir}"
+                f"Fetch the {pipeline.display_name.lower()} data first: "
+                f"{pipeline.fetch_command} --output-dir {output_dir}"
             )
         refset = load_set(output_dir)
-        if refset.domain != "neurotransmitter":
+        if refset.domain != pipeline.domain:
             raise ReferenceSetError(
                 f"The atlas at {output_dir} has domain '{refset.domain}'; "
-                "'lacuna prepare ntf' only works with neurotransmitter atlas "
-                "data (from 'lacuna fetch ntatlas')."
+                f"'{pipeline.prepare_command}' only works with {pipeline.domain} "
+                f"atlas data (from '{pipeline.fetch_command}')."
             )
 
         connectome_path = getattr(args, "func_connectome_path", None)
@@ -179,6 +199,7 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                     verbose=verbose,
                 ),
                 label="functional",
+                cli_label=cli_label,
             )
 
         if tractogram_path:
@@ -194,27 +215,30 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                     overwrite=overwrite,
                 ),
                 label="structural",
+                cli_label=cli_label,
             )
 
         # Atlas report: NT map | functional network map | structural network
-        # map per target, grouped by NT system. Regenerated whenever a
-        # product changed (or the report is missing); a fully-cached rerun
-        # skips it like everything else.
-        report_path = output_dir / NTATLAS_REPORT_FILENAME
-        if built_any or overwrite or not report_path.exists():
-            from lacuna.viz.ntatlas import build_ntatlas_report
+        # map per target, grouped by NT system. NT-specific (not yet
+        # generalized to other fingerprint pipelines); regenerated whenever
+        # a product changed (or the report is missing), a fully-cached
+        # rerun skips it like everything else.
+        if pipeline.method == "ntf":
+            report_path = output_dir / NTATLAS_REPORT_FILENAME
+            if built_any or overwrite or not report_path.exists():
+                from lacuna.viz.ntatlas import build_ntatlas_report
 
-            print("[prepare ntf] building atlas report ...")
-            started = time.perf_counter()
-            build_ntatlas_report(output_dir)
-            elapsed = format_duration(time.perf_counter() - started)
-            print(f"[prepare ntf] built atlas report -> {report_path} in {elapsed}.")
-            print(f"[prepare ntf] view it with: lacuna view {output_dir}")
-        else:
-            print(
-                f"[prepare ntf] atlas report already exists at {report_path}; "
-                "skipping (use --overwrite to rebuild)."
-            )
+                print(f"[{cli_label}] building atlas report ...")
+                started = time.perf_counter()
+                build_ntatlas_report(output_dir)
+                elapsed = format_duration(time.perf_counter() - started)
+                print(f"[{cli_label}] built atlas report -> {report_path} in {elapsed}.")
+                print(f"[{cli_label}] view it with: lacuna view {output_dir}")
+            else:
+                print(
+                    f"[{cli_label}] atlas report already exists at {report_path}; "
+                    "skipping (use --overwrite to rebuild)."
+                )
     except _CAUGHT_ERRORS as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

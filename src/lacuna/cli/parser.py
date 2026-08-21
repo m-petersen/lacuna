@@ -328,14 +328,16 @@ def _build_run_parser(subparsers) -> None:
             "  fnm  (functionalnetworkmapping)            - Functional lesion connectivity maps\n"
             "  snm  (structuralnetworkmapping)            - White matter disconnection\n"
             "  afnm (acceleratedfunctionalnetworkmapping)      - Accelerated functional LNM (M @ C)\n"
-            "  ntf  (neurotransmitterfingerprinting)       - Reference-map fingerprinting\n\n"
+            "  ntf  (neurotransmitterfingerprinting)       - Reference-map fingerprinting\n"
+            "  tf                                          - Gene-set fingerprinting\n\n"
             "Examples:\n"
             "  lacuna run fd /bids /output --parcel-atlases schaefer2018parcels100networks7\n"
             "  lacuna run fnm /bids /output --connectome-path /path/to/gsp1000_batches --method boes\n"
             "  lacuna run snm /bids /output --connectome-path /path/to/tractogram.tck --nprocs 4\n"
             "  lacuna run afnm /bids /output --matrix-path /path/to/gsp1000_schaefer400.tsv \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17\n"
-            "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt"
+            "  lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt\n"
+            "  lacuna run tf /bids /output --mrna-dir /data/mrna_SynGO"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -354,6 +356,7 @@ def _build_run_parser(subparsers) -> None:
     _build_snm_parser(analysis_subparsers)
     _build_afnm_parser(analysis_subparsers)
     _build_ntf_parser(analysis_subparsers)
+    _build_tf_parser(analysis_subparsers)
 
 
 def _add_shared_run_arguments(parser: ArgumentParser) -> None:
@@ -866,9 +869,88 @@ def _build_ntf_parser(subparsers) -> None:
         formatter_class=RawDescriptionHelpFormatter,
     )
 
-    _add_shared_run_arguments(ntf_parser)
+    _add_fingerprint_run_arguments(
+        ntf_parser,
+        dir_flag="--ntatlas-dir",
+        dir_help=(
+            "A 'lacuna prepare ntf' output directory: the prepared atlas "
+            "itself (provenance.json, target maps, per-lens products)."
+        ),
+        products_source="--ntatlas-dir",
+    )
 
-    g_perf = ntf_parser.add_argument_group("Performance options")
+
+def _build_tf_parser(subparsers) -> None:
+    """Add the Transcriptome (tf) analysis parser."""
+    tf_parser = subparsers.add_parser(
+        "tf",
+        help="Relate lesions to gene-set expression (focal/structural/functional lenses)",
+        description=(
+            "Transcriptomic Fingerprinting Analysis\n\n"
+            "Relates a lesion to the gene-set reference-map set prepared under\n"
+            "--mrna-dir through up to three lenses: focal overlap, structural\n"
+            "streamline endpoint-product weights, and per-target temporal\n"
+            "correlation against a normative connectome. Every target is scored\n"
+            "independently at every stage (univariate; Lawn et al. 2026).\n\n"
+            "The reference-map set and its per-lens products must be prepared first\n"
+            "with 'lacuna prepare tf' (the set itself comes from 'lacuna fetch\n"
+            "mrna'). This command scores whatever set is present under --mrna-dir\n"
+            "(one gene-set collection per directory).\n\n"
+            "Note: the three lenses agree on fingerprint SHAPE (which targets rank\n"
+            "high/low for a given lesion) but their MAGNITUDES are not comparable --\n"
+            "each lens's scale is set by a different mechanism. Standardize each\n"
+            "lens's fingerprint within lesion before combining lenses in downstream\n"
+            "models.\n\n"
+            "Examples:\n"
+            "  lacuna run tf /bids /output --mrna-dir /data/mrna_SynGO\n"
+            "  lacuna run tf /bids /output --mrna-dir /data/mrna_SynGO --lenses focal\n"
+            "  lacuna run tf /bids /output --mrna-dir /data/mrna_SynGO \\\n"
+            "      --normalize-targets zscore\n"
+            "  lacuna run tf /bids /output --mrna-dir /data/mrna_SynGO \\\n"
+            "      --lenses structural --struct-connectome-path /path/to/tractogram.tck"
+        ),
+        formatter_class=RawDescriptionHelpFormatter,
+    )
+
+    _add_fingerprint_run_arguments(
+        tf_parser,
+        dir_flag="--mrna-dir",
+        dir_help=(
+            "A 'lacuna prepare tf' output directory: the prepared gene-set "
+            "collection itself (provenance.json, target maps, per-lens "
+            "products), built from 'lacuna fetch mrna'."
+        ),
+        products_source="--mrna-dir",
+    )
+
+
+def _add_fingerprint_run_arguments(
+    parser: ArgumentParser, *, dir_flag: str, dir_help: str, products_source: str
+) -> None:
+    """Add the run-time options shared by every fingerprint pipeline.
+
+    ``ntf`` and ``tf`` differ only in the reference-set directory flag (and
+    its help text); every other option -- lenses, per-lens scoring
+    aggregates, target normalization, connectome/tractogram paths -- is
+    identical, so it is built once here rather than copy-pasted per
+    pipeline (a second copy would drift).
+
+    Parameters
+    ----------
+    dir_flag : str
+        The pipeline's reference-set directory flag, e.g. ``"--ntatlas-dir"``.
+        argparse derives the destination attribute from it automatically
+        (``--ntatlas-dir`` -> ``ntatlas_dir``, ``--mrna-dir`` -> ``mrna_dir``).
+    dir_help : str
+        Help text for *dir_flag*, naming the pipeline-specific ``prepare``
+        and ``fetch`` commands.
+    products_source : str
+        The same flag, referenced from the generic per-lens option help
+        text below (e.g. "the products available under --ntatlas-dir").
+    """
+    _add_shared_run_arguments(parser)
+
+    g_perf = parser.add_argument_group("Performance options")
     g_perf.add_argument(
         "--nprocs",
         type=int,
@@ -887,28 +969,25 @@ def _build_ntf_parser(subparsers) -> None:
         ),
     )
 
-    g_ntf = ntf_parser.add_argument_group("Fingerprint options")
-    g_ntf.add_argument(
-        "--ntatlas-dir",
+    g_fp = parser.add_argument_group("Fingerprint options")
+    g_fp.add_argument(
+        dir_flag,
         type=Path,
         required=True,
         metavar="PATH",
-        help=(
-            "A 'lacuna prepare ntf' output directory: the prepared atlas "
-            "itself (provenance.json, target maps, per-lens products)."
-        ),
+        help=dir_help,
     )
-    g_ntf.add_argument(
+    g_fp.add_argument(
         "--lenses",
         nargs="+",
         choices=["focal", "structural", "functional"],
         metavar="LENS",
         help=(
-            "Lenses to compute (default: auto-select per set from the products "
-            "available under --ntatlas-dir)."
+            f"Lenses to compute (default: auto-select per set from the products "
+            f"available under {products_source})."
         ),
     )
-    g_ntf.add_argument(
+    g_fp.add_argument(
         "--structural-score",
         choices=["mean", "share", "both"],
         default="mean",
@@ -923,7 +1002,7 @@ def _build_ntf_parser(subparsers) -> None:
             "every file carries both aggregates as TSV columns."
         ),
     )
-    g_ntf.add_argument(
+    g_fp.add_argument(
         "--functional-score",
         choices=["temporal", "spatial", "both"],
         default="temporal",
@@ -939,7 +1018,7 @@ def _build_ntf_parser(subparsers) -> None:
             "files selected by --spatial-score)."
         ),
     )
-    g_ntf.add_argument(
+    g_fp.add_argument(
         "--spatial-score",
         choices=["mean", "sumpos", "both"],
         default="mean",
@@ -954,7 +1033,7 @@ def _build_ntf_parser(subparsers) -> None:
             "meaningful together with --functional-score spatial/both."
         ),
     )
-    g_ntf.add_argument(
+    g_fp.add_argument(
         "--normalize-targets",
         choices=["none", "demean", "zscore"],
         default="none",
@@ -969,7 +1048,7 @@ def _build_ntf_parser(subparsers) -> None:
             "different --output-dir."
         ),
     )
-    g_ntf.add_argument(
+    g_fp.add_argument(
         "--func-connectome-path",
         dest="func_connectome_path",
         type=Path,
@@ -980,7 +1059,7 @@ def _build_ntf_parser(subparsers) -> None:
             "product was prepared from."
         ),
     )
-    g_ntf.add_argument(
+    g_fp.add_argument(
         "--struct-connectome-path",
         dest="struct_connectome_path",
         type=Path,
@@ -1227,20 +1306,22 @@ def _add_prepare_afnm_args(p) -> None:
     )
 
 
-def _add_prepare_ntf_args(p) -> None:
-    """Add the inputs/options arguments for the ntf target."""
+def _add_prepare_fingerprint_args(p, *, dir_flag: str, dir_help: str) -> None:
+    """Add the inputs/options arguments shared by every fingerprint
+    pipeline's ``prepare`` target (``ntf``, ``tf``).
+
+    Only the reference-set directory flag (and its help text) differs
+    between pipelines; the connectome/tractogram inputs and other options
+    are identical, so they are built once here rather than copy-pasted per
+    pipeline (a second copy would drift).
+    """
     g_io = p.add_argument_group("Inputs / outputs")
     g_io.add_argument(
-        "--ntatlas-dir",
+        dir_flag,
         type=Path,
         required=True,
         metavar="DIR",
-        help=(
-            "A prepared neurotransmitter atlas directory (from "
-            "'lacuna fetch ntatlas') -- the same one 'lacuna run ntf' "
-            "consumes. Products and network maps are written flat into it, "
-            "next to the atlas's provenance.json and target maps."
-        ),
+        help=dir_help,
     )
     g_io.add_argument(
         "--func-connectome-path",
@@ -1286,7 +1367,8 @@ def _build_prepare_parser(subparsers) -> None:
 
     ``lacuna prepare <analysis>`` precomputes the non-subject-specific data
     product a given analysis consumes. Targets are named after the analysis
-    they prepare for (mirroring ``lacuna run``); currently ``afnm`` and ``ntf``.
+    they prepare for (mirroring ``lacuna run``); currently ``afnm``, ``ntf``
+    and ``tf``.
     """
     prepare_parser = subparsers.add_parser(
         "prepare",
@@ -1298,12 +1380,15 @@ def _build_prepare_parser(subparsers) -> None:
             "  afnm - Reduce a functional connectome to a parcel-level N×N\n"
             "         ConnectivityMatrix (the --matrix-path input to 'lacuna run afnm').\n"
             "  ntf  - Add per-lens products to a neurotransmitter atlas\n"
-            "         (the --ntatlas-dir input to 'lacuna run ntf').\n\n"
+            "         (the --ntatlas-dir input to 'lacuna run ntf').\n"
+            "  tf   - Add per-lens products to a gene-set reference collection\n"
+            "         (the --mrna-dir input to 'lacuna run tf').\n\n"
             "Examples:\n"
             "  lacuna prepare afnm --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17 \\\n"
             "      --output /data/parcellated/\n"
-            "  lacuna prepare ntf --ntatlas-dir /data/ntatlas/ --func-connectome-path ..."
+            "  lacuna prepare ntf --ntatlas-dir /data/ntatlas/ --func-connectome-path ...\n"
+            "  lacuna prepare tf --mrna-dir /data/mrna_SynGO --func-connectome-path ..."
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -1352,7 +1437,45 @@ def _build_prepare_parser(subparsers) -> None:
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
-    _add_prepare_ntf_args(prepare_ntf)
+    _add_prepare_fingerprint_args(
+        prepare_ntf,
+        dir_flag="--ntatlas-dir",
+        dir_help=(
+            "A prepared neurotransmitter atlas directory (from "
+            "'lacuna fetch ntatlas') -- the same one 'lacuna run ntf' "
+            "consumes. Products and network maps are written flat into it, "
+            "next to the atlas's provenance.json and target maps."
+        ),
+    )
+
+    prepare_tf = prepare_subparsers.add_parser(
+        "tf",
+        help="Add per-lens products to a gene-set reference collection",
+        description=(
+            "Precompute the per-lens products 'lacuna run tf' consumes, into "
+            "a prepared gene-set collection (from 'lacuna fetch mrna'): "
+            "a functional stage-1 reference-timeseries product "
+            "(--func-connectome-path) and a structural per-streamline "
+            "endpoint-value product (--struct-connectome-path). Fetch is the "
+            "network step; this is the compute step.\n\n"
+            "Examples:\n"
+            "  lacuna fetch mrna --output-dir /data/mrna_SynGO\n"
+            "  lacuna prepare tf --mrna-dir /data/mrna_SynGO \\\n"
+            "      --func-connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
+            "      --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck"
+        ),
+        formatter_class=RawDescriptionHelpFormatter,
+    )
+    _add_prepare_fingerprint_args(
+        prepare_tf,
+        dir_flag="--mrna-dir",
+        dir_help=(
+            "A prepared gene-set collection directory (from "
+            "'lacuna fetch mrna') -- the same one 'lacuna run tf' "
+            "consumes. Products are written flat into it, next to the "
+            "collection's provenance.json and target maps."
+        ),
+    )
 
 
 def _build_tutorial_parser(subparsers) -> None:
@@ -1730,7 +1853,7 @@ def _build_statistics_parser(subparsers) -> None:
             "not add one). The contrast file is a plain MRtrix numeric matrix.\n\n"
             "<feature> is the MEASURE to test: a desc entity for voxel maps and\n"
             "parcel tables (tmap, disconnectionpct, damagepct, ...) or a lens for\n"
-            "ntf (focal, functional, ...). For fd/afnm parcel data the atlas\n"
+            "ntf/tf (focal, functional, ...). For fd/afnm parcel data the atlas\n"
             "(--atlas) says which elements the measure lives on, and only has to\n"
             "be given when one measure exists on several atlases.\n\n"
             "Run without <analysis> to list available features:\n"
@@ -1757,7 +1880,7 @@ def _build_statistics_parser(subparsers) -> None:
     stats_parser.add_argument(
         "analysis",
         nargs="?",
-        choices=["fd", "fnm", "snm", "afnm", "ntf"],
+        choices=["fd", "fnm", "snm", "afnm", "ntf", "tf"],
         help="Analysis whose outputs to test. Omit to list available features.",
     )
     stats_parser.add_argument(
