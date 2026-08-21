@@ -124,7 +124,11 @@ def build_set_from_roi_table(
     a region could legitimately be painted with. Exact-zero values in a
     resulting map are therefore indistinguishable from unpainted background;
     scoring functions in this package treat zeros as background for this
-    reason (see :mod:`lacuna.reference.scoring`).
+    reason (see :mod:`lacuna.reference.scoring`). A region whose value is
+    ``NaN`` in the table (e.g. no donor coverage for that parcel) is left
+    unpainted for the same reason, rather than raising: it is background,
+    not a measurement. A malformed value (non-numeric where a number is
+    expected) still raises.
     """
     import pandas as pd
 
@@ -163,11 +167,24 @@ def build_set_from_roi_table(
 
     raw_arrays: dict[str, np.ndarray] = {}
     for target in targets:
-        values = pd.to_numeric(df[target], errors="coerce")
-        if values.isna().any():
-            raise ReferenceSetError(f"Non-numeric values in target column '{target}'")
+        raw = df[target]
+        values = pd.to_numeric(raw, errors="coerce")
+        # Two different things arrive as NaN after coercion, and only one is
+        # an error: a cell that was never a number (malformed input), versus
+        # a region with no data (a genuine NaN in numeric input). The latter
+        # is left unpainted -- exactly 0.0, which the scoring layer reads as
+        # background rather than as a measurement of zero.
+        malformed = values.isna() & raw.notna()
+        if malformed.any():
+            bad = sorted(set(df.loc[malformed, "region"].astype(str)))[:5]
+            raise ReferenceSetError(
+                f"Non-numeric value(s) in target column '{target}' for region(s): "
+                f"{', '.join(bad)}"
+            )
         lut = np.zeros(max_label + 1, dtype=np.float64)
         for region, value in zip(df["region"].astype(str), values, strict=True):
+            if np.isnan(value):
+                continue  # no data for this region: leave it as background
             lut[label_map[region]] = value
         raw_arrays[target] = lut[parc_data]
 

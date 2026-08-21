@@ -225,3 +225,56 @@ class TestReadLabels:
         labels.write_text("\n\n")
         with pytest.raises(ReferenceSetError, match="empty"):
             _read_labels(labels)
+
+
+class TestMissingRegionValues:
+    def test_a_nan_value_leaves_the_region_unpainted(self, tmp_path):
+        """A region with no data is background, not a measurement of zero."""
+        affine = np.diag([1.0, 1.0, 1.0, 1.0])
+        nib.save(
+            nib.Nifti1Image(np.array([[[1, 2, 3]]], dtype=np.int16), affine),
+            tmp_path / "parc.nii.gz",
+        )
+        (tmp_path / "labels.txt").write_text("rA\nrB\nrC\n")
+        table = tmp_path / "table.tsv"
+        pd.DataFrame({"region": ["rA", "rB", "rC"], "T1": [0.5, np.nan, 0.9]}).to_csv(
+            table, sep="\t", index=False
+        )
+
+        refset = build_set_from_roi_table(
+            table,
+            parcellation_img=tmp_path / "parc.nii.gz",
+            parcellation_labels=tmp_path / "labels.txt",
+            name="s",
+            space="MNI152NLin6Asym",
+            resolution=1.0,
+            normalize="none",
+        )
+        data = np.asarray(refset.pattern_map("T1").dataobj)
+        assert data[0, 0, 0] == pytest.approx(0.5)
+        assert data[0, 0, 1] == 0.0  # rB had no data -> background
+        assert data[0, 0, 2] == pytest.approx(0.9)
+
+    def test_a_non_numeric_value_still_raises_and_names_the_region(self, tmp_path):
+        """Malformed input must not be silently swallowed as 'missing'."""
+        affine = np.diag([1.0, 1.0, 1.0, 1.0])
+        nib.save(
+            nib.Nifti1Image(np.array([[[1, 2]]], dtype=np.int16), affine),
+            tmp_path / "parc.nii.gz",
+        )
+        (tmp_path / "labels.txt").write_text("rA\nrB\n")
+        table = tmp_path / "table.tsv"
+        pd.DataFrame({"region": ["rA", "rB"], "T1": ["0.5", "not-a-number"]}).to_csv(
+            table, sep="\t", index=False
+        )
+
+        with pytest.raises(ReferenceSetError, match="rB"):
+            build_set_from_roi_table(
+                table,
+                parcellation_img=tmp_path / "parc.nii.gz",
+                parcellation_labels=tmp_path / "labels.txt",
+                name="s",
+                space="MNI152NLin6Asym",
+                resolution=1.0,
+                normalize="none",
+            )
