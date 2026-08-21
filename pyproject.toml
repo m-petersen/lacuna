@@ -93,6 +93,9 @@ local_scheme = "no-local-version"
     "atlases/*.md",
     "templates/*.nii.gz",
     "templates/*.md",
+    # Pinned dataset metadata read at runtime: without these the bundled
+    # collections cannot be resolved from a wheel install.
+    "ntatlas/*.json",
 ]
 "lacuna.data.tutorials" = [
     "*.json",

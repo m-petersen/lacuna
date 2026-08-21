@@ -5,6 +5,7 @@ recursive-include src/lacuna/data *.nii.gz
 recursive-include src/lacuna/data *.txt
 recursive-include src/lacuna/data *.md
 recursive-include src/lacuna/data *.tsv
+recursive-include src/lacuna/data *.json
 
 # Include documentation
 include README.md
