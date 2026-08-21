@@ -33,3 +33,18 @@ def test_is_fingerprint_recognises_registered_methods():
     assert is_fingerprint("ntf")
     assert not is_fingerprint("fd")
     assert not is_fingerprint("snm")
+
+
+def test_a_pipeline_carries_its_cli_vocabulary():
+    """Error hints must name the command a user actually types."""
+    ntf = get_pipeline("ntf")
+    assert ntf.dir_flag == "--ntatlas-dir"
+    assert ntf.fetch_command == "lacuna fetch ntatlas"
+    assert ntf.prepare_command == "lacuna prepare ntf"
+
+
+def test_every_pipeline_defines_its_vocabulary():
+    for pipeline in FINGERPRINT_PIPELINES.values():
+        assert pipeline.dir_flag.startswith("--")
+        assert pipeline.fetch_command.startswith("lacuna fetch ")
+        assert pipeline.prepare_command.startswith("lacuna prepare ")

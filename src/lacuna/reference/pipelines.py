@@ -28,12 +28,29 @@ class FingerprintPipeline:
         Structural endpoint combination rule. ``"product"`` multiplies the
         raw values at a streamline's two ends; it is the only rule the
         structural aggregates are defined for.
+    dir_flag : str
+        The CLI flag name for this pipeline's reference-set directory, e.g.
+        ``"--ntatlas-dir"``. Error messages that tell a user which flag to
+        pass use this word, not a hardcoded one, so the hint matches the
+        pipeline that actually raised it.
+    fetch_command : str
+        The ``lacuna fetch ...`` command that downloads this pipeline's
+        bundled reference data, e.g. ``"lacuna fetch ntatlas"``. Named in
+        error messages when the reference-set directory is missing.
+    prepare_command : str
+        The ``lacuna prepare ...`` command that builds this pipeline's
+        reference-set directory, e.g. ``"lacuna prepare ntf"``. Named in
+        error messages when a lens's product (or its containing directory)
+        needs to be (re)built.
     """
 
     method: str
     display_name: str
     analysis_class: str
     endpoint_combine: str = "product"
+    dir_flag: str = ""
+    fetch_command: str = ""
+    prepare_command: str = ""
 
 
 FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
@@ -41,6 +58,9 @@ FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
         method="ntf",
         display_name="Neurotransmitter fingerprinting",
         analysis_class="Fingerprint",
+        dir_flag="--ntatlas-dir",
+        fetch_command="lacuna fetch ntatlas",
+        prepare_command="lacuna prepare ntf",
     ),
 }
 

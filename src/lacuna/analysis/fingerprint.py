@@ -99,6 +99,26 @@ _MIN_RELIABLE_STREAMLINES = 100
 _ENDPOINT_COMBINE = get_pipeline("ntf").endpoint_combine
 
 
+class _ClassProperty:
+    """A read-only property that resolves on the CLASS, not just an instance.
+
+    ``display_name`` is read both on instances and directly on the class
+    (``cli/main.py`` looks it up via ``get_analysis(name).display_name``
+    without instantiating), so a plain ``@property`` will not do -- those
+    only resolve through an instance. This descriptor calls *fget* with
+    whichever class the attribute was looked up on (``owner``), which for a
+    subclass is that subclass, not :class:`Fingerprint` -- so a future
+    pipeline subclass that only overrides ``pipeline_method`` picks up its
+    own registry entry automatically.
+    """
+
+    def __init__(self, fget):
+        self.fget = fget
+
+    def __get__(self, obj, owner):
+        return self.fget(owner)
+
+
 class Fingerprint(BaseAnalysis):
     """Relate a lesion to reference-map sets through focal/structural/functional lenses.
 
@@ -211,9 +231,20 @@ class Fingerprint(BaseAnalysis):
     #: other connectome analysis (FNM, also "vectorized").
     batch_strategy: str = "vectorized"
 
+    #: The ``method`` entity of the pipeline this class implements. A
+    #: subclass overrides it; everything else about the pipeline -- its
+    #: display name, and the commands its errors tell a user to run -- is
+    #: looked up in the registry rather than hardcoded here.
+    pipeline_method = "ntf"
+
     #: User-facing name; the class name 'Fingerprint' remains the results
-    #: key and registry identifier.
-    display_name = "Neurotransmitter fingerprinting"
+    #: key and registry identifier. Looked up in the pipeline registry by
+    #: ``pipeline_method`` so it stays in sync with a single source of
+    #: truth; resolves on the class itself (see ``_ClassProperty``) since
+    #: callers such as ``cli/main.py`` read it without an instance.
+    @_ClassProperty
+    def display_name(cls) -> str:
+        return get_pipeline(cls.pipeline_method).display_name
 
     #: Structural aggregates the lens can report as its primary ``value``.
     STRUCTURAL_SCORES = ("mean", "share", "both")
@@ -280,10 +311,11 @@ class Fingerprint(BaseAnalysis):
         self.normalize_targets = normalize_targets
         self.refset_dir = Path(refset_dir)
         if not self.refset_dir.exists():
+            pipeline = self._pipeline
             raise ReferenceSetError(
-                f"--ntatlas-dir does not exist: {self.refset_dir}. Fetch the "
+                f"{pipeline.dir_flag} does not exist: {self.refset_dir}. Fetch the "
                 "bundled neurotransmitter atlas first: "
-                f"'lacuna fetch ntatlas --output-dir {self.refset_dir}'."
+                f"'{pipeline.fetch_command} --output-dir {self.refset_dir}'."
             )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
         if self.connectome_path is not None and not self.connectome_path.exists():
@@ -314,8 +346,16 @@ class Fingerprint(BaseAnalysis):
     # Construction-time resolution
     # ------------------------------------------------------------------
 
+    @property
+    def _pipeline(self):
+        """The registry entry for :attr:`pipeline_method` -- the source of
+        this instance's error-message vocabulary (flag name, fetch/prepare
+        commands)."""
+        return get_pipeline(self.pipeline_method)
+
     def _prepare_hint(self, set_name: str, extra_flag: str = "") -> str:
-        hint = f"lacuna prepare ntf --ntatlas-dir {self.refset_dir}"
+        pipeline = self._pipeline
+        hint = f"{pipeline.prepare_command} {pipeline.dir_flag} {self.refset_dir}"
         return f"{hint} {extra_flag}".rstrip()
 
     def _load_sets(self) -> dict[str, ReferenceMapSet]:
@@ -326,10 +366,11 @@ class Fingerprint(BaseAnalysis):
         on the set name recorded in the atlas's provenance.
         """
         if not (self.refset_dir / "provenance.json").exists():
+            pipeline = self._pipeline
             raise ReferenceSetError(
                 f"{self.refset_dir} is not a prepared atlas directory (no "
                 "provenance.json). Fetch the bundled neurotransmitter atlas "
-                f"first: lacuna fetch ntatlas --output-dir {self.refset_dir}"
+                f"first: {pipeline.fetch_command} --output-dir {self.refset_dir}"
             )
         refset = load_set(self.refset_dir)
         return {refset.name: refset}

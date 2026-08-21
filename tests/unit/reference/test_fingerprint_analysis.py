@@ -134,6 +134,24 @@ class TestRegistration:
         assert Fingerprint.display_name == "Neurotransmitter fingerprinting"
 
 
+class TestPipelineVocabulary:
+    def test_the_display_name_comes_from_the_registry(self):
+        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.reference.pipelines import get_pipeline
+
+        assert Fingerprint.display_name == get_pipeline("ntf").display_name
+
+    def test_a_missing_directory_names_the_right_fetch_command(self, tmp_path):
+        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.reference.errors import ReferenceSetError
+
+        with pytest.raises(ReferenceSetError) as excinfo:
+            Fingerprint(refset_dir=tmp_path / "absent")
+        message = str(excinfo.value)
+        assert "lacuna fetch ntatlas" in message
+        assert "--ntatlas-dir" in message
+
+
 # ----------------------------------------------------------------------
 # Shared FNM seed-extraction helper (regression: FNM behavior unchanged)
 # ----------------------------------------------------------------------
