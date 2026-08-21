@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from unittest.mock import patch
 
@@ -13,11 +14,19 @@ from lacuna.reference.mrna.fetch import ensure_mrna_inputs
 
 
 class _Response:
-    def __init__(self, payload: bytes):
-        self._payload = payload
+    """A minimal stand-in for ``http.client.HTTPResponse``.
 
-    def read(self, *args):
-        return self._payload
+    ``read(n)`` returns at most *n* bytes and ``b""`` once exhausted, which
+    is the contract ``shutil.copyfileobj`` relies on. A stub that always
+    returns the whole payload would make any correct streaming reader loop
+    forever -- an earlier version of this file did exactly that.
+    """
+
+    def __init__(self, payload: bytes):
+        self._buffer = io.BytesIO(payload)
+
+    def read(self, size: int = -1) -> bytes:
+        return self._buffer.read(size)
 
     def __enter__(self):
         return self

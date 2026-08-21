@@ -27,39 +27,13 @@ from lacuna.data.mrna import (
     table_path,
     table_url,
 )
-from lacuna.reference.bundled import _sha256
+from lacuna.reference.bundled import _download_to, _sha256
 from lacuna.reference.errors import ReferenceSetError
 
 logger = logging.getLogger(__name__)
 
 _CORTICAL_PARCELLATION = "Schaefer400Parcels7Networks"
 _SUBCORTICAL_PARCELLATION = "TianS2"
-
-
-def _download_to(url: str, dest: Path, *, timeout: int = 60) -> None:
-    """Fetch *url* in one shot and write it to *dest*, bounded by *timeout* seconds.
-
-    Deliberately not :func:`lacuna.reference.bundled._download_to`: that helper
-    streams via ``shutil.copyfileobj``, which relies on the response's
-    ``read(n)`` returning progressively less and finally an empty ``b""`` at
-    EOF -- true of a real ``http.client.HTTPResponse``, but not guaranteed by
-    every ``urlopen`` stand-in a test may supply. Reading the body in a
-    single ``.read()`` call (mirroring how ``bundled.ensure_nt_collection``
-    itself already reads ``file_hashes.json``) needs only that one call to
-    return the full payload, which every file here -- even the ~18 MB
-    Schaefer table -- is small enough to hold in memory for.
-
-    Raises
-    ------
-    ReferenceSetError
-        On a network failure (including a timeout).
-    """
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
-            data = response.read()
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise ReferenceSetError(f"Failed to download {url}: {e}") from e
-    dest.write_bytes(data)
 
 
 def _plan(cache_dir: Path, *, collection: str) -> dict[str, tuple[str, str, Path]]:
