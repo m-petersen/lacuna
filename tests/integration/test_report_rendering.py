@@ -52,11 +52,18 @@ def test_end_to_end_report_generation(full_tree):
     pages = sorted(p.name for p in reports.glob("*.html"))
     assert "index.html" in pages
     assert sum(1 for p in pages if p.startswith("sub-")) == 3
-    # every image referenced by the pages exists
+    # every image referenced by the pages exists. Inline data: URIs (the logo)
+    # carry their own bytes and reference no file -- treating one as a path
+    # raises ENAMETOOLONG rather than failing the assertion it was meant to.
+    checked = 0
     for page in reports.glob("*.html"):
         html = page.read_text()
         for src in re.findall(r'<img[^>]+src="([^"]+)"', html):
+            if src.startswith("data:"):
+                continue
             assert (reports / src).is_file(), f"{page.name} references missing {src}"
+            checked += 1
+    assert checked, "no file-backed <img> found -- the check silently covered nothing"
 
 
 def test_report_js_awaits_attach_and_marks_loaded(full_tree):
