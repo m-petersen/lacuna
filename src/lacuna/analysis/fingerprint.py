@@ -368,8 +368,8 @@ class Fingerprint(BaseAnalysis):
         if not (self.refset_dir / "provenance.json").exists():
             pipeline = self._pipeline
             raise ReferenceSetError(
-                f"{self.refset_dir} is not a prepared atlas directory (no "
-                "provenance.json). Fetch the bundled neurotransmitter atlas "
+                f"{self.refset_dir} is not a prepared reference-map set (no "
+                f"provenance.json). Fetch the bundled {pipeline.domain} set "
                 f"first: {pipeline.fetch_command} --output-dir {self.refset_dir}"
             )
         refset = load_set(self.refset_dir)

@@ -1,0 +1,133 @@
+# Do PET and transcriptomic neurotransmitter fingerprints agree?
+
+**Question.** `lacuna` now scores a lesion against neurotransmitter biology two ways.
+`ntf` uses PET/SPECT tracer maps; `tf` uses AHBA mRNA expression of the genes coding for
+the same receptors and transporters. These are independent measurements of nominally the
+same quantity, made with different instruments on different brains. If the fingerprint
+machinery works, a lesion's PET profile should resemble its mRNA profile — and should do
+so *specifically*, more than it resembles some other lesion's mRNA profile.
+
+Experiment run 2026-08-21 on branch `013-fingerprint`, against the `tf` pipeline as of
+commit `c48bc4d`. Nothing in the repo was modified by the experiment except a
+pipeline-neutral wording fix to one error message; all artefacts live outside the repo.
+
+---
+
+## 1. Setup
+
+### The two reference sets
+
+Both sets carry the **same 22 target names** through the **same** `lacuna.reference`
+machinery, over the **same lesions**, on the **same grid**. Only the measurement differs.
+
+| set | source | ingestion | grid |
+|---|---|---|---|
+| `nt` (PET) | bundled 22-map NT collection, `lacuna fetch ntatlas` | voxel-native | `MNI152NLin6Asym` 2 mm |
+| `nt-genes` (mRNA) | NiSpace AHBA, Schaefer400Parcels7Networks + TianS2 (432 parcels) | ROI table, painted | `MNI152NLin6Asym` 2 mm |
+
+The mRNA set was built **on the PET grid**: both NiSpace parcellations are distributed at
+1 mm, so each was nearest-neighbour-resampled to the PET 2 mm grid before painting. Nearest
+neighbour keeps the painted maps exactly parcel-constant, and all 432 labels survive the
+resample. Both fingerprints therefore score *the same lesion voxels*.
+
+Six of the 22 `nt-genes` targets (`5HT1b`, `5HT6`, `5HTT`, `DAT`, `VAChT`, `NET`) are
+declared with an empty gene list and score `NaN` by design. **16 targets are usable** and
+all analysis below is restricted to them.
+
+### The lesions
+
+100 synthetic spheres, radius drawn uniformly from 5–20 mm, seeded (`default_rng(20260821)`).
+Centres are drawn uniformly from voxels that are inside the brain mask, non-zero in *every*
+PET map, and inside the 432-parcel footprint — a lesion outside either support would score
+`NaN` for reasons unrelated to agreement. That intersection is 90,696 voxels; the binding
+constraint is PET support (96,961 voxels), not the parcellation (139,942). Resulting lesion
+volumes: 73–3,731 voxels (median 780), i.e. 584–29,848 mm³.
+
+### The comparison
+
+Fingerprints are z-scored **across targets within a lesion**, so the unit of analysis is
+*profile shape*: which targets rank high and low for this lesion, not the overall level.
+
+**The confound.** Both fingerprints are lesion-weighted spatial averages over the same
+voxels. Any two spatial maps that share large-scale brain organisation will produce
+correlated averages, so a positive matched correlation is expected *a priori* and proves
+nothing on its own. The test is therefore matched-versus-mismatched: correlate lesion *i*'s
+PET profile against lesion *j*'s mRNA profile for all *i ≠ j*, and ask whether the matched
+diagonal beats a null built by permuting the pairings (10,000 permutations, one-sided).
+
+---
+
+## 2. Focal lens
+
+```
+matched    r: mean +0.481   median +0.519   [-0.254, +0.930]
+mismatched r: mean +0.030   sd 0.338
+permutation null over pairings: mean +0.035, sd 0.032
+observed +0.481  ->  z = +13.98, p = 0.0001 (one-sided, 10,000 perms)
+```
+
+The agreement is **lesion-specific**, not a shared global profile: mismatched pairs average
+essentially zero (+0.030), so the entire +0.481 is attributable to matching each lesion to
+its own mRNA profile. The matched distribution is wide, though — 100 lesions span −0.25 to
++0.93, so this is a population-level result, not a promise about any single lesion.
+
+### Per-target, across the 100 lesions
+
+Spearman ρ between the PET and mRNA value of a single target across lesions (raw values,
+not profile-normalised), BH-FDR over 16 tests:
+
+| target | ρ | q | | target | ρ | q |
+|---|---|---|---|---|---|---|
+| 5HT1a | +0.819 | 3.8e-24 | | KOR | +0.360 | 4.2e-4 |
+| D23 | +0.795 | 4.2e-22 | | D1 | +0.353 | 5.1e-4 |
+| GABAa5 | +0.792 | 5.5e-22 | | M1 | +0.280 | 0.007 |
+| MOR | +0.736 | 1.0e-17 | | GABAa | +0.216 | 0.040 |
+| 5HT4 | +0.638 | 3.1e-12 | | A4B2 | +0.214 | 0.040 |
+| 5HT2a | +0.616 | 2.4e-11 | | NMDA | +0.124 | 0.25 |
+| H3 | +0.573 | 9.4e-10 | | FDOPA | +0.118 | 0.26 |
+| CB1 | +0.573 | 9.4e-10 | | mGluR5 | +0.027 | 0.79 |
+
+13 of 16 targets survive FDR. The three that do not — `NMDA`, `FDOPA`, `mGluR5` — are
+diagnosed below.
+
+---
+
+## 3. Where the agreement comes from: the map-level ceiling
+
+The lesion-level result should be inherited from the maps, not manufactured by the
+pipeline. For each target, the PET map and the painted mRNA map were correlated directly
+over the 91,282 eligible voxels (`voxel r`), and again after averaging PET within each of
+the 431 parcels present, so both sides sit at the same resolution (`parcel r`).
+
+| target | voxel r | parcel r | lesion ρ | | target | voxel r | parcel r | lesion ρ |
+|---|---|---|---|---|---|---|---|---|
+| 5HT1a | +0.760 | +0.841 | +0.819 | | GABAa5 | +0.628 | +0.772 | +0.792 |
+| D23 | +0.793 | +0.842 | +0.795 | | GABAa | +0.348 | +0.503 | +0.216 |
+| MOR | +0.731 | +0.830 | +0.736 | | H3 | +0.382 | +0.353 | +0.573 |
+| 5HT2a | +0.672 | +0.779 | +0.616 | | KOR | +0.307 | +0.498 | +0.360 |
+| FDOPA | +0.536 | +0.588 | +0.118 | | M1 | +0.349 | +0.351 | +0.280 |
+| CB1 | +0.404 | +0.506 | +0.573 | | mGluR5 | +0.088 | +0.165 | +0.027 |
+| A4B2 | +0.402 | +0.430 | +0.214 | | **NMDA** | **−0.172** | **−0.298** | +0.124 |
+| D1 | +0.389 | +0.392 | +0.353 | | 5HT4 | +0.370 | +0.420 | +0.638 |
+| **mean (16)** | **+0.437** | **+0.498** | **+0.452** | | | | | |
+
+Two things follow.
+
+**The pipeline adds nothing and loses nothing.** Mean lesion-level agreement (+0.452) sits
+essentially at the mean map-level ceiling (+0.498), and across the 16 targets the two track
+each other at **r = +0.72**. Where the maps agree, the fingerprints agree; where they don't,
+they don't. That is the correct behaviour — `tf` is reproducing the biology in its inputs,
+not inventing structure.
+
+**Parcellation costs little.** Parcel-level agreement (+0.498) exceeds voxel-level (+0.437)
+for almost every target, which is just the expected effect of averaging out voxel noise on
+the PET side. The mRNA set's 432-parcel resolution is not what limits agreement.
+
+**`NMDA` is anti-correlated at the map level** (−0.298 at parcel resolution) and this is a
+property of the inputs, not the pipeline — its weak positive lesion-level ρ (+0.124) is if
+anything *better* than its map agreement deserves. `mGluR5` is near zero throughout. These
+two targets should not be read as evidence about NMDA or mGluR5 biology in either pipeline
+until the tracer-map-versus-gene discrepancy is understood. `FDOPA` is the opposite pattern —
+respectable map agreement (+0.588) but weak lesion-level ρ (+0.118); FDOPA is a synthesis
+marker rather than a receptor density, so the gene set standing in for it is the least
+well-posed of the 16.
