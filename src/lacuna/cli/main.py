@@ -159,7 +159,7 @@ class RunConfig:
         # Fingerprint (ntf)-specific options. One atlas per directory: the
         # --ntatlas-dir IS the prepared atlas (flat layout).
         if args.analysis in ("ntf", "neurotransmitterfingerprinting"):
-            analysis_options["ntatlas_dir"] = args.ntatlas_dir
+            analysis_options["refset_dir"] = args.ntatlas_dir
             if getattr(args, "lenses", None):
                 analysis_options["lenses"] = args.lenses
             if getattr(args, "func_connectome_path", None) is not None:
@@ -244,16 +244,16 @@ class RunConfig:
         # itself is domain-agnostic; other domains are simply not exposed on
         # this CLI target.
         if self.analysis in ("ntf", "neurotransmitterfingerprinting"):
-            ntatlas_dir = self.analysis_options.get("ntatlas_dir")
-            if ntatlas_dir is not None:
-                provenance = Path(ntatlas_dir) / "provenance.json"
+            refset_dir = self.analysis_options.get("refset_dir")
+            if refset_dir is not None:
+                provenance = Path(refset_dir) / "provenance.json"
                 if provenance.exists():
                     import json as _json
 
                     domain = _json.loads(provenance.read_text()).get("domain")
                     if domain != "neurotransmitter":
                         raise ValueError(
-                            f"The atlas at {ntatlas_dir} has domain '{domain}'; "
+                            f"The atlas at {refset_dir} has domain '{domain}'; "
                             "'lacuna run ntf' only works with neurotransmitter "
                             "atlas data (from 'lacuna fetch ntatlas')."
                         )

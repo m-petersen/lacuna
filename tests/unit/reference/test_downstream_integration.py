@@ -177,6 +177,102 @@ class TestStatisticsDiscovery:
         assert features == []
 
 
+class TestSidecarRecordsTheReferenceDirectory:
+    """The report locates the atlas through a metadata key written into
+    every fingerprint's JSON sidecar. If that key is renamed without the
+    reader in ``lacuna.viz.report.build`` changing too, lesion facets
+    silently vanish -- no exception, no warning, just missing figures.
+
+    Unlike the rest of this file, these two tests run the REAL pipeline
+    (``lacuna run ntf`` end to end, then ``build_reports``) rather than
+    hand-authored TSVs, so they pin both roles at risk: the sidecar
+    *writer* (``Fingerprint`` in ``src/lacuna/analysis/fingerprint.py``)
+    and the sidecar *reader* (``_ntf_atlas_dir_from_sidecars`` in
+    ``lacuna.viz.report.build``). The setup mirrors the fast end-to-end
+    fixture in ``tests/unit/reference/test_cli_run_ntf.py`` (focal lens
+    only -- needs nothing beyond a prepared reference-map set).
+    """
+
+    @pytest.fixture
+    def real_ntf_derivatives(self, tmp_path):
+        import json
+
+        from lacuna.cli.main import main
+        from lacuna.reference.store import save_set
+        from lacuna.reference.types import ReferenceMapSet
+
+        space = "MNI152NLin6Asym"
+        shape = (8, 8, 8)
+
+        bids_root = tmp_path / "bids"
+        (bids_root / "sub-01" / "anat").mkdir(parents=True)
+        (bids_root / "dataset_description.json").write_text(
+            json.dumps({"Name": "t", "BIDSVersion": "1.6.0", "DatasetType": "raw"})
+        )
+        mask = np.zeros(shape, dtype=np.uint8)
+        mask[0:2, 0:2, 0:2] = 1
+        nib.save(
+            nib.Nifti1Image(mask, AFFINE),
+            bids_root / "sub-01" / "anat" / "sub-01_desc-lesion_mask.nii.gz",
+        )
+
+        rng = np.random.default_rng(0)
+        maps = {
+            t: nib.Nifti1Image(rng.standard_normal(shape).astype("float32"), AFFINE)
+            for t in ("A", "B")
+        }
+        refset = ReferenceMapSet(
+            name="testset", maps=maps, space=space, resolution=2.0, domain="neurotransmitter"
+        )
+        reference_dir = tmp_path / "reference"
+        save_set(refset, reference_dir)
+
+        output_dir = tmp_path / "output"
+        result = main(
+            [
+                "run",
+                "ntf",
+                str(bids_root),
+                str(output_dir),
+                "--ntatlas-dir",
+                str(reference_dir),
+                "--mask-space",
+                space,
+                "--lenses",
+                "focal",
+            ]
+        )
+        assert result == 0
+        return output_dir, bids_root
+
+    def test_the_sidecar_records_the_reference_set_directory(self, real_ntf_derivatives):
+        import json
+
+        output_dir, _bids_root = real_ntf_derivatives
+        sidecar = (
+            output_dir
+            / "sub-01"
+            / "anat"
+            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.json"
+        )
+        assert sidecar.exists()
+        metadata = json.loads(sidecar.read_text())["Metadata"]
+        assert "refset_dir" in metadata
+        assert metadata["refset_dir"]
+
+    def test_the_report_still_finds_the_reference_directory(self, real_ntf_derivatives):
+        """An equivalent-and-honest stand-in for calling
+        ``_ntf_atlas_dir_from_sidecars`` directly: a built report contains
+        the lesion-facet figure that function's return value gates, proving
+        the reader resolves the sidecar-recorded directory end to end."""
+        from lacuna.viz.report.build import build_reports
+
+        output_dir, bids_root = real_ntf_derivatives
+        build_reports(output_dir, overwrite=True, bids_dir=bids_root)
+        html = (output_dir / "reports" / "sub-01_report.html").read_text()
+        assert "lesion mask on raw neurotransmitter maps" in html
+
+
 class TestReportBuild:
     """Per-subject report pages need a folded fingerprint table per set x lens."""
 
@@ -241,7 +337,7 @@ class TestReportBuild:
         anat = ntf_derivatives / "sub-01" / "anat"
         for tsv in anat.glob("*_fingerprint.tsv"):
             sidecar = Path(str(tsv)[: -len(".tsv")] + ".json")
-            sidecar.write_text(_json.dumps({"Metadata": {"ntatlas_dir": str(atlas)}}))
+            sidecar.write_text(_json.dumps({"Metadata": {"refset_dir": str(atlas)}}))
         write_mask(anat / "sub-01_label-lesion_mask.nii.gz")
 
         build_reports(ntf_derivatives, overwrite=True)

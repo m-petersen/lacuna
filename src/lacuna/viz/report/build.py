@@ -831,7 +831,7 @@ def _feature_section(
 
 
 def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | None:
-    """The atlas location recorded in any ntf sidecar's ``ntatlas_dir``."""
+    """The atlas location recorded in any ntf sidecar's ``refset_dir``."""
     for feature in parcel_features:
         if subject_name not in feature.files:
             continue
@@ -839,7 +839,7 @@ def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | N
         sidecar = Path(str(path)[: -len(".tsv")] + ".json")
         if sidecar.exists():
             try:
-                recorded = json.loads(sidecar.read_text()).get("Metadata", {}).get("ntatlas_dir")
+                recorded = json.loads(sidecar.read_text()).get("Metadata", {}).get("refset_dir")
             except Exception:
                 recorded = None
             if recorded and (Path(recorded) / "provenance.json").exists():

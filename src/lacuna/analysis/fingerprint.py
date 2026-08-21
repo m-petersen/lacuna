@@ -104,10 +104,10 @@ class Fingerprint(BaseAnalysis):
 
     Parameters
     ----------
-    ntatlas_dir : str or Path
-        A ``lacuna prepare ntf`` output directory: the prepared atlas
-        itself (provenance.json, one normalized NIfTI per target, and the
-        optional per-lens products).
+    refset_dir : str or Path
+        A prepared reference-set directory (e.g. a ``lacuna prepare ntf``
+        output): provenance.json, one normalized NIfTI per target, and the
+        optional per-lens products.
     lenses : list[str] or None
         Lenses to compute (``"focal"``, ``"structural"``, ``"functional"``).
         None (default) auto-selects per set: focal always; structural when a
@@ -243,7 +243,7 @@ class Fingerprint(BaseAnalysis):
 
     def __init__(
         self,
-        ntatlas_dir: str | Path,
+        refset_dir: str | Path,
         lenses: list[str] | None = None,
         connectome_path: str | Path | None = None,
         tractogram_path: str | Path | None = None,
@@ -278,12 +278,12 @@ class Fingerprint(BaseAnalysis):
                 f"got {normalize_targets!r}."
             )
         self.normalize_targets = normalize_targets
-        self.ntatlas_dir = Path(ntatlas_dir)
-        if not self.ntatlas_dir.exists():
+        self.refset_dir = Path(refset_dir)
+        if not self.refset_dir.exists():
             raise ReferenceSetError(
-                f"--ntatlas-dir does not exist: {self.ntatlas_dir}. Fetch the "
+                f"--ntatlas-dir does not exist: {self.refset_dir}. Fetch the "
                 "bundled neurotransmitter atlas first: "
-                f"'lacuna fetch ntatlas --output-dir {self.ntatlas_dir}'."
+                f"'lacuna fetch ntatlas --output-dir {self.refset_dir}'."
             )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
         if self.connectome_path is not None and not self.connectome_path.exists():
@@ -315,7 +315,7 @@ class Fingerprint(BaseAnalysis):
     # ------------------------------------------------------------------
 
     def _prepare_hint(self, set_name: str, extra_flag: str = "") -> str:
-        hint = f"lacuna prepare ntf --ntatlas-dir {self.ntatlas_dir}"
+        hint = f"lacuna prepare ntf --ntatlas-dir {self.refset_dir}"
         return f"{hint} {extra_flag}".rstrip()
 
     def _load_sets(self) -> dict[str, ReferenceMapSet]:
@@ -325,24 +325,24 @@ class Fingerprint(BaseAnalysis):
         (lens resolution, result naming ``fingerprint_<set>_<lens>``) keys
         on the set name recorded in the atlas's provenance.
         """
-        if not (self.ntatlas_dir / "provenance.json").exists():
+        if not (self.refset_dir / "provenance.json").exists():
             raise ReferenceSetError(
-                f"{self.ntatlas_dir} is not a prepared atlas directory (no "
+                f"{self.refset_dir} is not a prepared atlas directory (no "
                 "provenance.json). Fetch the bundled neurotransmitter atlas "
-                f"first: lacuna fetch ntatlas --output-dir {self.ntatlas_dir}"
+                f"first: lacuna fetch ntatlas --output-dir {self.refset_dir}"
             )
-        refset = load_set(self.ntatlas_dir)
+        refset = load_set(self.refset_dir)
         return {refset.name: refset}
 
     def _try_load_functional(self, set_name: str) -> FunctionalProduct | None:
         try:
-            return load_functional_product(self.ntatlas_dir)
+            return load_functional_product(self.refset_dir)
         except ReferenceSetError:
             return None
 
     def _try_load_structural(self, set_name: str) -> StructuralProduct | None:
         try:
-            return load_structural_product(self.ntatlas_dir)
+            return load_structural_product(self.refset_dir)
         except ReferenceSetError:
             return None
 
@@ -439,7 +439,7 @@ class Fingerprint(BaseAnalysis):
         return self.functional_score in ("spatial", "both")
 
     def _networkmap_path(self, target: str) -> Path:
-        return self.ntatlas_dir / f"target-{target}_lens-functional_networkmap.nii.gz"
+        return self.refset_dir / f"target-{target}_lens-functional_networkmap.nii.gz"
 
     def _check_networkmaps(self, set_name: str) -> None:
         missing = [
@@ -449,7 +449,7 @@ class Fingerprint(BaseAnalysis):
             raise ReferenceSetError(
                 f"functional_score='{self.functional_score}' reads the functional "
                 f"network maps, but {len(missing)} of them are missing from "
-                f"{self.ntatlas_dir} (e.g. {self._networkmap_path(missing[0]).name}). "
+                f"{self.refset_dir} (e.g. {self._networkmap_path(missing[0]).name}). "
                 f"They are written alongside the functional product: "
                 f"{self._prepare_hint(set_name, '--func-connectome-path <connectome>')}"
             )
@@ -697,7 +697,7 @@ class Fingerprint(BaseAnalysis):
                 "lens": "focal",
                 "method": "mean",
                 "n_voxels": n_voxels,
-                "ntatlas_dir": str(self.ntatlas_dir),
+                "refset_dir": str(self.refset_dir),
             },
         )
 
@@ -985,7 +985,7 @@ class Fingerprint(BaseAnalysis):
                 "se": se,
                 "endpoint_combine": _ENDPOINT_COMBINE,
                 "tractogram_path": str(self.tractogram_path),
-                "ntatlas_dir": str(self.ntatlas_dir),
+                "refset_dir": str(self.refset_dir),
             }
             # Both aggregates ride along as TSV columns in every file.
             for agg_name, agg_values in aggregates.items():
@@ -1275,7 +1275,7 @@ class Fingerprint(BaseAnalysis):
             "sd": stats["sd"],
             "n_subjects": stats["n_subjects"],
             "connectome_path": str(self.connectome_path),
-            "ntatlas_dir": str(self.ntatlas_dir),
+            "refset_dir": str(self.refset_dir),
         }
         return ParcelData(
             name=f"fingerprint_{set_name}_functional",
@@ -1354,7 +1354,7 @@ class Fingerprint(BaseAnalysis):
                         "sumpos": dict(sumpos),
                         "spatial_score": self.spatial_score,
                         "n_voxels": n_voxels,
-                        "ntatlas_dir": str(self.ntatlas_dir),
+                        "refset_dir": str(self.refset_dir),
                     },
                 )
             )
@@ -1368,7 +1368,7 @@ class Fingerprint(BaseAnalysis):
         params = super()._get_parameters()
         params.update(
             {
-                "ntatlas_dir": str(self.ntatlas_dir),
+                "refset_dir": str(self.refset_dir),
                 "functional_score": self.functional_score,
                 "spatial_score": self.spatial_score,
                 "sets": list(self._refsets),

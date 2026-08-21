@@ -129,7 +129,7 @@ def fingerprint_case(tmp_path):
         resolution=2.0,
         metadata={"subject_id": "sub-01"},
     )
-    return Fingerprint(ntatlas_dir=reference_dir, lenses=["focal"]), subject
+    return Fingerprint(refset_dir=reference_dir, lenses=["focal"]), subject
 
 
 # ----------------------------------------------------------------------

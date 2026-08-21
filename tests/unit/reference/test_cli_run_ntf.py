@@ -309,7 +309,7 @@ class TestRunConfigWiring:
             ]
         )
         config = RunConfig.from_args(args)
-        assert config.analysis_options["ntatlas_dir"] == reference
+        assert config.analysis_options["refset_dir"] == reference
         assert config.analysis_options["lenses"] == ["focal"]
         # No set selection is wired from this CLI target.
         assert "sets" not in config.analysis_options
