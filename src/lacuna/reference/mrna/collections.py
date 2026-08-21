@@ -94,6 +94,31 @@ def _parse_weighted(text: str, path: Path) -> GeneSets:
     return sets
 
 
+#: Gene-set collections lacuna ships itself, by name.
+BUNDLED_COLLECTIONS = {"nt-genes": "nt_genes.json"}
+
+
+def load_bundled_collection(name: str) -> GeneSets:
+    """Load a collection lacuna ships rather than one fetched from NiSpace.
+
+    Unlike :func:`parse_collection`, an EMPTY set is kept. ``nt-genes``
+    deliberately carries six targets whose genes are absent from the AHBA
+    table: dropping them would leave the transcriptomic fingerprint with
+    fewer axes than the neurotransmitter one, so the two could no longer be
+    overlaid. An empty set scores NaN, which a radar renders as a gap.
+    """
+    from lacuna.data.mrna import bundled_collection_path
+
+    if name not in BUNDLED_COLLECTIONS:
+        known = ", ".join(sorted(BUNDLED_COLLECTIONS))
+        raise ReferenceSetError(f"Unknown bundled collection {name!r} (known: {known})")
+    raw = json.loads(bundled_collection_path(BUNDLED_COLLECTIONS[name]).read_text())
+    return {
+        str(target): dict.fromkeys((str(g) for g in genes), 1.0)
+        for target, genes in raw["sets"].items()
+    }
+
+
 def _parse_gene_list(text: str, path: Path) -> GeneSets:
     """One gene symbol per line, ``#`` comments, all weighted 1.
 

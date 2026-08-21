@@ -82,3 +82,8 @@ def hashes_url() -> str:
     """Raw URL for ``file_hashes.json`` at the pinned commit."""
     dataset = load_dataset()
     return _url(dataset["hashes_path"])
+
+
+def bundled_collection_path(filename: str) -> Path:
+    """Path to a gene-set collection lacuna ships itself."""
+    return Path(__file__).parent / filename
