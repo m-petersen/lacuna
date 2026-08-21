@@ -162,15 +162,16 @@ class Fingerprint(BaseAnalysis):
         per-target functional network maps under the lesion -- no
         connectome needed at run time. ``both`` emits one fingerprint per
         method (``desc-temporal`` plus the spatial file(s)).
-    spatial_score : {"mean", "sumpos", "both"}, default "mean"
+    spatial_score : {"mean", "share", "both"}, default "mean"
         Aggregate the spatial functional method reports as ``value``.
         ``mean`` (the default) is the mean of the in-lesion network-map
-        values (size-independent: the fingerprint shape); ``sumpos`` is
-        the sum of the POSITIVE in-lesion values (size-coupled: a
-        network-damage magnitude, not a fingerprint shape). ``both``
+        values (size-independent: the fingerprint shape); ``share`` is
+        the fraction of the target's whole-map positive mass that falls
+        inside the lesion (size-coupled: a network-damage magnitude, not
+        a fingerprint shape). ``both``
         emits one result per aggregate (exported as ``desc-spatialmean``
-        / ``desc-spatialsumpos``). Each file always carries both
-        aggregates as ``mean``/``sumpos`` TSV columns. Only meaningful
+        / ``desc-spatialshare``). Each file always carries both
+        aggregates as ``mean``/``share`` TSV columns. Only meaningful
         together with ``functional_score`` ``spatial``/``both``.
     normalize_targets : {"none", "demean", "zscore"}, default "none"
         Normalize each subject's fingerprint ACROSS its targets before it is
@@ -181,7 +182,7 @@ class Fingerprint(BaseAnalysis):
         relative to the subject's own profile. ``zscore`` additionally removes
         how peaked the profile is. NaN targets stay NaN and are ignored by the
         mean/SD. The value written per target changes accordingly, and the
-        ``value``/``mean``/``share``/``sumpos`` columns move with it; ``t``,
+        ``value``/``mean``/``share`` columns move with it; ``t``,
         ``sd``, ``se`` and the counts keep their own units. Recorded in the
         result metadata and in provenance.
     verbose : bool, default False
@@ -258,8 +259,10 @@ class Fingerprint(BaseAnalysis):
 
     #: Aggregates the spatial functional method can report as ``value``:
     #: the in-lesion mean of the network map ("mean", size-independent) or
-    #: the sum of the positive in-lesion values ("sumpos", size-coupled).
-    SPATIAL_SCORES = ("mean", "sumpos", "both")
+    #: the fraction of the target's whole-map positive mass that the lesion
+    #: covers ("share", size-coupled) -- the spatial counterpart of the
+    #: structural lens's aggregate of the same name.
+    SPATIAL_SCORES = ("mean", "share", "both")
 
     #: Per-subject normalization of a fingerprint ACROSS its targets, applied
     #: to every lens after scoring. "demean" subtracts the subject's mean over
@@ -270,7 +273,7 @@ class Fingerprint(BaseAnalysis):
     #: aggregates of the same fingerprint. Statistics and counts (t, sd, se,
     #: n_subjects) are left in their own units -- rescaling them across
     #: targets would be meaningless.
-    _NORMALIZED_METADATA = ("value", "mean", "share", "sumpos")
+    _NORMALIZED_METADATA = ("value", "mean", "share")
 
     def __init__(
         self,
@@ -303,6 +306,10 @@ class Fingerprint(BaseAnalysis):
                 f"spatial_score must be one of {self.SPATIAL_SCORES}, " f"got {spatial_score!r}."
             )
         self.spatial_score = spatial_score
+        #: (set, target) -> total positive mass of that network map, the
+        #: ``share`` denominator. Constant across subjects; see
+        #: :meth:`_spatial_positive_mass`.
+        self._spatial_mass_cache: dict[tuple[str, str], float] = {}
         if normalize_targets not in self.NORMALIZATIONS:
             raise ValueError(
                 f"normalize_targets must be one of {self.NORMALIZATIONS}, "
@@ -1326,6 +1333,27 @@ class Fingerprint(BaseAnalysis):
             metadata=metadata,
         )
 
+    def _spatial_positive_mass(self, set_name: str, target: str, data: np.ndarray) -> float:
+        """Total positive mass of a target's network map -- the ``share`` denominator.
+
+        Cached per (set, target): the spatial results are computed once per
+        SUBJECT, and recomputing a whole-volume sum for every subject would
+        make an N-lesion cohort pay N times for a constant.
+
+        Summed over the map's own finite positive voxels. That is the same
+        number as summing over the union of the set's nonzero voxels (the
+        voxels excluded contribute zero by construction), so no cross-target
+        support has to be built -- which also means an empty target cannot
+        drag the denominator of the others, the way an intersection would.
+        """
+        key = (set_name, target)
+        cached = self._spatial_mass_cache.get(key)
+        if cached is None:
+            positive = data[np.isfinite(data) & (data > 0)]
+            cached = float(positive.sum()) if positive.size else 0.0
+            self._spatial_mass_cache[key] = cached
+        return cached
+
     def _functional_spatial_results(
         self, set_name: str, mask_data: SubjectData
     ) -> list[ParcelData]:
@@ -1333,14 +1361,33 @@ class Fingerprint(BaseAnalysis):
 
         Two aggregates per target -- ``mean``, the mean network-map value
         across in-lesion voxels (size-independent, the fingerprint shape),
-        and ``sumpos``, the sum of the POSITIVE in-lesion values (a
-        Boes-style network-damage magnitude that grows with lesion size).
+        and ``share``, the fraction of that target's whole-map positive
+        mass that falls inside the lesion (a Boes-style network-damage
+        magnitude that grows with lesion size).
         ``spatial_score`` selects which become results (one ParcelData per
         selected aggregate, exported as ``desc-spatialmean`` /
-        ``desc-spatialsumpos``); each result carries both aggregates as
-        ``mean``/``sumpos`` TSV columns. No connectome needed -- the
+        ``desc-spatialshare``); each result carries both aggregates as
+        ``mean``/``share`` TSV columns. No connectome needed -- the
         network maps already average the voxelwise correlation across the
         connectome cohort at prepare time.
+
+        ``share`` is the spatial counterpart of the structural lens's
+        aggregate of the same name, and normalization buys the same thing
+        here: a raw in-lesion sum carries each target's own map scale, so
+        a target with a large network outscores a small one for reasons
+        that have nothing to do with the lesion. Dividing by the target's
+        total positive mass makes the number comparable ACROSS targets and
+        gives it a unit -- the fraction of that target's map the lesion
+        covers.
+
+        Read it as a size-coupled quantity, not a profile: like the
+        structural ``share`` it grows with lesion volume by construction.
+        And read the denominator for what it is. For functional network
+        maps it is the positive-coupling footprint of the target under the
+        connectome used at prepare time -- NOT a receptor pool -- so a
+        different connectome gives a different denominator for the same
+        lesion. Only on raw tracer maps does "fraction of the target's
+        total" correspond to anything like a fraction of a receptor pool.
         """
         import nibabel as nib
 
@@ -1349,7 +1396,7 @@ class Fingerprint(BaseAnalysis):
         self._check_networkmaps(set_name)
 
         mean_vals: dict[str, float] = {}
-        sumpos: dict[str, float] = {}
+        share: dict[str, float] = {}
         for target in refset.targets:
             netmap = nib.load(self._networkmap_path(target))
             data = np.asarray(netmap.dataobj)
@@ -1362,7 +1409,10 @@ class Fingerprint(BaseAnalysis):
             vals = data[lesion]
             vals = vals[np.isfinite(vals)]
             mean_vals[target] = float(vals.mean()) if vals.size else float("nan")
-            sumpos[target] = float(vals[vals > 0].sum()) if vals.size else float("nan")
+            total = self._spatial_positive_mass(set_name, target, data)
+            share[target] = (
+                float(vals[vals > 0].sum() / total) if vals.size and total > 0 else float("nan")
+            )
 
         n_voxels = int(np.count_nonzero(lesion))
         if not any(np.isfinite(v) for v in mean_vals.values()):
@@ -1375,8 +1425,8 @@ class Fingerprint(BaseAnalysis):
                 set_name,
             )
 
-        aggregates = {"mean": mean_vals, "sumpos": sumpos}
-        selected = ("mean", "sumpos") if self.spatial_score == "both" else (self.spatial_score,)
+        aggregates = {"mean": mean_vals, "share": share}
+        selected = ("mean", "share") if self.spatial_score == "both" else (self.spatial_score,)
         results = []
         for aggregate in selected:
             values = aggregates[aggregate]
@@ -1392,7 +1442,7 @@ class Fingerprint(BaseAnalysis):
                         "method": f"spatial{aggregate}",
                         "value": dict(values),
                         "mean": dict(mean_vals),
-                        "sumpos": dict(sumpos),
+                        "share": dict(share),
                         "spatial_score": self.spatial_score,
                         "n_voxels": n_voxels,
                         "refset_dir": str(self.refset_dir),

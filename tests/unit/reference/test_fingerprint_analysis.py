@@ -1000,7 +1000,7 @@ class TestFunctionalSpatial:
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         # default --spatial-score mean: a single spatialmean result
         assert "fingerprint_small_functional_spatialmean" in results
-        assert "fingerprint_small_functional_spatialsumpos" not in results
+        assert "fingerprint_small_functional_spatialshare" not in results
         assert "fingerprint_small_functional" not in results
         parcel = results["fingerprint_small_functional_spatialmean"]
         assert parcel.metadata["method"] == "spatialmean"
@@ -1015,12 +1015,14 @@ class TestFunctionalSpatial:
             assert parcel.data[target] == pytest.approx(float(vals.mean()), rel=1e-6)
             # both aggregates always ride along as columns
             assert parcel.metadata["mean"][target] == pytest.approx(float(vals.mean()), rel=1e-6)
-            assert parcel.metadata["sumpos"][target] == pytest.approx(
-                float(vals[vals > 0].sum()), rel=1e-6
+            whole = np.asarray(netmap.dataobj)
+            total = whole[np.isfinite(whole) & (whole > 0)].sum()
+            assert parcel.metadata["share"][target] == pytest.approx(
+                float(vals[vals > 0].sum() / total), rel=1e-6
             )
 
-    def test_spatial_score_sumpos_promotes_the_sum(self, prepared_atlas):
-        """--spatial-score sumpos: value = sum of positive in-lesion
+    def test_spatial_score_share_promotes_the_share(self, prepared_atlas):
+        """--spatial-score share: value = share of positive in-lesion
         network-map values; the mean rides along as a column."""
         from lacuna.analysis.fingerprint import Fingerprint
 
@@ -1028,14 +1030,41 @@ class TestFunctionalSpatial:
             refset_dir=prepared_atlas,
             lenses=["functional"],
             functional_score="spatial",
-            spatial_score="sumpos",
+            spatial_score="share",
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        assert "fingerprint_small_functional_spatialsumpos" in results
+        assert "fingerprint_small_functional_spatialshare" in results
         assert "fingerprint_small_functional_spatialmean" not in results
-        parcel = results["fingerprint_small_functional_spatialsumpos"]
-        assert parcel.metadata["method"] == "spatialsumpos"
-        assert parcel.data == pytest.approx(parcel.metadata["sumpos"], nan_ok=True)
+        parcel = results["fingerprint_small_functional_spatialshare"]
+        assert parcel.metadata["method"] == "spatialshare"
+        assert parcel.data == pytest.approx(parcel.metadata["share"], nan_ok=True)
+
+    def test_share_is_one_when_the_lesion_covers_the_whole_map(self, prepared_atlas):
+        """The property that gives ``share`` its unit.
+
+        A lesion covering every voxel must take ALL of each target's positive
+        mass, so every target scores exactly 1.0 -- regardless of how much
+        mass that target has. That is precisely what the raw sum could not
+        do: it would report a different number per target for the same
+        total damage, because each map carries its own scale.
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        whole = nib.Nifti1Image(np.ones(MASK_SHAPE, dtype=np.float32), MASK_AFFINE)
+        subject = SubjectData(
+            mask_img=whole, space=SPACE, resolution=2.0, metadata={"subject_id": "sub-01"}
+        )
+        analysis = Fingerprint(
+            refset_dir=prepared_atlas,
+            lenses=["functional"],
+            functional_score="spatial",
+            spatial_score="share",
+        )
+        results = analysis.run(subject).results["Fingerprint"]
+        shares = results["fingerprint_small_functional_spatialshare"].data
+        assert set(shares) == {"T1", "T2"}
+        for target, value in shares.items():
+            assert value == pytest.approx(1.0), f"{target} took {value}, not all of the mass"
 
     def test_spatial_score_both_emits_both_aggregates(self, prepared_atlas):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -1048,9 +1077,9 @@ class TestFunctionalSpatial:
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         mean_parcel = results["fingerprint_small_functional_spatialmean"]
-        sum_parcel = results["fingerprint_small_functional_spatialsumpos"]
+        sum_parcel = results["fingerprint_small_functional_spatialshare"]
         assert mean_parcel.data == pytest.approx(sum_parcel.metadata["mean"], nan_ok=True)
-        assert sum_parcel.data == pytest.approx(mean_parcel.metadata["sumpos"], nan_ok=True)
+        assert sum_parcel.data == pytest.approx(mean_parcel.metadata["share"], nan_ok=True)
 
     def test_invalid_spatial_score_raises(self, reference_dir):
         from lacuna.analysis.fingerprint import Fingerprint

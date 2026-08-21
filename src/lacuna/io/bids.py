@@ -587,7 +587,7 @@ def export_parcel_data(
     # for the structural lens (the per-streamline mean and the
     # disconnected-weight share; value duplicates whichever one
     # --structural-score selected, so a reader never needs to know the flag
-    # to find either aggregate), and sumpos for the spatial functional
+    # to find either aggregate), and share for the spatial functional
     # method (sum of positive in-lesion network-map values, a size-coupled
     # network-damage magnitude next to the size-independent mean in value).
     # Statistics (vectorstats) and the report's
@@ -595,7 +595,7 @@ def export_parcel_data(
     # columns.
     metadata = parcel_data.metadata or {}
     if "set" in metadata and "lens" in metadata:
-        for extra_col in ("t", "sd", "mean", "share", "sumpos"):
+        for extra_col in ("t", "sd", "mean", "share"):
             extra = metadata.get(extra_col)
             if isinstance(extra, dict) and set(extra) >= set(parcel_data.data):
                 df[extra_col] = df["element"].map(extra)

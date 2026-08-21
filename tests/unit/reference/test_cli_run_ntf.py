@@ -129,10 +129,10 @@ class TestParser:
                 "--functional-score",
                 "spatial",
                 "--spatial-score",
-                "sumpos",
+                "share",
             ]
         )
-        assert args.spatial_score == "sumpos"
+        assert args.spatial_score == "share"
         with pytest.raises(SystemExit):
             parser.parse_args(
                 [
@@ -574,7 +574,7 @@ class TestEndToEndExport:
 
 
 class TestFunctionalExtraColumns:
-    def test_spatial_functional_exports_desc_spatial_with_sumpos(self, tmp_path):
+    def test_spatial_functional_exports_desc_spatial_with_share(self, tmp_path):
         """The spatial functional method exports one desc-spatialmean file
         (default --spatial-score mean) with both aggregates as columns."""
         from lacuna.core.data_types import ParcelData
@@ -589,7 +589,7 @@ class TestFunctionalExtraColumns:
                 "set": "testset",
                 "lens": "functional",
                 "method": "spatialmean",
-                "sumpos": {"B": 0.0, "A": 1.5},
+                "share": {"B": 0.0, "A": 1.5},
             },
         )
         tsv_path = export_parcel_data(
@@ -601,7 +601,7 @@ class TestFunctionalExtraColumns:
         assert "desc-spatialmean" in tsv_path.name
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df["element"]) == ["A", "B"]
-        assert list(df["sumpos"]) == [1.5, 0.0]
+        assert list(df["share"]) == [1.5, 0.0]
 
     def test_functional_extras_added_as_columns(self, tmp_path):
         """Each extra dict's key order is deliberately shuffled relative to

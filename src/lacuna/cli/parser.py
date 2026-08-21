@@ -1012,7 +1012,8 @@ def _add_fingerprint_run_arguments(
             "reference timeseries per connectome subject (needs "
             "--func-connectome-path). 'spatial': read the prepared per-target "
             "functional network maps under the lesion (mean of in-lesion "
-            "values; sum of positive values rides along as a sumpos column) "
+            "values; the share of the target's whole-map positive mass "
+            "rides along as a share column) "
             "-- no connectome needed at run time. 'both' emits one "
             "fingerprint per method (desc-temporal plus the desc-spatial* "
             "files selected by --spatial-score)."
@@ -1020,15 +1021,17 @@ def _add_fingerprint_run_arguments(
     )
     g_fp.add_argument(
         "--spatial-score",
-        choices=["mean", "sumpos", "both"],
+        choices=["mean", "share", "both"],
         default="mean",
         help=(
             "Aggregate the spatial functional method reports as the primary "
             "value. 'mean' (default): mean of the in-lesion network-map "
-            "values -- size-independent, the fingerprint shape. 'sumpos': "
-            "sum of the POSITIVE in-lesion values -- a size-coupled "
-            "network-damage magnitude, not a fingerprint shape. 'both' "
-            "writes one desc-spatialmean and one desc-spatialsumpos file. "
+            "values -- size-independent, the fingerprint shape. 'share': "
+            "the fraction of that target's whole-map positive mass falling "
+            "inside the lesion -- comparable across targets and size-coupled, "
+            "a network-damage magnitude rather than a fingerprint shape (the "
+            "spatial counterpart of --structural-score share). 'both' "
+            "writes one desc-spatialmean and one desc-spatialshare file. "
             "Every file carries both aggregates as TSV columns. Only "
             "meaningful together with --functional-score spatial/both."
         ),
