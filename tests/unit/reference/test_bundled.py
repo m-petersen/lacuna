@@ -224,7 +224,7 @@ class TestDefaultBundledCacheDir:
     def test_uses_get_data_dir(self, tmp_path, monkeypatch):
         monkeypatch.setenv("LACUNA_DATA_DIR", str(tmp_path))
         result = default_bundled_cache_dir("nt")
-        assert result == tmp_path / "refmaps" / "nt"
+        assert result == tmp_path / "reference" / "nt"
 
     def test_nt_is_a_bundled_set_name(self):
         assert "nt" in BUNDLED_SET_NAMES

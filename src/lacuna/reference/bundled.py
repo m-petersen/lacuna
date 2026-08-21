@@ -16,7 +16,7 @@ That envelope subsystem is unavailable on this branch (see
 ``lacuna.reference.store``'s module docstring), so here the *download* cache
 and the *built-set* cache are two different things: this module only owns
 downloading raw maps to a persistent directory
-(``~/.cache/lacuna/refmaps/<name>/``, honoring ``LACUNA_DATA_DIR``/
+(``~/.cache/lacuna/reference/<name>/``, honoring ``LACUNA_DATA_DIR``/
 ``XDG_CACHE_HOME`` via :func:`~lacuna.io.fetch.get_data_dir`). Building the
 :class:`~lacuna.reference.types.ReferenceMapSet` from that directory is a
 separate call to :func:`~lacuna.reference.store.build_reference_set`, and
@@ -51,13 +51,13 @@ BUNDLED_SET_NAMES = {"nt"}
 def default_bundled_cache_dir(name: str) -> Path:
     """Default persistent download cache for bundled set *name*.
 
-    ``~/.cache/lacuna/refmaps/<name>/`` by default (honors
+    ``~/.cache/lacuna/reference/<name>/`` by default (honors
     ``LACUNA_DATA_DIR``/``XDG_CACHE_HOME`` -- see
     :func:`lacuna.io.fetch.get_data_dir`).
     """
     from lacuna.io.fetch import get_data_dir
 
-    return get_data_dir() / "refmaps" / name
+    return get_data_dir() / "reference" / name
 
 
 def _sha256(path: Path) -> str:
