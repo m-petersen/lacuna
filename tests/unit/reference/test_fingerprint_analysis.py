@@ -7,6 +7,8 @@ real layout, and a tiny nibabel tractogram.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import h5py
 import nibabel as nib
 import numpy as np
@@ -90,6 +92,47 @@ def fake_connectome(tmp_path):
     _write_connectome(conn_dir / "batch0.h5", ts[:3])
     _write_connectome(conn_dir / "batch1.h5", ts[3:])
     return conn_dir
+
+
+@pytest.fixture
+def straddling_atlas(tmp_path):
+    """A prepared atlas on a grid that straddles the midline.
+
+    The default test grid sits entirely at world x >= 0, so it has no left
+    hemisphere at all and cannot exercise the hemisphere shares. Here the four
+    x planes land at world x = -3, -1, +1, +3: two per side, no midline voxel.
+    """
+    shape = (4, 2, 2)
+    affine = np.diag([2.0, 2.0, 2.0, 1.0])
+    affine[0, 3] = -3.0
+    coords = [(x, y, z) for x in range(4) for y in range(2) for z in range(2)]
+
+    rng = np.random.default_rng(5)
+    maps = {}
+    for name in ("T1", "T2"):
+        data = np.zeros(shape, dtype=np.float32)
+        for (x, y, z), v in zip(coords, rng.standard_normal(len(coords)), strict=True):
+            data[x, y, z] = v
+        maps[name] = nib.Nifti1Image(data, affine)
+    refset = ReferenceMapSet(
+        name="straddle", maps=maps, space=SPACE, resolution=2.0, domain="custom"
+    )
+
+    conn = tmp_path / "straddle_conn"
+    conn.mkdir()
+    ts = rng.standard_normal((4, T, len(coords))).astype(np.float32)
+    mask_indices = np.array(coords).T
+    for i, chunk in enumerate((ts[:2], ts[2:])):
+        with h5py.File(conn / f"batch{i}.h5", "w") as hf:
+            hf.create_dataset("timeseries", data=chunk)
+            hf.create_dataset("mask_indices", data=mask_indices)
+            hf.create_dataset("mask_affine", data=affine)
+            hf.attrs["mask_shape"] = np.asarray(shape, dtype=np.int32)
+
+    root = tmp_path / "atlas_straddle"
+    save_set(refset, root)
+    build_functional_product(refset, connectome_path=conn, output_dir=root)
+    return root, affine, shape
 
 
 @pytest.fixture
@@ -1065,6 +1108,88 @@ class TestFunctionalSpatial:
         assert set(shares) == {"T1", "T2"}
         for target, value in shares.items():
             assert value == pytest.approx(1.0), f"{target} took {value}, not all of the mass"
+
+    def test_hemisphere_masks_split_on_world_x_and_drop_the_midline(self, reference_dir):
+        """Hemisphere assignment is the sign of world x, midline in neither.
+
+        Counting an x == 0 voxel in both sides would double-count that slab;
+        counting it in one would bias every left/right comparison in that
+        direction.
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        analysis = Fingerprint(refset_dir=reference_dir, lenses=["focal"])
+        affine = np.diag([2.0, 2.0, 2.0, 1.0])
+        affine[0, 3] = -3.0  # world x over four voxels: -3, -1, +1, +3
+        left, right = analysis._hemisphere_masks(affine, (4, 1, 1))
+        assert list(left[:, 0, 0]) == [True, True, False, False]
+        assert list(right[:, 0, 0]) == [False, False, True, True]
+
+        affine[0, 3] = -2.0  # world x: -2, 0, +2, +4 -- index 1 is the midline
+        left, right = analysis._hemisphere_masks(affine, (4, 1, 1))
+        assert not left[1, 0, 0] and not right[1, 0, 0]
+
+    def test_hemisphere_share_is_one_for_the_hemisphere_the_lesion_fills(
+        self, straddling_atlas
+    ):
+        """The invariant that gives the hemisphere shares their unit.
+
+        A lesion filling the whole LEFT hemisphere must take all of every
+        target's left-hemisphere mass (share_left == 1.0) and none of its
+        right-hemisphere mass (share_right == 0.0, a measurement -- NOT NaN,
+        which would put a null on every unilateral lesion).
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        root, affine, shape = straddling_atlas
+        lesion = np.zeros(shape, dtype=np.float32)
+        lesion[:2] = 1.0  # world x < 0 for these voxel planes
+        subject = SubjectData(
+            mask_img=nib.Nifti1Image(lesion, affine),
+            space=SPACE, resolution=2.0, metadata={"subject_id": "sub-01"},
+        )
+        analysis = Fingerprint(
+            refset_dir=root, lenses=["functional"],
+            functional_score="spatial", spatial_score="share",
+        )
+        parcel = analysis.run(subject).results["Fingerprint"][
+            "fingerprint_straddle_functional_spatialshare"
+        ]
+        for target in parcel.data:
+            assert parcel.metadata["share_left"][target] == pytest.approx(1.0), target
+            assert parcel.metadata["share_right"][target] == pytest.approx(0.0), target
+
+    def test_overlap_score_rides_along_on_the_functional_result(self, prepared_atlas):
+        """One scalar per lesion, bounded by [1, n_targets]."""
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        analysis = Fingerprint(
+            refset_dir=prepared_atlas, lenses=["functional"], functional_score="spatial"
+        )
+        parcel = analysis.run(_lesion_subject()).results["Fingerprint"][
+            "fingerprint_small_functional_spatialmean"
+        ]
+        overlap = parcel.metadata["overlap"]
+        assert isinstance(overlap, float)
+        assert 1.0 - 1e-6 <= overlap <= 2.0 + 1e-6  # the fixture set has two targets
+
+    def test_missing_overlap_map_omits_the_score_without_failing(self, prepared_atlas):
+        """An atlas prepared before the overlap map still scores its fingerprint.
+
+        The overlap is an enrichment alongside the fingerprint, not the
+        requested output, so its absence must not take the run down with it.
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        (prepared_atlas / "lens-functional_desc-overlap_map.nii.gz").unlink()
+        analysis = Fingerprint(
+            refset_dir=prepared_atlas, lenses=["functional"], functional_score="spatial"
+        )
+        parcel = analysis.run(_lesion_subject()).results["Fingerprint"][
+            "fingerprint_small_functional_spatialmean"
+        ]
+        assert parcel.metadata["overlap"] is None
+        assert parcel.data, "the fingerprint itself must still be scored"
 
     def test_spatial_score_both_emits_both_aggregates(self, prepared_atlas):
         from lacuna.analysis.fingerprint import Fingerprint

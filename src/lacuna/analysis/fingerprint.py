@@ -309,7 +309,13 @@ class Fingerprint(BaseAnalysis):
         #: (set, target) -> total positive mass of that network map, the
         #: ``share`` denominator. Constant across subjects; see
         #: :meth:`_spatial_positive_mass`.
-        self._spatial_mass_cache: dict[tuple[str, str], float] = {}
+        self._spatial_mass_cache: dict[tuple[str, str, str], float] = {}
+        #: (affine, shape) -> (left, right) voxel masks; see
+        #: :meth:`_hemisphere_masks`.
+        self._hemi_cache: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
+        #: Lazily-read overlap map and its one-time missing-file warning.
+        self._overlap_map_data: np.ndarray | None = None
+        self._overlap_missing_warned = False
         if normalize_targets not in self.NORMALIZATIONS:
             raise ValueError(
                 f"normalize_targets must be one of {self.NORMALIZATIONS}, "
@@ -321,7 +327,7 @@ class Fingerprint(BaseAnalysis):
             pipeline = self._pipeline
             raise ReferenceSetError(
                 f"{pipeline.dir_flag} does not exist: {self.refset_dir}. Fetch the "
-                "bundled neurotransmitter atlas first: "
+                f"bundled {pipeline.domain} set first: "
                 f"'{pipeline.fetch_command} --output-dir {self.refset_dir}'."
             )
         self.connectome_path = Path(connectome_path) if connectome_path is not None else None
@@ -489,6 +495,80 @@ class Fingerprint(BaseAnalysis):
     def _networkmap_path(self, target: str) -> Path:
         return self.refset_dir / f"target-{target}_lens-functional_networkmap.nii.gz"
 
+    def _overlap_map_path(self) -> Path:
+        return self.refset_dir / "lens-functional_desc-overlap_map.nii.gz"
+
+    def _hemisphere_masks(self, affine: np.ndarray, shape: tuple[int, ...]):
+        """Left/right voxel masks for a grid, from world x sign.
+
+        Cached per (affine, shape). Templates in MNI space put the
+        interhemispheric midline at world x = 0, so the sign of a voxel's
+        world x IS its hemisphere -- no atlas needed. Voxels sitting exactly
+        on x = 0 belong to neither: they straddle the midline, and counting
+        them in both hemispheres would double-count that slab while counting
+        them in one would silently bias every left/right comparison.
+        """
+        key = (tuple(np.asarray(affine).ravel().tolist()), tuple(shape))
+        cached = self._hemi_cache.get(key)
+        if cached is None:
+            idx = np.indices(shape).reshape(3, -1)
+            world_x = (
+                affine[0, 0] * idx[0] + affine[0, 1] * idx[1] + affine[0, 2] * idx[2] + affine[0, 3]
+            ).reshape(shape)
+            cached = (world_x < 0, world_x > 0)
+            self._hemi_cache[key] = cached
+        return cached
+
+    def _overlap_score(
+        self, set_name: str, mask_data: SubjectData, lesion: np.ndarray | None = None
+    ) -> float | None:
+        """Mean effective number of co-present networks under the lesion.
+
+        One scalar per lesion, read off the prepared overlap map -- a
+        placement statistic, not a fingerprint: it says whether the lesion
+        sits somewhere selective (few networks converge) or promiscuous
+        (many do), which the 22-target profile cannot express because it is
+        normalized within lesion.
+
+        Read the number as a RELATIVE measure across lesions, not as a literal
+        count of distinct systems. The targets are heavily collinear (in the
+        bundled NT atlas, 23 pairs at |r| >= 0.70), so near-duplicate targets
+        are counted as separate systems and the value overstates how many
+        INDEPENDENT systems are present.
+
+        Returns None when the atlas predates the overlap map, so an older
+        prepared atlas still scores its fingerprint instead of failing over an
+        enrichment.
+        """
+        path = self._overlap_map_path()
+        if not path.exists():
+            if not self._overlap_missing_warned:
+                logger.warning(
+                    "Set '%s': no overlap map at %s, so the functional overlap score is "
+                    "omitted. It is written by %s.",
+                    set_name,
+                    path.name,
+                    self._prepare_hint(set_name, "--func-connectome-path <connectome> --overwrite"),
+                )
+                self._overlap_missing_warned = True
+            return None
+
+        import nibabel as nib
+
+        if self._overlap_map_data is None:
+            self._overlap_map_data = np.asarray(nib.load(path).dataobj)
+        if lesion is None:
+            lesion = self._lesion_on_set_grid(self._refsets[set_name], mask_data.mask_img)
+        if self._overlap_map_data.shape != lesion.shape:
+            raise ReferenceSetError(
+                f"Overlap map for set '{set_name}' is not on the atlas grid "
+                f"({self._overlap_map_data.shape} vs {lesion.shape}); rebuild with "
+                f"{self._prepare_hint(set_name, '--func-connectome-path <connectome> --overwrite')}"
+            )
+        vals = self._overlap_map_data[lesion]
+        vals = vals[np.isfinite(vals)]
+        return float(vals.mean()) if vals.size else float("nan")
+
     def _check_networkmaps(self, set_name: str) -> None:
         missing = [
             t for t in self._refsets[set_name].targets if not self._networkmap_path(t).exists()
@@ -649,7 +729,7 @@ class Fingerprint(BaseAnalysis):
                 else:
                     lens_results = []
                     if self._wants_functional_temporal:
-                        lens_results.append(self._functional_result(name, functional_stats[name]))
+                        lens_results.append(self._functional_result(name, functional_stats[name], mask_data))
                     if self._wants_functional_spatial:
                         lens_results.extend(self._functional_spatial_results(name, mask_data))
                 for result in lens_results:
@@ -1312,12 +1392,19 @@ class Fingerprint(BaseAnalysis):
             "n_subjects": int(n),
         }
 
-    def _functional_result(self, set_name: str, stats: dict[str, dict[str, float]]) -> ParcelData:
+    def _functional_result(
+        self,
+        set_name: str,
+        stats: dict[str, dict[str, float]],
+        mask_data: SubjectData,
+    ) -> ParcelData:
         prod = self._functional_products[set_name]
+        overlap = self._overlap_score(set_name, mask_data)
         metadata = {
             "set": set_name,
             "lens": "functional",
             "method": "temporal",
+            "overlap": overlap,
             "value": stats["value"],
             "t": stats["t"],
             "sd": stats["sd"],
@@ -1333,7 +1420,14 @@ class Fingerprint(BaseAnalysis):
             metadata=metadata,
         )
 
-    def _spatial_positive_mass(self, set_name: str, target: str, data: np.ndarray) -> float:
+    def _spatial_positive_mass(
+        self,
+        set_name: str,
+        target: str,
+        data: np.ndarray,
+        hemi: str = "both",
+        hemi_mask: np.ndarray | None = None,
+    ) -> float:
         """Total positive mass of a target's network map -- the ``share`` denominator.
 
         Cached per (set, target): the spatial results are computed once per
@@ -1346,10 +1440,13 @@ class Fingerprint(BaseAnalysis):
         support has to be built -- which also means an empty target cannot
         drag the denominator of the others, the way an intersection would.
         """
-        key = (set_name, target)
+        key = (set_name, target, hemi)
         cached = self._spatial_mass_cache.get(key)
         if cached is None:
-            positive = data[np.isfinite(data) & (data > 0)]
+            keep = np.isfinite(data) & (data > 0)
+            if hemi_mask is not None:
+                keep &= hemi_mask
+            positive = data[keep]
             cached = float(positive.sum()) if positive.size else 0.0
             self._spatial_mass_cache[key] = cached
         return cached
@@ -1397,9 +1494,14 @@ class Fingerprint(BaseAnalysis):
 
         mean_vals: dict[str, float] = {}
         share: dict[str, float] = {}
+        share_left: dict[str, float] = {}
+        share_right: dict[str, float] = {}
+        hemis: tuple[np.ndarray, np.ndarray] | None = None
         for target in refset.targets:
             netmap = nib.load(self._networkmap_path(target))
             data = np.asarray(netmap.dataobj)
+            if hemis is None:
+                hemis = self._hemisphere_masks(netmap.affine, data.shape)
             if data.shape != lesion.shape:
                 raise ReferenceSetError(
                     f"Functional network map for target '{target}' is not on the "
@@ -1413,6 +1515,34 @@ class Fingerprint(BaseAnalysis):
             share[target] = (
                 float(vals[vals > 0].sum() / total) if vals.size and total > 0 else float("nan")
             )
+            # Hemisphere shares normalize WITHIN the hemisphere, not against
+            # the whole-map total. The maps are not left-right symmetric, so a
+            # whole-map denominator would make a left lesion score lower than
+            # an identical right one purely because that target carries less
+            # mass on the left -- which is a property of the atlas, not of the
+            # lesion. Within-hemisphere denominators make the two sides
+            # directly comparable, at the cost of losing additivity
+            # (left + right no longer sums to `share`).
+            for hemi_name, hemi_mask, out in (
+                ("left", hemis[0], share_left),
+                ("right", hemis[1], share_right),
+            ):
+                hemi_total = self._spatial_positive_mass(
+                    set_name, target, data, hemi=hemi_name, hemi_mask=hemi_mask
+                )
+                hemi_vals = data[lesion & hemi_mask]
+                hemi_vals = hemi_vals[np.isfinite(hemi_vals)]
+                # NaN only when the DENOMINATOR is empty -- that target has no
+                # mass in this hemisphere, so the question is undefined. A
+                # lesion that simply does not reach this hemisphere scores 0.0:
+                # it destroyed none of that side, which is a measurement, not a
+                # missing value. Returning NaN there would put a NaN column on
+                # every unilateral lesion.
+                out[target] = (
+                    float(hemi_vals[hemi_vals > 0].sum() / hemi_total)
+                    if hemi_total > 0
+                    else float("nan")
+                )
 
         n_voxels = int(np.count_nonzero(lesion))
         if not any(np.isfinite(v) for v in mean_vals.values()):
@@ -1425,6 +1555,7 @@ class Fingerprint(BaseAnalysis):
                 set_name,
             )
 
+        overlap = self._overlap_score(set_name, mask_data, lesion)
         aggregates = {"mean": mean_vals, "share": share}
         selected = ("mean", "share") if self.spatial_score == "both" else (self.spatial_score,)
         results = []
@@ -1443,6 +1574,9 @@ class Fingerprint(BaseAnalysis):
                         "value": dict(values),
                         "mean": dict(mean_vals),
                         "share": dict(share),
+                        "share_left": dict(share_left),
+                        "share_right": dict(share_right),
+                        "overlap": overlap,
                         "spatial_score": self.spatial_score,
                         "n_voxels": n_voxels,
                         "refset_dir": str(self.refset_dir),

@@ -403,6 +403,69 @@ def _networkmap_path(output_dir: str | Path, target: str) -> Path:
     return Path(output_dir) / f"target-{target}_lens-functional_networkmap.nii.gz"
 
 
+def _functional_overlap_path(output_dir: str | Path) -> Path:
+    return Path(output_dir) / "lens-functional_desc-overlap_map.nii.gz"
+
+
+def effective_n_systems(presence: np.ndarray) -> np.ndarray:
+    """Effective number of co-present systems per voxel, from a presence matrix.
+
+    ``presence`` is ``(n_targets, n_voxels)`` and must be NON-NEGATIVE. Each
+    voxel's column is normalized to a distribution over targets and the result
+    is ``exp(Shannon entropy)`` -- a Hill number. It runs from 1 (one target
+    holds all the presence at that voxel) to ``n_targets`` (all equally
+    present), and needs no threshold, which is why it is preferred over
+    counting targets above a cutoff.
+
+    Voxels where nothing is present score NaN rather than 0: "no system here"
+    is absent data, not "one system here", and 0 is outside the statistic's
+    range.
+    """
+    total = presence.sum(axis=0)
+    out = np.full(presence.shape[1], np.nan)
+    ok = total > 0
+    if not ok.any():
+        return out
+    p = presence[:, ok] / total[ok]
+    log_p = np.zeros_like(p)
+    np.log(p, out=log_p, where=p > 0)
+    out[ok] = np.exp(-(p * log_p).sum(axis=0))
+    return out
+
+
+def _write_functional_overlap_map(
+    mean_correlations: np.ndarray,
+    informative: np.ndarray,
+    mask_indices: tuple[np.ndarray, np.ndarray, np.ndarray],
+    mask_affine: np.ndarray,
+    mask_shape: tuple[int, int, int],
+    output_dir: str | Path,
+) -> Path:
+    """Write the NT overlap map: effective number of co-present networks.
+
+    Presence is the POSITIVE part of each target's mean voxel correlation.
+    Two choices are load-bearing and were made by measurement on the bundled
+    22-map NT atlas against GSP1000:
+
+    * ``|r|`` was rejected. Counting anti-correlated voxels as "present"
+      leaves almost every voxel maximally mixed -- the map's spread collapses
+      from sd 5.05 to sd 1.19 and it stops discriminating anything.
+    * Densities were rejected in favour of the (already centred) correlations.
+      Every tracer binds nearly everywhere, so a density-based map sits at a
+      near-constant ~18 of 22 systems (sd 1.69) and carries no information.
+
+    Only informative targets contribute, so an empty target does not count as
+    a system that is absent everywhere.
+    """
+    presence = np.clip(mean_correlations[:, informative].T, 0.0, None)  # (k_inf, n_vox)
+    volume = np.full(tuple(mask_shape), np.nan, dtype=np.float32)
+    volume[mask_indices[0], mask_indices[1], mask_indices[2]] = effective_n_systems(presence)
+    path = _functional_overlap_path(output_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    nib.save(nib.Nifti1Image(volume, np.asarray(mask_affine)), path)
+    return path
+
+
 def _write_functional_networkmaps(
     refset: ReferenceMapSet,
     mean_correlations: np.ndarray,
@@ -833,6 +896,9 @@ def build_functional_product(
         mask_shape,
         output_dir,
     )
+    overlap_path = _write_functional_overlap_map(
+        netmap_mean, informative, mask_indices, mask_affine, mask_shape, output_dir
+    )
     prod = FunctionalProduct(
         set_name=refset.name,
         targets=list(refset.targets),
@@ -845,6 +911,8 @@ def build_functional_product(
             "n_timepoints": int(stacked.shape[1]),
             "method": "stage1_univariate_spatial_correlation",
             "networkmap_files": [p.name for p in netmap_paths],
+            "overlap_map_file": overlap_path.name,
+            "overlap_n_targets": int(informative.sum()),
             "created_at": created_at,
             "lacuna_version": __version__,
         },

@@ -117,6 +117,45 @@ def tiny_tck(tmp_path):
     return path
 
 
+class TestEffectiveNSystems:
+    """The overlap statistic: exp(Shannon entropy) over the target axis."""
+
+    def test_single_dominant_target_scores_one(self):
+        from lacuna.reference.products import effective_n_systems
+
+        presence = np.array([[1.0, 5.0], [0.0, 0.0], [0.0, 0.0]])
+        np.testing.assert_allclose(effective_n_systems(presence), [1.0, 1.0])
+
+    def test_all_targets_equal_scores_the_target_count(self):
+        from lacuna.reference.products import effective_n_systems
+
+        presence = np.full((7, 3), 0.4)
+        np.testing.assert_allclose(effective_n_systems(presence), [7.0] * 3)
+
+    def test_scale_invariant_within_a_voxel(self):
+        """Only the SHAPE of a voxel's presence vector matters, not its size."""
+        from lacuna.reference.products import effective_n_systems
+
+        base = np.array([[3.0], [1.0], [0.5]])
+        np.testing.assert_allclose(
+            effective_n_systems(base), effective_n_systems(base * 100.0)
+        )
+
+    def test_empty_voxel_is_nan_not_zero(self):
+        """No system present is absent data -- 0 is outside the statistic's range."""
+        from lacuna.reference.products import effective_n_systems
+
+        out = effective_n_systems(np.array([[0.0, 2.0], [0.0, 2.0]]))
+        assert np.isnan(out[0])
+        np.testing.assert_allclose(out[1], 2.0)
+
+    def test_partial_mixture_lands_between_the_bounds(self):
+        from lacuna.reference.products import effective_n_systems
+
+        out = effective_n_systems(np.array([[0.7], [0.2], [0.1]]))
+        assert 1.0 < out[0] < 3.0
+
+
 class TestFunctionalProduct:
     def test_stage1_timeseries_shape_and_keys(self, fake_connectome, small_refset, tmp_path):
         build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=tmp_path)
@@ -303,6 +342,48 @@ class TestFunctionalProduct:
         refset = _make_refset("allzero", {"Z": np.zeros(len(VOXEL_COORDS))})
         with pytest.raises(ReferenceSetError):
             build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
+
+    def test_overlap_map_is_written_and_bounded(self, fake_connectome, small_refset, tmp_path):
+        """The prepared overlap map exists, is on the connectome grid, and is
+        bounded by [1, n_informative_targets] wherever it is defined."""
+        from lacuna.reference.products import build_functional_product
+
+        build_functional_product(
+            small_refset, connectome_path=fake_connectome, output_dir=tmp_path
+        )
+        path = tmp_path / "lens-functional_desc-overlap_map.nii.gz"
+        assert path.exists()
+        data = np.asarray(nib.load(path).dataobj)
+        assert data.shape == MASK_SHAPE
+        finite = data[np.isfinite(data)]
+        assert finite.size, "overlap map is NaN everywhere"
+        assert finite.min() >= 1.0 - 1e-6
+        assert finite.max() <= len(small_refset.targets) + 1e-6
+
+    def test_overlap_map_ignores_empty_targets(self, fake_connectome, tmp_path):
+        """An empty target must not count as a system that is absent everywhere.
+
+        Adding one to a set may not change the overlap map at all -- otherwise
+        a declared-empty placeholder would silently deflate every voxel.
+        """
+        from lacuna.reference.products import build_functional_product
+
+        n_vox = len(VOXEL_COORDS)
+        rng = np.random.default_rng(31)
+        a, b = rng.standard_normal(n_vox), rng.standard_normal(n_vox)
+        build_functional_product(
+            _make_refset("plain", {"A": a, "B": b}),
+            connectome_path=fake_connectome, output_dir=tmp_path / "plain",
+        )
+        build_functional_product(
+            _make_refset("padded", {"A": a, "Z": np.zeros(n_vox), "B": b}),
+            connectome_path=fake_connectome, output_dir=tmp_path / "padded",
+        )
+        plain = np.asarray(nib.load(
+            tmp_path / "plain" / "lens-functional_desc-overlap_map.nii.gz").dataobj)
+        padded = np.asarray(nib.load(
+            tmp_path / "padded" / "lens-functional_desc-overlap_map.nii.gz").dataobj)
+        np.testing.assert_allclose(plain, padded, equal_nan=True)
 
     def test_empty_target_does_not_veto_the_others(self, fake_connectome, tmp_path):
         """An empty target must not change any other target's stage-1 timeseries.
