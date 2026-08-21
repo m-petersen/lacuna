@@ -954,16 +954,20 @@ def export_bids_derivatives(
 
                 # ParcelData -> TSV (goes to anat/ for BIDS compliance)
                 elif isinstance(value, ParcelDataType) and export_parcel_data:
-                    if _namespace == "Fingerprint":
-                        # Fingerprint (ntf) results: a lens-<lens> entity and
-                        # a dedicated 'fingerprint' suffix instead of
-                        # atlas/parcelstats. Dispatched on the namespace (the
-                        # analysis class that produced the result), not on
-                        # duck-typed metadata keys, so a non-ntf ParcelData can
-                        # never be misrouted here. The reference-map set is not
-                        # in the filename: ntf runs against one set at a time,
-                        # so the entity would be constant noise. It stays in
-                        # the JSON sidecar's metadata.
+                    from ..reference.pipelines import is_fingerprint_class
+
+                    if is_fingerprint_class(_namespace):
+                        # Fingerprint (ntf, tf, ...) results: a lens-<lens>
+                        # entity and a dedicated 'fingerprint' suffix instead
+                        # of atlas/parcelstats. Dispatched on the namespace
+                        # (the analysis class that produced the result), not
+                        # on duck-typed metadata keys, so a non-fingerprint
+                        # ParcelData can never be misrouted here. This covers
+                        # every registered fingerprint pipeline's analysis
+                        # class, not one hardcoded name. The reference-map set
+                        # is not in the filename: each pipeline runs against
+                        # one set at a time, so the entity would be constant
+                        # noise. It stays in the JSON sidecar's metadata.
                         ntf_metadata = value.metadata or {}
                         lens = ntf_metadata.get("lens")
                         # The functional lens records its method (e.g.
@@ -977,8 +981,24 @@ def export_bids_derivatives(
                             if lens in ("functional", "structural") and ntf_metadata.get("method")
                             else None
                         )
+                        try:
+                            method_entity = METHOD_ABBREVIATIONS[_namespace]
+                        except KeyError:
+                            # is_fingerprint_class already confirmed _namespace
+                            # names a registered fingerprint pipeline's
+                            # analysis class, so a missing entry here is a
+                            # registry inconsistency (a new pipeline added to
+                            # FINGERPRINT_PIPELINES without a matching
+                            # METHOD_ABBREVIATIONS entry), not a real "unknown
+                            # class" case. Fail loudly instead of silently
+                            # mislabeling the outputs as ntf.
+                            raise BidsError(
+                                f"{_namespace!r} is registered as a fingerprint pipeline's "
+                                "analysis class but has no METHOD_ABBREVIATIONS entry; add "
+                                "one so its outputs aren't mislabeled."
+                            ) from None
                         bf = BidsFilename(
-                            method=METHOD_ABBREVIATIONS.get(_namespace, "ntf"),
+                            method=method_entity,
                             lens=lens,
                             desc=desc,
                             suffix="fingerprint",

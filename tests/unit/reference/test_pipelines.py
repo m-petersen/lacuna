@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from lacuna.reference.pipelines import FINGERPRINT_PIPELINES, get_pipeline, is_fingerprint
+from lacuna.reference.pipelines import (
+    FINGERPRINT_PIPELINES,
+    get_pipeline,
+    is_fingerprint,
+    is_fingerprint_class,
+)
 
 
 def test_ntf_is_registered():
@@ -48,3 +53,10 @@ def test_every_pipeline_defines_its_vocabulary():
         assert pipeline.dir_flag.startswith("--")
         assert pipeline.fetch_command.startswith("lacuna fetch ")
         assert pipeline.prepare_command.startswith("lacuna prepare ")
+
+
+def test_is_fingerprint_class_recognises_registered_analysis_classes():
+    assert is_fingerprint_class("Fingerprint")
+    assert is_fingerprint_class("Transcriptome")
+    assert not is_fingerprint_class("FocalDamage")
+    assert not is_fingerprint_class("NotARealAnalysisClass")

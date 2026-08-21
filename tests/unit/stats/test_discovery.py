@@ -57,6 +57,22 @@ class TestDiscoverFeatures:
         feature = next(f for f in discover_features(tmp_path) if f.analysis == "ntf")
         assert (feature.token, feature.atlas, feature.kind) == ("focal", None, "parcel")
 
+    def test_tf_features_are_discovered_generically(self, tmp_path):
+        """Pins the payoff of the fingerprint-pipeline registry: a second
+        fingerprint pipeline (tf) is discovered by discover_features with
+        zero code changes here, purely because its outputs follow the same
+        method-/lens-/*_fingerprint.tsv shape ntf's do."""
+        import pandas as pd
+
+        for sub in ("sub-01", "sub-02"):
+            path = tmp_path / sub / "anat" / f"{sub}_method-tf_lens-focal_fingerprint.tsv"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]}).to_csv(
+                path, sep="\t", index=False
+            )
+        feature = next(f for f in discover_features(tmp_path) if f.analysis == "tf")
+        assert (feature.token, feature.atlas, feature.kind) == ("focal", None, "parcel")
+
     def test_mask_files_ignored(self, synth_derivatives):
         # mask.nii.gz files have no method- entity and must not appear
         for f in discover_features(synth_derivatives):

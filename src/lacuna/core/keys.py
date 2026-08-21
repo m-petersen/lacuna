@@ -293,6 +293,11 @@ METHOD_ABBREVIATIONS: dict[str, str] = {
     # is only the user-facing CLI/BIDS name for the bundled neurotransmitter
     # use case.
     "Fingerprint": "ntf",
+    # Transcriptome is a Fingerprint subclass scoring gene-set expression
+    # (lacuna fetch mrna); it must NOT fall through to the "ntf" default
+    # below, or its outputs would be filed indistinguishably from
+    # neurotransmitter fingerprints.
+    "Transcriptome": "tf",
 }
 
 # Desc overrides: internal desc -> canonical BIDS desc

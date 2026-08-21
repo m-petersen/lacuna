@@ -25,6 +25,9 @@ Fingerprint
     Lesion fingerprinting against reference-map sets.
 StructuralNetworkMapping
     Structural lesion network mapping analysis.
+Transcriptome
+    Lesion fingerprinting against gene-set expression (a Fingerprint
+    subclass; same three lenses, transcriptomic reference data).
 
 Examples
 --------
@@ -50,6 +53,7 @@ from lacuna.analysis.functional_network_mapping import FunctionalNetworkMapping
 from lacuna.analysis.parcel_aggregation import ParcelAggregation
 from lacuna.analysis.registry import get_analysis, list_analyses
 from lacuna.analysis.structural_network_mapping import StructuralNetworkMapping
+from lacuna.analysis.transcriptome import Transcriptome
 
 __all__ = [
     # Functions
@@ -63,4 +67,5 @@ __all__ = [
     "Fingerprint",
     "AcceleratedFunctionalNetworkMapping",
     "StructuralNetworkMapping",
+    "Transcriptome",
 ]

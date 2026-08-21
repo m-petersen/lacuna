@@ -62,6 +62,14 @@ FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
         fetch_command="lacuna fetch ntatlas",
         prepare_command="lacuna prepare ntf",
     ),
+    "tf": FingerprintPipeline(
+        method="tf",
+        display_name="Transcriptomic fingerprinting",
+        analysis_class="Transcriptome",
+        dir_flag="--mrna-dir",
+        fetch_command="lacuna fetch mrna",
+        prepare_command="lacuna prepare tf",
+    ),
 }
 
 
@@ -82,3 +90,15 @@ def is_fingerprint(method: str) -> bool:
     pipeline lands.
     """
     return method in FINGERPRINT_PIPELINES
+
+
+def is_fingerprint_class(analysis_class: str) -> bool:
+    """True when ``analysis_class`` names a registered fingerprint pipeline's
+    analysis class.
+
+    Export naming dispatches on the analysis class that produced a result --
+    not on duck-typed metadata -- so a result from an unrelated analysis can
+    never be misrouted into the fingerprint naming scheme. This makes that
+    dispatch cover every registered pipeline instead of one hardcoded class.
+    """
+    return any(p.analysis_class == analysis_class for p in FINGERPRINT_PIPELINES.values())
