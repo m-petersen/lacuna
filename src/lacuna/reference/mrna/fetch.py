@@ -36,8 +36,12 @@ _CORTICAL_PARCELLATION = "Schaefer400Parcels7Networks"
 _SUBCORTICAL_PARCELLATION = "TianS2"
 
 
-def _plan(cache_dir: Path, *, collection: str) -> dict[str, tuple[str, str, Path]]:
-    """Map each output key to ``(repo_relative_path, download_url, local_path)``."""
+def _plan(cache_dir: Path, *, collection: str | None) -> dict[str, tuple[str, str, Path]]:
+    """Map each output key to ``(repo_relative_path, download_url, local_path)``.
+
+    When *collection* is ``None``, the ``collection`` entry is omitted --
+    the caller is supplying its own collection file and none is downloaded.
+    """
     ctx_image_path, ctx_labels_path = parcellation_paths(_CORTICAL_PARCELLATION)
     ctx_image_url, ctx_labels_url = parcellation_urls(_CORTICAL_PARCELLATION)
     sub_image_path, sub_labels_path = parcellation_paths(_SUBCORTICAL_PARCELLATION)
@@ -53,8 +57,9 @@ def _plan(cache_dir: Path, *, collection: str) -> dict[str, tuple[str, str, Path
         "cortical_labels": (ctx_labels_path, ctx_labels_url),
         "subcortical_image": (sub_image_path, sub_image_url),
         "subcortical_labels": (sub_labels_path, sub_labels_url),
-        "collection": (collection_path(collection), collection_url(collection)),
     }
+    if collection is not None:
+        entries["collection"] = (collection_path(collection), collection_url(collection))
     return {
         key: (rel_path, url, cache_dir / rel_path.rsplit("/", 1)[-1])
         for key, (rel_path, url) in entries.items()
@@ -64,17 +69,20 @@ def _plan(cache_dir: Path, *, collection: str) -> dict[str, tuple[str, str, Path
 def ensure_mrna_inputs(
     cache_dir: str | Path,
     *,
-    collection: str,
+    collection: str | None,
     force: bool = False,
 ) -> dict[str, Path]:
-    """Download the seven NiSpace mRNA inputs into *cache_dir* if not already present.
+    """Download the NiSpace mRNA inputs into *cache_dir* if not already present.
 
     Parameters
     ----------
     cache_dir : str or Path
         Destination directory. Created if missing.
-    collection : str
-        Which gene-set collection to fetch (e.g. ``"SynGO"``).
+    collection : str or None
+        Which gene-set collection to fetch (e.g. ``"SynGO"``). ``None``
+        skips the collection download entirely -- the caller supplies its
+        own collection file instead -- while the six expression-table and
+        parcellation files are still fetched.
     force : bool
         Re-download and re-verify even if the expected files already exist.
 
@@ -83,7 +91,8 @@ def ensure_mrna_inputs(
     dict[str, Path]
         Local paths keyed by ``cortical_table``, ``subcortical_table``,
         ``cortical_image``, ``cortical_labels``, ``subcortical_image``,
-        ``subcortical_labels``, and ``collection``.
+        ``subcortical_labels``, and (when *collection* is not ``None``)
+        ``collection``.
 
     Raises
     ------

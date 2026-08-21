@@ -133,7 +133,9 @@ def _build_fetch_parser(subparsers) -> None:
             "  dtor985_25pct  - dTOR985 25% subsample, ~3M streamlines (~3.1GB, no API key)\n"
             "  hcp1065        - HCP1065 structural tractogram (~1.5GB, no API key required)\n"
             "  ntatlas        - Bundled neurotransmitter PET atlas (22 maps, <100MB,\n"
-            "                   no API key; normalized and ready for 'lacuna run ntf')\n\n"
+            "                   no API key; normalized and ready for 'lacuna run ntf')\n"
+            "  mrna           - Transcriptomic (AHBA) reference maps for a NiSpace gene-set\n"
+            "                   collection, or your own gene set via --collection-file\n\n"
             "For GSP1000, if <output-dir>/raw already contains the extracted\n"
             "sub-*/func/*finalmask files, the download is skipped and they are used\n"
             "directly (remove the raw dir to force a fresh download).\n\n"
@@ -142,6 +144,8 @@ def _build_fetch_parser(subparsers) -> None:
             "  lacuna fetch dtor985 --api-key \\$FIGSHARE_API_KEY --output-dir /data/connectomes\n"
             "  lacuna fetch dtor985_10pct          # smaller, no API key, ready-to-use .tck\n"
             "  lacuna fetch ntatlas --output-dir /data/ntatlas_nt\n"
+            "  lacuna fetch mrna --collection SynGO\n"
+            "  lacuna fetch mrna --collection-file my_genes.txt\n"
             "  lacuna fetch --list"
         ),
         formatter_class=RawDescriptionHelpFormatter,
@@ -151,13 +155,22 @@ def _build_fetch_parser(subparsers) -> None:
     fetch_parser.add_argument(
         "connectome",
         nargs="?",
-        choices=["gsp1000", "dtor985", "dtor985_10pct", "dtor985_25pct", "hcp1065", "ntatlas"],
+        choices=[
+            "gsp1000",
+            "dtor985",
+            "dtor985_10pct",
+            "dtor985_25pct",
+            "hcp1065",
+            "ntatlas",
+            "mrna",
+        ],
         help=(
             "Data to fetch: gsp1000 (functional connectome); dtor985 (structural "
             "tractogram, full) or its smaller subsamples dtor985_10pct / "
             "dtor985_25pct; hcp1065 (structural tractogram); ntatlas (the bundled "
             "neurotransmitter PET atlas, downloaded and normalized ready for "
-            "'lacuna run ntf --ntatlas-dir')"
+            "'lacuna run ntf --ntatlas-dir'); mrna (transcriptomic reference maps "
+            "for a gene-set collection, see 'mRNA options' below)"
         ),
     )
 
@@ -264,6 +277,35 @@ def _build_fetch_parser(subparsers) -> None:
         "--no-keep-original-zip",
         action="store_true",
         help="Remove original .zip file and extracted tracts after merging to .tck",
+    )
+
+    # mRNA-specific options
+    from lacuna.data.mrna import load_dataset
+
+    g_mrna = fetch_parser.add_argument_group("mRNA options")
+    g_mrna_target = g_mrna.add_mutually_exclusive_group()
+    g_mrna_target.add_argument(
+        "--collection",
+        type=str,
+        default=load_dataset()["default_collection"],
+        metavar="NAME",
+        help=(
+            "NiSpace gene-set collection to download (e.g. 'SynGO'). "
+            "Default: %(default)s. Mutually exclusive with --collection-file."
+        ),
+    )
+    g_mrna_target.add_argument(
+        "--collection-file",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "Use a local gene-set collection instead of downloading one. "
+            "Replaces (does not merge with) a NiSpace collection -- put your "
+            "sets alongside e.g. the cell types in one file if you want both. "
+            "Any of three formats, detected by content: NiSpace JSON "
+            "'{set: [genes]}', a NiSpace weighted CSV 'set,map,weight', or "
+            "one gene symbol per line. Mutually exclusive with --collection."
+        ),
     )
 
 

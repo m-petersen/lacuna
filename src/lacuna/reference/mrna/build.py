@@ -50,6 +50,7 @@ from lacuna.reference.mrna.collections import parse_collection
 from lacuna.reference.mrna.parcels import combine_parcellations, combine_tables
 from lacuna.reference.mrna.profiles import build_profiles
 from lacuna.reference.roi import _read_labels, build_set_from_roi_table
+from lacuna.reference.store import save_set
 from lacuna.reference.types import ReferenceMapSet
 
 _PARCELLATION_FILENAME = "parcellation.nii.gz"
@@ -75,7 +76,13 @@ def _write_roi_table(profile: pd.DataFrame, path: Path) -> None:
     table.to_csv(path, sep="\t", index=False)
 
 
-def build_mrna_set(inputs: dict, *, name: str, output_dir: str | Path) -> ReferenceMapSet:
+def build_mrna_set(
+    inputs: dict,
+    *,
+    name: str,
+    output_dir: str | Path,
+    user_supplied: bool = False,
+) -> ReferenceMapSet:
     """Paint a gene-set collection into a whole-brain ``ReferenceMapSet``.
 
     Parameters
@@ -89,8 +96,19 @@ def build_mrna_set(inputs: dict, *, name: str, output_dir: str | Path) -> Refere
     name : str
         Set identity, e.g. ``"mrna"``.
     output_dir : str or Path
-        Directory to write the combined parcellation and the two painted
-        TSVs into. Created if missing.
+        Directory to write the combined parcellation, the two painted
+        TSVs, and the persisted reference-map set (one NIfTI per target
+        plus ``provenance.json``, via
+        :func:`~lacuna.reference.store.save_set`) into. Created if
+        missing. This is the directory a caller then points
+        ``lacuna run ntf --ntatlas-dir`` at.
+    user_supplied : bool
+        Whether ``inputs["collection"]`` is a user's own collection file
+        rather than a curated NiSpace collection. Forwarded to
+        :func:`~lacuna.reference.mrna.profiles.build_profiles`, which logs
+        missing genes at WARNING (with names) instead of INFO when True --
+        the coverage report a user needs when their own gene list loses
+        members to NiSpace's donor-stability filter.
 
     Returns
     -------
@@ -124,7 +142,7 @@ def build_mrna_set(inputs: dict, *, name: str, output_dir: str | Path) -> Refere
     table = combine_tables(cortical_table, subcortical_table, labels)
 
     gene_sets = parse_collection(inputs["collection"])
-    pattern, density = build_profiles(table, gene_sets)
+    pattern, density = build_profiles(table, gene_sets, user_supplied=user_supplied)
 
     pattern_path = output_dir / _PATTERN_FILENAME
     density_path = output_dir / _DENSITY_FILENAME
@@ -163,5 +181,13 @@ def build_mrna_set(inputs: dict, *, name: str, output_dir: str | Path) -> Refere
         "parcellations": dataset["parcellations"],
         "subcortex_precedence": True,
     }
+
+    # Persist the finished set into output_dir too, alongside the
+    # intermediates written above: one NIfTI per target plus
+    # provenance.json, the format 'lacuna run ntf --ntatlas-dir' reads.
+    # A caller that only wants the in-memory set for further processing
+    # (e.g. the round-trip test) is free to also call save_set(...) at a
+    # different location; writing here as well does not conflict with that.
+    save_set(pattern_set, output_dir)
 
     return pattern_set

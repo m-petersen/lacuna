@@ -138,6 +138,20 @@ class TestEnsureMrnaInputs:
             with pytest.raises(ReferenceSetError, match="SHA-256"):
                 ensure_mrna_inputs(tmp_path, collection="SynGO")
 
+    def test_collection_none_skips_the_collection_download(self, tmp_path, payloads):
+        with patch("urllib.request.urlopen", _stub(payloads)):
+            paths = ensure_mrna_inputs(tmp_path, collection=None)
+        assert "collection" not in paths
+        for key in (
+            "cortical_table",
+            "subcortical_table",
+            "cortical_image",
+            "cortical_labels",
+            "subcortical_image",
+            "subcortical_labels",
+        ):
+            assert paths[key].is_file(), key
+
     def test_a_partial_cache_downloads_only_what_is_missing(self, tmp_path, payloads):
         with patch("urllib.request.urlopen", _stub(payloads)):
             paths = ensure_mrna_inputs(tmp_path, collection="SynGO")

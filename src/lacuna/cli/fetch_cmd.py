@@ -65,6 +65,8 @@ def handle_fetch_command(args: argparse.Namespace) -> int:
         return _handle_hcp1065(args)
     elif connectome == "ntatlas":
         return _handle_ntatlas(args)
+    elif connectome == "mrna":
+        return _handle_mrna(args)
     else:
         print(f"Error: Unknown connectome '{connectome}'")
         return 1
@@ -102,6 +104,77 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_mrna(args: argparse.Namespace) -> int:
+    """Download the AHBA mRNA inputs and build a painted gene-set reference set.
+
+    Two ways to choose the targets: ``--collection`` downloads a NiSpace
+    gene-set collection; ``--collection-file`` supplies one locally instead
+    -- it REPLACES rather than merges with a NiSpace collection, and is
+    scored in user-supplied mode so genes missing from the expression table
+    are reported loudly rather than quietly dropped.
+
+    ``build_mrna_set`` both paints the set and persists it into
+    ``output_dir`` (one NIfTI per target plus ``provenance.json``, via
+    :func:`~lacuna.reference.store.save_set`), so after this ``output_dir``
+    is a ready-to-use ``lacuna run ntf --ntatlas-dir`` input.
+    """
+    from pathlib import Path as _Path
+
+    from lacuna.reference.errors import ReferenceSetError
+    from lacuna.reference.mrna import build as mrna_build
+    from lacuna.reference.mrna import fetch as mrna_fetch
+
+    collection_file = getattr(args, "collection_file", None)
+    collection = getattr(args, "collection", None)
+
+    if collection_file is not None:
+        collection_file = _Path(collection_file)
+        if not collection_file.is_file():
+            print(f"Error: Collection file not found: {collection_file}")
+            return 1
+        target_name = collection_file.stem
+        download_collection = None
+    else:
+        target_name = collection
+        download_collection = collection
+
+    output_dir = getattr(args, "output_dir", None)
+    if output_dir is None:
+        from lacuna.io.fetch import get_data_dir
+
+        output_dir = get_data_dir() / "mrna" / target_name
+
+    force = getattr(args, "force", False)
+
+    print("Fetching transcriptomic (AHBA) mRNA reference maps...")
+    if collection_file is not None:
+        print(f"  Collection: {collection_file} (user-supplied)")
+    else:
+        print(f"  Collection: {collection}")
+    print(f"  Output: {output_dir}")
+    print()
+
+    try:
+        inputs = mrna_fetch.ensure_mrna_inputs(
+            output_dir, collection=download_collection, force=force
+        )
+        if collection_file is not None:
+            inputs = {**inputs, "collection": collection_file}
+
+        mrna_build.build_mrna_set(
+            inputs,
+            name="mrna",
+            output_dir=output_dir,
+            user_supplied=collection_file is not None,
+        )
+    except (ReferenceSetError, OSError, ValueError) as e:
+        print(f"Error: {e}")
+        return 1
+
+    print(f"✓ mRNA reference set built -> {output_dir}")
+    return 0
+
+
 def _handle_list() -> int:
     """Display available connectomes."""
     from lacuna.io.downloaders import CONNECTOME_SOURCES
@@ -120,6 +193,15 @@ def _handle_list() -> int:
     print("  ntatlas")
     print(
         "    Bundled neurotransmitter PET atlas (22 maps, normalized, ready for 'lacuna run ntf')"
+    )
+    print("    Type: reference maps")
+    print("    Size: <0.1 GB")
+    print()
+
+    print("  mrna")
+    print(
+        "    Transcriptomic (AHBA) reference maps for a NiSpace gene-set "
+        "collection, or your own via --collection-file"
     )
     print("    Type: reference maps")
     print("    Size: <0.1 GB")
