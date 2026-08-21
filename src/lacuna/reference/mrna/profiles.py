@@ -32,6 +32,34 @@ from lacuna.reference.errors import ReferenceSetError
 logger = logging.getLogger(__name__)
 
 
+#: Painting costs two volumes per set, and a fingerprint is something a
+#: human reads off a radar -- past a few hundred axes it is a gene-set
+#: enrichment analysis, which wants different tooling. 300 admits every
+#: curated collection worth plotting (CorticalLayers 6, CellTypes 24,
+#: Siletti superclusters 30, SynGO 303 is already past what a radar shows);
+#: GOBiologicalProcess at 1,855 is firmly the other thing.
+MAX_GENE_SETS = 300
+
+
+def check_set_count(gene_sets: dict[str, dict[str, float]]) -> None:
+    """Refuse a collection too large to paint.
+
+    Raises
+    ------
+    ReferenceSetError
+        If the collection has more than :data:`MAX_GENE_SETS` sets.
+    """
+    if len(gene_sets) > MAX_GENE_SETS:
+        raise ReferenceSetError(
+            f"This collection has {len(gene_sets)} gene sets; lacuna paints two "
+            f"volumes per set and caps the target axis at {MAX_GENE_SETS} "
+            f"(MAX_GENE_SETS). Pick a curated collection -- "
+            f"CellTypesPsychEncodeTPM (24 sets), "
+            f"CellTypesSilettiSuperclusters (30) or CorticalLayers (6) -- "
+            f"or supply your own gene list."
+        )
+
+
 def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> np.ndarray:
     """Column-wise weighted mean over rows, ignoring NaN cells.
 
@@ -66,6 +94,8 @@ def build_profiles(
         dropped (with a WARNING); if every set is dropped, raises
         ``ReferenceSetError``.
     """
+    check_set_count(gene_sets)
+
     # Per-gene z-score across parcels (sample SD): a gene with zero spread
     # yields 0/0 = NaN, which _weighted_mean then excludes rather than lets
     # poison the set's mean.

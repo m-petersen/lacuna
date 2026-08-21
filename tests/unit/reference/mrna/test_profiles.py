@@ -100,3 +100,40 @@ class TestShape:
         for frame in (pattern, density):
             assert list(frame.index) == ["S1", "S2"]
             assert list(frame.columns) == ["p1", "p2", "p3"]
+
+
+class TestScaleGuard:
+    def test_too_many_sets_is_refused(self):
+        from lacuna.reference.mrna.profiles import MAX_GENE_SETS, check_set_count
+
+        with pytest.raises(ReferenceSetError, match="MAX_GENE_SETS"):
+            check_set_count({f"S{i}": {"A": 1.0} for i in range(MAX_GENE_SETS + 1)})
+
+    def test_a_curated_collection_passes(self):
+        """CellTypesPsychEncodeTPM's real size."""
+        from lacuna.reference.mrna.profiles import check_set_count
+
+        check_set_count({f"S{i}": {"A": 1.0} for i in range(24)})
+
+    def test_exactly_the_limit_passes(self):
+        from lacuna.reference.mrna.profiles import MAX_GENE_SETS, check_set_count
+
+        check_set_count({f"S{i}": {"A": 1.0} for i in range(MAX_GENE_SETS)})
+
+    def test_the_error_names_workable_alternatives(self):
+        from lacuna.reference.mrna.profiles import MAX_GENE_SETS, check_set_count
+
+        with pytest.raises(ReferenceSetError) as excinfo:
+            check_set_count({f"S{i}": {"A": 1.0} for i in range(MAX_GENE_SETS + 1)})
+        message = str(excinfo.value)
+        assert "CellTypesPsychEncodeTPM" in message
+        assert "CorticalLayers" in message
+
+    def test_build_profiles_applies_the_guard(self):
+        """The guard must fire before any work is done, not after."""
+        from lacuna.reference.mrna.profiles import MAX_GENE_SETS, build_profiles
+
+        table = _table({"A": [1.0, 2.0, 3.0]})
+        oversized = {f"S{i}": {"A": 1.0} for i in range(MAX_GENE_SETS + 1)}
+        with pytest.raises(ReferenceSetError, match="MAX_GENE_SETS"):
+            build_profiles(table, oversized)
