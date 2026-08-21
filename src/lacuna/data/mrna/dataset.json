@@ -1,0 +1,19 @@
+{
+  "_comment": "AHBA mRNA expression curated by NiSpace, pinned to one commit for reproducibility.",
+  "source": "https://github.com/LeonDLotter/NiSpace-data",
+  "nispace_commit": "6d2f884fb6609f18f148e26d7243f8c7b313f489",
+  "url_template": "https://raw.githubusercontent.com/LeonDLotter/NiSpace-data/{commit}/{path}",
+  "hashes_path": "file_hashes.json",
+  "table_path_template": "reference/mrna/tab/dset-mrna_parc-{parcellation}.csv.gz",
+  "collection_path_template": "reference/mrna/collection-{collection}.collect",
+  "parcellation_image_template": "parcellation/{parcellation}/MNI152NLin6Asym/parc-{parcellation}_space-MNI152NLin6Asym.label.nii.gz",
+  "parcellation_labels_template": "parcellation/{parcellation}/MNI152NLin6Asym/parc-{parcellation}_space-MNI152NLin6Asym.label.txt",
+  "parcellations": ["Schaefer400Parcels7Networks", "TianS2"],
+  "space": "MNI152NLin6Asym",
+  "resolution": 1.0,
+  "default_collection": "CellTypesPsychEncodeTPM",
+  "citations": [
+    {"ref": "Hawrylycz et al., 2012", "doi": "10.1038/nature11405"},
+    {"ref": "Markello et al., 2021", "doi": "10.7554/eLife.72129"}
+  ]
+}

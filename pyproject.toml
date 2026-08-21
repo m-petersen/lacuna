@@ -96,6 +96,7 @@ local_scheme = "no-local-version"
     # Pinned dataset metadata read at runtime: without these the bundled
     # collections cannot be resolved from a wheel install.
     "ntatlas/*.json",
+    "mrna/*.json",
 ]
 "lacuna.data.tutorials" = [
     "*.json",
