@@ -279,13 +279,26 @@ class StructuralProduct:
         if combine == "product":
             stats = self.product_weight_stats()
             for j, target in enumerate(self.targets):
+                if not np.any(raw[:, :, j]):
+                    # Target absent from the atlas at every endpoint -- a
+                    # declared-empty gene set, say. NaN, not 0: these are
+                    # z-scored weights, so 0 IS the tractogram mean and would
+                    # rank an absent target as a perfectly ordinary one. The
+                    # focal and functional lenses already score it NaN.
+                    values[:, j] = np.nan
+                    continue
                 sd_w = stats["sd"][target]
                 if sd_w == 0 or n_streamlines == 0:
-                    continue  # degenerate: every streamline has the same weight
+                    # Present but degenerate: every streamline has the same
+                    # weight, so each sits exactly at the mean. 0 is right here.
+                    continue
                 w = raw[:, 0, j].astype(np.float64) * raw[:, 1, j].astype(np.float64)
                 values[:, j] = ((w - stats["mean"][target]) / sd_w).astype(np.float32)
         else:
             for j in range(n_targets):
+                if not np.any(raw[:, :, j]):
+                    values[:, j] = np.nan  # absent target; see the product branch
+                    continue
                 sd = float(self.normalization_sd[j])
                 if sd <= 0:
                     continue  # degenerate target: its normalized map is all zeros

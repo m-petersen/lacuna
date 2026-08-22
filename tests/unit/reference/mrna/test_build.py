@@ -228,3 +228,19 @@ class TestBuildMrnaSetBundledCollection:
         assert density[0, 0, 0] == pytest.approx(0.9)  # ctxA
         assert density[0, 0, 1] == pytest.approx(0.3)  # ctxB
         assert density[1, 0, 0] == pytest.approx(0.2)  # subA
+
+
+def test_built_set_records_the_pinned_nispace_commit(tmp_path, inputs):
+    """A tf set must say WHICH source data it came from.
+
+    The pinned commit is the reason the inputs are reproducible; without it in
+    provenance, sets built before and after a pin bump are indistinguishable.
+    """
+    import json
+
+    from lacuna.data.mrna import load_dataset
+    from lacuna.reference.mrna.build import build_mrna_set
+
+    build_mrna_set(inputs, name="mrna", output_dir=tmp_path / "set")
+    provenance = json.loads((tmp_path / "set" / "provenance.json").read_text())
+    assert provenance["nispace_commit"] == str(load_dataset()["nispace_commit"])

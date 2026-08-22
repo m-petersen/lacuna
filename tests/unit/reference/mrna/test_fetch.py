@@ -166,3 +166,49 @@ class TestEnsureMrnaInputs:
             ensure_mrna_inputs(tmp_path, collection="SynGO")
         assert any("collection-SynGO" in url for url in calls)
         assert not any("dset-mrna" in url for url in calls)
+
+
+def _counting_stub(payloads, calls):
+    inner = _stub(payloads)
+
+    def opener(url, timeout=None):
+        calls.append(url)
+        return inner(url, timeout=timeout)
+
+    return opener
+
+
+class TestCommitStamp:
+    """The cache is named after remote BASENAMES, which carry no commit.
+
+    A cache filled under an older pin therefore looks complete to the
+    all-files-present check, and would be reused silently under the new pin's
+    provenance -- defeating the point of pinning at all.
+    """
+
+    def test_stamp_is_written_after_a_fetch(self, tmp_path, payloads):
+        from lacuna.data.mrna import load_dataset
+
+        with patch("urllib.request.urlopen", _stub(payloads)):
+            ensure_mrna_inputs(tmp_path, collection="SynGO")
+        stamp = tmp_path / ".lacuna-nispace-commit"
+        assert stamp.is_file()
+        assert stamp.read_text().strip() == str(load_dataset()["nispace_commit"])
+
+    def test_a_matching_stamp_does_no_network_io(self, tmp_path, payloads):
+        calls: list[str] = []
+        with patch("urllib.request.urlopen", _counting_stub(payloads, calls)):
+            ensure_mrna_inputs(tmp_path, collection="SynGO")
+            first = len(calls)
+            assert first > 0
+            ensure_mrna_inputs(tmp_path, collection="SynGO")
+        assert len(calls) == first, "a valid cache should be reused without downloading"
+
+    def test_a_stale_stamp_forces_a_refetch(self, tmp_path, payloads):
+        calls: list[str] = []
+        with patch("urllib.request.urlopen", _counting_stub(payloads, calls)):
+            ensure_mrna_inputs(tmp_path, collection="SynGO")
+            first = len(calls)
+            (tmp_path / ".lacuna-nispace-commit").write_text("0" * 40 + "\n")
+            ensure_mrna_inputs(tmp_path, collection="SynGO")
+        assert len(calls) > first, "a cache from a different commit was reused"

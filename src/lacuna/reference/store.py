@@ -318,31 +318,44 @@ def save_set(refset: ReferenceMapSet, cache_dir: Path) -> None:
 
     files: dict[str, str] = {}
     needs_files_map = False
-    filename_to_target: dict[str, str] = {}
+    # ONE namespace for everything written into the directory. Patterns are
+    # "<target>.nii.gz" and densities "density_<target>.nii.gz", so a target
+    # literally named "density_X" collides with the DENSITY of target "X" --
+    # and since densities are written second they would clobber that pattern
+    # silently, making the set read back the wrong map. Checking patterns
+    # only against each other cannot see that.
+    filename_to_owner: dict[str, str] = {}
+
+    def _claim(filename: str, owner: str) -> None:
+        if filename in filename_to_owner:
+            raise ReferenceSetError(
+                f"Filename collision in {cache_dir}: {filename_to_owner[filename]} "
+                f"and {owner} both write {filename!r}. Rename the target."
+            )
+        filename_to_owner[filename] = owner
+
     for target in refset.targets:
         filename = f"{_sanitize_filename(target)}.nii.gz"
-        if filename in filename_to_target:
-            raise ReferenceSetError(
-                f"Sanitized filename collision: targets {filename_to_target[filename]!r} "
-                f"and {target!r} both sanitize to {filename!r}."
-            )
-        filename_to_target[filename] = target
+        _claim(filename, f"the pattern map of {target!r}")
         if filename != f"{target}.nii.gz":
             needs_files_map = True
         files[target] = filename
 
+    density_files: dict[str, str] = {}
+    for target in refset.targets:
+        if refset.density_maps.get(target) is None:
+            continue
+        filename = f"density_{_sanitize_filename(target)}.nii.gz"
+        _claim(filename, f"the density map of {target!r}")
+        density_files[target] = filename
+
+    # Nothing is written until every name is known to be unique, so a
+    # collision cannot leave a half-written directory behind.
     cache_dir.mkdir(parents=True, exist_ok=True)
     for target, filename in files.items():
         nib.save(refset.get_map(target), str(cache_dir / filename))
-
-    density_files: dict[str, str] = {}
-    for target in refset.targets:
-        image = refset.density_maps.get(target)
-        if image is None:
-            continue
-        filename = f"density_{_sanitize_filename(target)}.nii.gz"
-        nib.save(image, str(cache_dir / filename))
-        density_files[target] = filename
+    for target, filename in density_files.items():
+        nib.save(refset.density_maps[target], str(cache_dir / filename))
 
     default_source = {"type": "unknown", "path": None, "parcellation": None}
     provenance = {

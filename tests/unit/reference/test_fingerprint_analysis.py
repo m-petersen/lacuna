@@ -1403,7 +1403,10 @@ class TestCohortFunctionalLens:
         real_a, empty, real_b = (
             r.results["Fingerprint"]["fingerprint_planted_functional"] for r in cohort
         )
-        assert all(v == 0.0 for v in empty.data.values())
+        # NaN, not 0.0 -- see TestEmptyLesionFunctionalIdentity. The lesion is
+        # unmeasurable against this connectome; its neighbours in the cohort
+        # must be unaffected.
+        assert all(np.isnan(v) for v in empty.data.values())
         assert empty.metadata["n_subjects"] == N_SUBJECTS
         for parcel, subject in ((real_a, subjects[0]), (real_b, subjects[2])):
             expected = _reference_functional_stats(root, conn_dir, "planted", subject.mask_img)
@@ -1728,6 +1731,39 @@ class TestTractogramVoxelizationCache:
 
 
 class TestEmptyLesionFunctionalIdentity:
+    def test_zero_connectome_overlap_is_warned_about(
+        self, tmp_path, reference_dir, small_refset, fake_connectome, caplog
+    ):
+        """An all-NaN functional fingerprint must never be silent.
+
+        The focal and structural lenses both warn by name when a lesion has no
+        data; the functional lens used to return zeros without a word, which
+        looked like a real measurement of "no coupling anywhere".
+        """
+        import logging
+
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        build_functional_product(
+            small_refset, connectome_path=fake_connectome, output_dir=reference_dir
+        )
+        data = np.zeros(MASK_SHAPE, dtype=np.float32)
+        data[3, 3, 3] = 1.0  # outside VOXEL_COORDS, so outside the connectome mask
+        lesion = SubjectData(
+            mask_img=nib.Nifti1Image(data, MASK_AFFINE),
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-99"},
+        )
+        analysis = Fingerprint(
+            refset_dir=reference_dir, lenses=["functional"], connectome_path=fake_connectome
+        )
+        with caplog.at_level(logging.WARNING):
+            analysis.run(lesion)
+        assert "sub-99" in caplog.text
+        assert "zero overlap" in caplog.text
+
+
     def test_empty_overlap_with_mismatched_connectome_raises(
         self, tmp_path, reference_dir, small_refset
     ):
@@ -1771,7 +1807,7 @@ class TestEmptyLesionFunctionalIdentity:
         assert "batch0.h5::0" in message
         assert "other0.h5::0" in message
 
-    def test_empty_overlap_with_matching_connectome_returns_zeros(
+    def test_empty_overlap_with_matching_connectome_returns_nan(
         self, tmp_path, reference_dir, small_refset, fake_connectome
     ):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -1794,7 +1830,11 @@ class TestEmptyLesionFunctionalIdentity:
         )
         result = analysis.run(lesion)
         parcel = result.results["Fingerprint"]["fingerprint_small_functional"]
-        assert all(v == 0.0 for v in parcel.data.values())
+        # NaN, not 0.0. These are correlations, so 0.0 is an ordinary value
+        # ("no coupling anywhere") and would read as a real measurement of a
+        # lesion that is in fact unmeasurable here. Same convention as the
+        # focal and structural lenses for a lesion with no data.
+        assert all(np.isnan(v) for v in parcel.data.values())
         assert parcel.metadata["n_subjects"] == N_SUBJECTS
 
 

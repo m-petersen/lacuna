@@ -107,7 +107,12 @@ def _zscore_excluding_zeros(
         map that was zeroed out and cannot be inverted.
     """
     result = np.zeros_like(data)
-    nonzero_mask = data != 0
+    # Non-finite voxels are background, not support. Source maps routinely
+    # carry NaN outside the brain, and `NaN != 0` is True -- so counting them
+    # as support makes mean/sd NaN and silently turns the WHOLE map NaN. The
+    # sd == 0 degenerate guard cannot catch that either, since `nan == 0` is
+    # False. Excluded here, they simply stay at the background 0 below.
+    nonzero_mask = np.isfinite(data) & (data != 0)
     if not nonzero_mask.any():
         return result, 0.0, 0.0
 
@@ -126,7 +131,7 @@ def common_support(arrays: dict[str, np.ndarray]) -> np.ndarray:
     """Boolean mask of voxels nonzero in EVERY map of *arrays*."""
     mask: np.ndarray | None = None
     for data in arrays.values():
-        nz = data != 0
+        nz = np.isfinite(data) & (data != 0)  # see _zscore_excluding_zeros
         mask = nz if mask is None else (mask & nz)
     assert mask is not None  # arrays is never empty: callers validate first
     return mask
@@ -171,6 +176,21 @@ def apply_normalization(
         but the maps' nonzero supports do not intersect.
     """
     validate_normalize(normalize)
+
+    # Visibility, not correction: the maps below treat non-finite voxels as
+    # background, but a caller whose map is 30% NaN should learn it here
+    # rather than from a fingerprint axis that is quietly all background.
+    for target, data in arrays.items():
+        n_bad = int(np.count_nonzero(~np.isfinite(data)))
+        if n_bad:
+            logger.warning(
+                "Target %r in %s has %d non-finite voxel(s) (%.1f%% of the map); "
+                "they are treated as background, not as support.",
+                target,
+                context,
+                n_bad,
+                100.0 * n_bad / data.size,
+            )
 
     if normalize == "none":
         identity = {"mean": 0.0, "sd": 1.0}

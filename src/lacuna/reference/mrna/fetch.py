@@ -99,10 +99,29 @@ def ensure_mrna_inputs(
     ReferenceSetError
         On a network failure, a missing hash entry, or a SHA-256 mismatch.
     """
+    from lacuna.data.mrna import load_dataset
+
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     plan = _plan(cache_dir, collection=collection)
+
+    # Files are named after their remote basename, which carries no commit --
+    # so a cache filled from an older pin looks complete to the check below
+    # and would be reused silently under the new pin's provenance. Stamp the
+    # commit and re-fetch when it moves.
+    commit = str(load_dataset()["nispace_commit"])
+    stamp = cache_dir / ".lacuna-nispace-commit"
+    cached_commit = stamp.read_text().strip() if stamp.is_file() else None
+    if cached_commit is not None and cached_commit != commit:
+        logger.warning(
+            "mRNA cache at %s was fetched from NiSpace commit %s but lacuna now "
+            "pins %s; re-downloading so the data matches the recorded provenance.",
+            cache_dir,
+            cached_commit,
+            commit,
+        )
+        force = True
 
     if not force and all(local_path.exists() for _, _, local_path in plan.values()):
         logger.info("mRNA inputs already cached at %s; skipping download.", cache_dir)
@@ -141,4 +160,5 @@ def ensure_mrna_inputs(
             )
         tmp_path.rename(local_path)
 
+    stamp.write_text(commit + "\n")
     return {key: local_path for key, (_, _, local_path) in plan.items()}

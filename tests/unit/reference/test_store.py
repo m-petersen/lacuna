@@ -644,3 +644,74 @@ def test_files_map_roundtrip_restores_original_name(tmp_path):
     orig = np.asarray(refset.get_map("weird/name").dataobj)
     reloaded = np.asarray(loaded.get_map("weird/name").dataobj)
     np.testing.assert_allclose(orig, reloaded)
+
+
+class TestPatternDensityFilenameCollision:
+    """Patterns and densities share one directory, so one namespace.
+
+    Patterns write "<target>.nii.gz" and densities "density_<target>.nii.gz",
+    so a target named "density_X" collides with the DENSITY of target "X".
+    Densities are written second, so before the fix that clobbered the pattern
+    and the set read back the wrong map with nothing said.
+    """
+
+    @staticmethod
+    def _img(value):
+        import nibabel as nib
+        import numpy as np
+
+        return nib.Nifti1Image(np.full((2, 2, 2), value, dtype=np.float32), np.eye(4))
+
+    def _colliding_set(self):
+        from lacuna.reference.types import ReferenceMapSet
+
+        refset = ReferenceMapSet(
+            name="c",
+            maps={"X": self._img(1.0), "density_X": self._img(2.0)},
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+            domain="custom",
+            metadata={"normalize": "none"},
+        )
+        refset.density_maps = {"X": self._img(99.0)}
+        return refset
+
+    def test_collision_is_refused(self, tmp_path):
+        import pytest
+        from lacuna.reference.errors import ReferenceSetError
+        from lacuna.reference.store import save_set
+
+        with pytest.raises(ReferenceSetError, match="both write"):
+            save_set(self._colliding_set(), tmp_path / "s")
+
+    def test_nothing_is_written_when_a_collision_is_found(self, tmp_path):
+        """A refused save must not leave a half-written set behind."""
+        import contextlib
+
+        from lacuna.reference.errors import ReferenceSetError
+        from lacuna.reference.store import save_set
+
+        out = tmp_path / "s"
+        with contextlib.suppress(ReferenceSetError):
+            save_set(self._colliding_set(), out)
+        assert not out.exists() or not list(out.glob("*.nii.gz"))
+
+    def test_non_colliding_densities_still_round_trip(self, tmp_path):
+        import numpy as np
+        from lacuna.reference.store import load_set, save_set
+        from lacuna.reference.types import ReferenceMapSet
+
+        refset = ReferenceMapSet(
+            name="ok",
+            maps={"A": self._img(1.0), "B": self._img(2.0)},
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+            domain="custom",
+            metadata={"normalize": "none"},
+        )
+        refset.density_maps = {"A": self._img(7.0), "B": self._img(8.0)}
+        save_set(refset, tmp_path / "s")
+        back = load_set(tmp_path / "s")
+        assert float(np.asarray(back.get_map("A").dataobj).flat[0]) == 1.0
+        assert float(np.asarray(back.density_maps["A"].dataobj).flat[0]) == 7.0
+        assert float(np.asarray(back.density_maps["B"].dataobj).flat[0]) == 8.0

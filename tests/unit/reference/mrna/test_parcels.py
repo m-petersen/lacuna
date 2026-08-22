@@ -118,3 +118,28 @@ class TestCombineTables:
         subcortical = self._frame(["G9"], ["subA"])
         with pytest.raises(ReferenceSetError, match="no genes"):
             combine_tables(cortical, subcortical, ["ctxA", "subA"])
+
+
+def test_parcel_swallowed_by_subcortex_is_refused():
+    """A cortical parcel fully overwritten by subcortex must fail loudly.
+
+    It would otherwise paint as background and that parcel's expression would
+    vanish from every map with nothing said.
+    """
+    import nibabel as nib
+    import numpy as np
+    import pytest
+    from lacuna.reference.errors import ReferenceSetError
+    from lacuna.reference.mrna.parcels import combine_parcellations
+
+    affine = np.eye(4)
+    cortex = np.zeros((4, 1, 1), dtype=np.int16)
+    cortex[0] = 1
+    cortex[1] = 2  # this one is entirely claimed by subcortex below
+    sub = np.zeros((4, 1, 1), dtype=np.int16)
+    sub[1] = 1
+    with pytest.raises(ReferenceSetError, match="no voxel left after the merge"):
+        combine_parcellations(
+            nib.Nifti1Image(cortex, affine), ["ctxA", "ctxB"],
+            nib.Nifti1Image(sub, affine), ["subA"],
+        )

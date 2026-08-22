@@ -601,7 +601,9 @@ class Fingerprint(BaseAnalysis):
         functional_sets = self._functional_temporal_sets
         if functional_sets:
             functional_stats = self._compute_functional_stats(
-                [mask_data.mask_img], functional_sets
+                [mask_data.mask_img],
+                functional_sets,
+                [str(mask_data.metadata.get("subject_id", "sub-unknown"))],
             )[0]
 
         return self._assemble_results(mask_data, intersecting_ids, functional_stats)
@@ -684,7 +686,12 @@ class Fingerprint(BaseAnalysis):
         functional_sets = self._functional_temporal_sets
         if functional_sets:
             functional_stats = self._compute_functional_stats(
-                [prepared.mask_img for prepared in prepared_list], functional_sets
+                [prepared.mask_img for prepared in prepared_list],
+                functional_sets,
+                [
+                    str(prepared.metadata.get("subject_id", "sub-unknown"))
+                    for prepared in prepared_list
+                ],
             )
         else:
             functional_stats = [{} for _ in prepared_list]
@@ -1170,7 +1177,10 @@ class Fingerprint(BaseAnalysis):
         return flat[flat >= 0]
 
     def _compute_functional_stats(
-        self, mask_imgs: list[nib.Nifti1Image], set_names: list[str]
+        self,
+        mask_imgs: list[nib.Nifti1Image],
+        set_names: list[str],
+        subject_ids: list[str] | None = None,
     ) -> list[dict[str, dict[str, dict[str, float]]]]:
         """ONE pass over the connectome for ALL lesions; per set: value/t/sd.
 
@@ -1204,10 +1214,30 @@ class Fingerprint(BaseAnalysis):
         batch_files = list_connectome_batch_files(self.connectome_path)
         mask_info = read_mask_info(batch_files[0])
         lesion_indices = [self._lesion_voxel_indices(img, mask_info) for img in mask_imgs]
-        # Lesions with no connectome overlap score zero values for every
-        # subject (matching score_functional_temporal's zero-variance
-        # convention) and are skipped in the extraction below.
+        # A lesion with no connectome overlap is UNMEASURABLE here, so it
+        # scores NaN for every target -- the convention the focal and
+        # structural lenses already use, and for the same reason: these are
+        # correlations, so 0.0 is a perfectly ordinary value ("no coupling
+        # anywhere") and would read as a real measurement. Distinct from
+        # score_functional_temporal's zero-variance rule, which concerns a
+        # lesion that IS in the connectome but whose seed is flat for one
+        # subject -- there 0 keeps one bad subject from poisoning the mean.
         overlapping = [i for i, idx in enumerate(lesion_indices) if len(idx) > 0]
+        missing = [i for i in range(n_lesions) if i not in set(overlapping)]
+        for i in missing:
+            who = (
+                subject_ids[i]
+                if subject_ids is not None and i < len(subject_ids)
+                else f"lesion #{i}"
+            )
+            logger.warning(
+                "Fingerprint functional lens: lesion for '%s' has zero overlap with "
+                "the connectome mask at %s. All target scores are NaN. Check that "
+                "the lesion and the connectome cover the same territory and are in "
+                "the same space.",
+                who,
+                self.connectome_path,
+            )
 
         # values_by_set[set][lesion] -> one value vector per connectome subject.
         values_by_set: dict[str, list[list[np.ndarray]]] = {
@@ -1232,7 +1262,7 @@ class Fingerprint(BaseAnalysis):
             for name, prod in products.items():
                 for i in range(n_lesions):
                     values_by_set[name][i] = [
-                        np.zeros(len(prod.targets)) for _ in range(len(prod.subject_keys))
+                        np.full(len(prod.targets), np.nan) for _ in range(len(prod.subject_keys))
                     ]
         else:
             from lacuna.reference.products import iter_batch_subject_timeseries
@@ -1275,7 +1305,9 @@ class Fingerprint(BaseAnalysis):
                         }
                         for i in range(n_lesions):
                             if i not in seeds:
-                                values_by_set[name][i].append(np.zeros(len(prod.targets)))
+                                values_by_set[name][i].append(
+                                    np.full(len(prod.targets), np.nan)
+                                )
                                 continue
                             scored = score_functional_temporal(reference_ts, seeds[i])
                             values_by_set[name][i].append(

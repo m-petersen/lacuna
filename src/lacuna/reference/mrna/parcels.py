@@ -51,7 +51,9 @@ def combine_parcellations(
         ("cortical", cortex, cortical_labels),
         ("subcortical", subcortex, subcortical_labels),
     ):
-        present = len(set(data.ravel().tolist()) - {0})
+        # np.unique, not set(data.ravel().tolist()): the 1 mm volumes are
+        # ~7.2M voxels and .tolist() materializes that many Python ints.
+        present = int(np.count_nonzero(np.unique(data)))
         if present != len(labels):
             raise ReferenceSetError(
                 f"The {name} parcellation has {present} label(s) in its image but "
@@ -70,8 +72,23 @@ def combine_parcellations(
             contested,
         )
 
+    # Subcortex overwrites cortex, so a small cortical parcel could in
+    # principle be swallowed whole. It would then paint as background and
+    # that parcel's expression would vanish from every map with nothing
+    # said. Cheap to check, invisible if it ever happened.
+    labels = [*cortical_labels, *subcortical_labels]
+    surviving = set(np.unique(combined).tolist()) - {0}
+    lost = [labels[i - 1] for i in range(1, len(labels) + 1) if i not in surviving]
+    if lost:
+        raise ReferenceSetError(
+            f"{len(lost)} parcel(s) have no voxel left after the merge "
+            f"(subcortex takes precedence over cortex): {', '.join(lost[:5])}"
+            f"{', ...' if len(lost) > 5 else ''}. Painting them would silently "
+            "produce background, so their expression would be lost without trace."
+        )
+
     image = nib.Nifti1Image(combined.astype(np.int16), cortical_image.affine)
-    return image, [*cortical_labels, *subcortical_labels]
+    return image, labels
 
 
 def combine_tables(cortical_table, subcortical_table, labels: list[str]):

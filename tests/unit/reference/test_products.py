@@ -385,6 +385,55 @@ class TestFunctionalProduct:
             tmp_path / "padded" / "lens-functional_desc-overlap_map.nii.gz").dataobj)
         np.testing.assert_allclose(plain, padded, equal_nan=True)
 
+    def test_absent_target_scores_nan_not_the_tractogram_mean(self, tiny_tck, tmp_path):
+        """An empty target must be NaN on BOTH structural aggregates.
+
+        combined_values returns z-scored product weights, so 0.0 is exactly
+        the tractogram mean: leaving an absent target at 0 ranks it as a
+        perfectly ordinary target rather than as missing. The focal and
+        functional lenses already score such a target NaN.
+        """
+        from lacuna.reference.products import build_structural_product
+
+        n_vox = len(VOXEL_COORDS)
+        rng = np.random.default_rng(41)
+        refset = _make_refset(
+            "absent",
+            {"A": rng.standard_normal(n_vox), "Z": np.zeros(n_vox), "B": rng.standard_normal(n_vox)},
+        )
+        refset.metadata.update(
+            {"normalize": "zscore",
+             "normalize_params": {t: {"mean": 0.5, "sd": 0.2} for t in ("A", "Z", "B")}}
+        )
+        prod = build_structural_product(refset, tractogram_path=tiny_tck, output_dir=tmp_path)
+
+        z = prod.targets.index("Z")
+        for rule in ("product", "mean"):
+            column = prod.combined_values(rule)[:, z]
+            assert np.all(np.isnan(column)), f"{rule}: absent target is not NaN"
+        for rule in ("product", "mean"):
+            for present in ("A", "B"):
+                column = prod.combined_values(rule)[:, prod.targets.index(present)]
+                assert np.all(np.isfinite(column)), f"{rule}: {present} was collaterally NaN"
+
+    def test_present_but_constant_target_stays_zero(self, tiny_tck, tmp_path):
+        """A target that IS present but whose weights never vary keeps 0.
+
+        Every streamline then sits exactly at the mean, so 0 is the correct
+        z-score -- this case must not be swept up by the absent-target rule.
+        """
+        from lacuna.reference.products import build_structural_product
+
+        n_vox = len(VOXEL_COORDS)
+        refset = _make_refset("flat", {"C": np.ones(n_vox), "D": np.ones(n_vox)})
+        refset.metadata.update(
+            {"normalize": "zscore",
+             "normalize_params": {t: {"mean": 0.0, "sd": 1.0} for t in ("C", "D")}}
+        )
+        prod = build_structural_product(refset, tractogram_path=tiny_tck, output_dir=tmp_path)
+        column = prod.combined_values("product")[:, prod.targets.index("C")]
+        assert np.all(column == 0.0), "a present-but-constant target must stay 0, not NaN"
+
     def test_empty_target_does_not_veto_the_others(self, fake_connectome, tmp_path):
         """An empty target must not change any other target's stage-1 timeseries.
 

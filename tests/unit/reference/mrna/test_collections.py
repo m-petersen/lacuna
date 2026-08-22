@@ -104,3 +104,25 @@ class TestPlainGeneLists:
         path.write_text("GFAP\ngene symbol\n")
         with pytest.raises(ReferenceSetError, match="whitespace"):
             parse_collection(path)
+
+
+def test_negative_weights_are_refused(tmp_path):
+    """A negative weight can flip a density's sign and corrupt the structural lens.
+
+    The density profile is a weighted mean of non-negative expression values,
+    and the structural lens multiplies the values at a streamline's two
+    endpoints -- so a negative density lets two target-poor endpoints score
+    like two rich ones. The shipped NiSpace weighted collections are all
+    strictly positive; a user's own signed collection must fail loudly rather
+    than corrupt that lens.
+    """
+    path = tmp_path / "signed.collect"
+    path.write_text("set,map,weight\nup,AAAS,0.5\ndown,AADAT,-0.4\n")
+    with pytest.raises(ReferenceSetError, match="negative weight"):
+        parse_collection(path)
+
+
+def test_positive_weights_still_parse(tmp_path):
+    path = tmp_path / "ok.collect"
+    path.write_text("set,map,weight\ns1,AAAS,0.5\ns1,AADAT,0.4\n")
+    assert parse_collection(path) == {"s1": {"AAAS": 0.5, "AADAT": 0.4}}

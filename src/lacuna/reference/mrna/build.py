@@ -197,6 +197,11 @@ def build_mrna_set(
         bundled_collection if bundled_collection is not None else Path(inputs["collection"]).stem
     )
     pattern_set.density_maps = density_set.maps
+    # The pinned NiSpace commit is the whole reason the inputs are
+    # reproducible; record it so a built set can say WHICH data it came from.
+    # save_set persists it via PROVENANCE_EXTRA_KEYS, as the NT atlas does.
+    pattern_set.metadata["nispace_commit"] = dataset["nispace_commit"]
+    pattern_set.metadata["collection"] = collection_label
     pattern_set.metadata["source"] = {
         "type": "gene_table",
         "collection": collection_label,

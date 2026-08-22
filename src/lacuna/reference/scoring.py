@@ -41,7 +41,8 @@ def score_focal(
     lesion_mask : np.ndarray
         Binary 3D lesion mask. Shape must match the set's maps.
     aggregation : str
-        "mean" or "sum". Zeros always excluded.
+        "mean" or "sum". Zero and non-finite voxels are always excluded as
+        background.
     parcel_mask : np.ndarray or None
         If provided, restrict scoring to voxels within this parcel.
 
@@ -58,8 +59,13 @@ def score_focal(
     for target in refset.targets:
         data = refset.pattern_map(target).get_fdata()
         values = data[effective_mask]
-        # Exclude zeros
-        nonzero = values[values != 0]
+        # Exclude background: exact zeros (outside the map's support) AND
+        # non-finite voxels. `NaN != 0` is True, so filtering on zeros alone
+        # lets a single NaN through and makes the whole target's score NaN --
+        # silently, on every lesion. Normalization already treats non-finite
+        # voxels as background; this keeps scoring consistent for sets built
+        # with normalize="none", whose values pass through untouched.
+        nonzero = values[np.isfinite(values) & (values != 0)]
         if len(nonzero) == 0:
             scores[target] = float("nan")
         elif aggregation == "mean":

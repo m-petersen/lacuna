@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import nibabel as nib
 import numpy as np
+import pytest
 import pandas as pd
 import pytest
 
@@ -396,3 +397,49 @@ class TestFunctionalLensIsDomainInvariant:
         )
         for t in targets:
             assert betas_a[t] == pytest.approx(betas_b[t], abs=1e-6)
+
+
+class TestNonFiniteVoxels:
+    """NaN in a source map is background, not support.
+
+    Source maps routinely carry NaN outside the brain. Because `NaN != 0` is
+    True, counting them as support made mean/sd NaN and silently turned the
+    whole map NaN -- and the sd == 0 degenerate guard could not catch it,
+    since `nan == 0` is False.
+    """
+
+    def test_nan_does_not_poison_the_whole_map(self):
+        import numpy as np
+        from lacuna.reference.normalization import apply_normalization
+
+        a = np.array([1.0, 2.0, 3.0, np.nan])
+        out, params = apply_normalization({"A": a}, "common-support", context="t")
+        assert np.all(np.isfinite(out["A"])), "NaN leaked into the normalized map"
+        assert np.isfinite(params["A"]["mean"]) and np.isfinite(params["A"]["sd"])
+        assert out["A"][-1] == 0.0, "the NaN voxel should land on background"
+
+    def test_nan_is_excluded_from_the_statistics(self):
+        """The mean/sd must equal those of the finite voxels alone."""
+        import numpy as np
+        from lacuna.reference.normalization import apply_normalization
+
+        a = np.array([1.0, 2.0, 3.0, np.nan])
+        _, params = apply_normalization({"A": a}, "own-support", context="t")
+        assert params["A"]["mean"] == pytest.approx(2.0)
+        assert params["A"]["sd"] == pytest.approx(np.std([1.0, 2.0, 3.0]))
+
+    def test_nan_is_not_common_support(self):
+        import numpy as np
+        from lacuna.reference.normalization import common_support
+
+        mask = common_support({"A": np.array([1.0, np.nan]), "B": np.array([2.0, 3.0])})
+        assert list(mask) == [True, False]
+
+    def test_non_finite_voxels_are_reported(self, caplog):
+        import logging
+        import numpy as np
+        from lacuna.reference.normalization import apply_normalization
+
+        with caplog.at_level(logging.WARNING):
+            apply_normalization({"A": np.array([1.0, 2.0, np.nan])}, "none", context="src")
+        assert "non-finite" in caplog.text

@@ -87,6 +87,23 @@ def _parse_weighted(text: str, path: Path) -> GeneSets:
     if weights.isna().any():
         bad = frame.loc[weights.isna(), "weight"].head(3).tolist()
         raise ReferenceSetError(f"Collection {path} has non-numeric weight value(s): {bad}")
+    # Negative weights would silently break the density contract: the density
+    # profile is a weighted mean of raw (non-negative) expression, and the
+    # structural lens multiplies the values at a streamline's two endpoints.
+    # Let a density go negative and two target-POOR endpoints score like two
+    # rich ones -- the exact failure the density representation exists to
+    # prevent. A set whose weights also summed to <= 0 would additionally
+    # collapse to silent NaN in the weighted mean. Refuse both up front.
+    if (weights < 0).any():
+        offending = frame.loc[weights < 0, "set"].unique()[:3].tolist()
+        raise ReferenceSetError(
+            f"Collection {path} has negative weight(s), in set(s): "
+            f"{', '.join(map(str, offending))}. lacuna's density profile is a "
+            "weighted mean of non-negative expression values and the structural "
+            "lens multiplies endpoint values, so a negative weight can flip a "
+            "density's sign and corrupt that lens. Split a signed collection "
+            "into separate up- and down-weighted sets, each with positive weights."
+        )
 
     sets: GeneSets = {}
     for name, gene, weight in zip(frame["set"], frame["map"], weights, strict=True):
