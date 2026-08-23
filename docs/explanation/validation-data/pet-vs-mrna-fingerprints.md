@@ -242,3 +242,79 @@ matched distribution spans −0.26 to +0.93.
 **Not tested.** The structural lens. Its density contract differs (non-negative, because
 multiplying two z-scores makes a streamline joining two target-poor regions score like one
 joining two rich regions), so it needs its own design rather than a reuse of this one.
+
+---
+
+## 6. All four lens variants (re-run 2026-08-23)
+
+Re-run after the `sumpos` → `share` change and the eight-defect code review, adding the
+two spatial variants. `spatial-mean` and `spatial-share` are two aggregates of the same
+run: the in-lesion mean of the target's functional network map, and the fraction of that
+map's positive mass the lesion covers.
+
+![Agreement across lens variants](figures/variant-comparison.png)
+
+| variant | matched r | null | z | median rank | top-10 |
+|---|---|---|---|---|---|
+| focal | **+0.481** | +0.035 | +14.0 | 6 / 100 | 60% |
+| temporal | +0.405 | +0.021 | +12.9 | 10 / 100 | 52% |
+| spatial-mean | +0.403 | +0.018 | +13.1 | 10 / 100 | 50% |
+| spatial-share | +0.352 | +0.005 | +12.9 | 9 / 100 | 53% |
+
+All four clear the permuted-pairing null decisively (p < 1e-4). The focal lens gives the
+strongest profile-shape agreement; the three functional variants sit together around +0.40.
+
+### `share` looks best per target, and that is an artifact
+
+Ranked by mean **per-target** agreement across lesions, the order inverts —
+`spatial-share` leads at **+0.547** against focal's +0.452. It also appears to rescue every
+failing target: D1 from −0.342 to +0.049, NMDA from −0.270 to +0.113, FDOPA from −0.074 to
++0.252.
+
+It does not survive the obvious control. `share` is size-coupled by construction, and both
+the PET and the mRNA share of a target grow with lesion volume, so any two share columns
+correlate across lesions through volume alone:
+
+| variant | volume coupling | raw mean ρ | volume partialled | change |
+|---|---|---|---|---|
+| focal | 0.063 | +0.452 | **+0.525** | +0.073 |
+| temporal | 0.072 | +0.410 | +0.424 | +0.014 |
+| spatial-mean | 0.104 | +0.399 | +0.416 | +0.017 |
+| **spatial-share** | **0.472** | +0.547 | **+0.460** | **−0.086** |
+
+`spatial-share` is the only variant with substantial volume coupling and the only one that
+*loses* ground when volume is removed. The rescued targets revert: D1 to **−0.326**, NMDA to
+**−0.125**, both matching `spatial-mean` (−0.393, −0.311). The rescue was shared lesion size.
+
+**Read `share` as a damage magnitude, never as evidence of agreement.** Its cross-lesion
+correlation with anything else that scales with lesion size is not a finding.
+
+### Each lens inherits from its own input
+
+![Ceilings by lens](figures/ceilings-by-lens.png)
+
+Every lens was compared against the agreement of the specific input it consumes:
+
+| lens | its input | mean input agreement | predicts fingerprint agreement at |
+|---|---|---|---|
+| focal | parcel-mean maps | +0.498 | r = **+0.72** |
+| temporal | stage-1 timeseries | +0.492 | r = **+0.90** |
+| spatial | functional network maps | +0.433 | r = **+0.97** |
+
+The tighter a lens sits to its input, the tighter the line — the spatial lens reads the
+network map directly under the lesion, so its per-target agreement is very nearly a readout
+of map agreement. None of the three lenses adds or destroys agreement; each transmits what
+it is given.
+
+### NMDA now anti-correlates by three independent routes
+
+| route | r |
+|---|---|
+| parcel-mean tracer map vs mRNA | −0.298 |
+| stage-1 reference timeseries | −0.300 |
+| functional network map | −0.398 |
+
+Three different constructions of "how much these two measurements agree about NMDA" all
+return a negative number. This is a property of the reference data, not of `lacuna`, and it
+is now well enough replicated that no NMDA result from either pipeline should be reported
+without addressing it. `mGluR5` is uninformative on every route (+0.165 / −0.016 / −0.102).
