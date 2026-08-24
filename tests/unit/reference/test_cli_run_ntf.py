@@ -89,8 +89,6 @@ class TestParser:
                 "--lenses",
                 "focal",
                 "structural",
-                "--func-connectome-path",
-                "/tmp/connectome.h5",
                 "--struct-connectome-path",
                 "/tmp/tracto.tck",
                 "--participant-label",
@@ -104,17 +102,16 @@ class TestParser:
         assert args.analysis == "ntf"
         assert str(args.ntatlas_dir) == "/tmp/ntatlas"
         assert args.lenses == ["focal", "structural"]
-        assert str(args.func_connectome_path) == "/tmp/connectome.h5"
         assert str(args.struct_connectome_path) == "/tmp/tracto.tck"
         assert args.participant_label == ["01"]
         assert args.mask_space == "MNI152NLin6Asym"
         assert args.overwrite is True
         assert args.verbose_count == 1
         assert args.structural_score == "mean"  # default
-        assert args.functional_score == "temporal"  # default
-        assert args.spatial_score == "mean"  # default
+        assert args.functional_score == "mean"  # default
+        assert args.focal_score == "mean"  # default
 
-    def test_parses_spatial_score(self):
+    def test_parses_score_flags(self):
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()
@@ -127,12 +124,13 @@ class TestParser:
                 "--ntatlas-dir",
                 "/tmp/ntatlas",
                 "--functional-score",
-                "spatial",
-                "--spatial-score",
                 "share",
+                "--focal-score",
+                "both",
             ]
         )
-        assert args.spatial_score == "share"
+        assert args.functional_score == "share"
+        assert args.focal_score == "both"
         with pytest.raises(SystemExit):
             parser.parse_args(
                 [
@@ -160,10 +158,10 @@ class TestParser:
                 "--ntatlas-dir",
                 "/tmp/ntatlas",
                 "--functional-score",
-                "spatial",
+                "both",
             ]
         )
-        assert args.functional_score == "spatial"
+        assert args.functional_score == "both"
         with pytest.raises(SystemExit):
             parser.parse_args(
                 [
@@ -276,7 +274,6 @@ class TestParser:
             ["run", "ntf", "/tmp/in", "/tmp/out", "--ntatlas-dir", "/tmp/ntatlas"]
         )
         assert args.lenses is None
-        assert args.func_connectome_path is None
         assert args.struct_connectome_path is None
         # Shared run + performance args are present
         assert args.nprocs == -1
@@ -316,7 +313,7 @@ class TestRunConfigWiring:
         # Must NOT be routed through the FNM/SNM connectome-registration path.
         assert "_connectome_path" not in config.analysis_options
 
-    def test_connectome_and_tractogram_pass_through_directly(self, tmp_path):
+    def test_tractogram_passes_through_directly(self, tmp_path):
         from lacuna.cli.main import RunConfig
         from lacuna.cli.parser import build_parser
 
@@ -332,14 +329,14 @@ class TestRunConfigWiring:
                 str(tmp_path),
                 "--ntatlas-dir",
                 str(reference),
-                "--func-connectome-path",
-                str(connectome),
                 "--struct-connectome-path",
                 str(tractogram),
             ]
         )
         config = RunConfig.from_args(args)
-        assert config.analysis_options["connectome_path"] == connectome
+        # The functional lens reads prepared network maps, so run takes no
+        # connectome any more -- only the tractogram reaches the analysis.
+        assert "connectome_path" not in config.analysis_options
         assert config.analysis_options["tractogram_path"] == tractogram
         assert "_connectome_path" not in config.analysis_options
         assert "sets" not in config.analysis_options
@@ -465,7 +462,7 @@ class TestEndToEndExport:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
         )
         assert expected.exists(), sorted(p.name for p in output_dir.rglob("*"))
 
@@ -509,7 +506,7 @@ class TestEndToEndExport:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
         )
         values = pd.read_csv(written, sep="\t")["value"].to_numpy()
         assert values.mean() == pytest.approx(0.0, abs=1e-12)
@@ -678,7 +675,7 @@ class TestFunctionalExtraColumns:
         from lacuna.io.bids import export_parcel_data
 
         result = ParcelData(
-            name="fingerprint_testset_focal",
+            name="fingerprint_testset_focal_mean",
             data={"A": 0.5, "B": -0.2},
             region_labels=["A", "B"],
             aggregation_method="mean",
@@ -737,7 +734,7 @@ class TestExportDispatchAndSanitization:
         from lacuna.io.bids import export_bids_derivatives
 
         parcel_data = ParcelData(
-            name="fingerprint_my_pet_maps_focal",
+            name="fingerprint_my_pet_maps_focal_mean",
             data={"A": 0.5, "B": -0.2},
             metadata={"set": "my_pet_maps", "lens": "focal", "method": "mean"},
         )
@@ -750,7 +747,7 @@ class TestExportDispatchAndSanitization:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
         )
         assert expected.exists(), sorted(p.name for p in (output_dir / "sub-01" / "anat").iterdir())
         # The set name is not a filename entity, so an unsafe one cannot leak

@@ -192,16 +192,14 @@ class RunConfig:
             analysis_options["refset_dir"] = getattr(args, dir_attr)
             if getattr(args, "lenses", None):
                 analysis_options["lenses"] = args.lenses
-            if getattr(args, "func_connectome_path", None) is not None:
-                analysis_options["connectome_path"] = args.func_connectome_path
             if getattr(args, "struct_connectome_path", None) is not None:
                 analysis_options["tractogram_path"] = args.struct_connectome_path
             if getattr(args, "structural_score", None) is not None:
                 analysis_options["structural_score"] = args.structural_score
             if getattr(args, "functional_score", None) is not None:
                 analysis_options["functional_score"] = args.functional_score
-            if getattr(args, "spatial_score", None) is not None:
-                analysis_options["spatial_score"] = args.spatial_score
+            if getattr(args, "focal_score", None) is not None:
+                analysis_options["focal_score"] = args.focal_score
             if getattr(args, "normalize_targets", None) is not None:
                 analysis_options["normalize_targets"] = args.normalize_targets
 

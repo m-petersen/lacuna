@@ -9,9 +9,6 @@ what a zero *means* differs:
   see :func:`lacuna.reference.roi.build_set_from_roi_table`), so averaging it in
   would drag the score toward the set's mean with data that does not exist.
   When no in-mask voxel survives, the score is NaN, not 0.0.
-- :func:`score_functional_temporal` has no notion of a per-voxel zero at all:
-  it consumes prepared per-target *timeseries*, not maps.
-
 :func:`score_focal` also accepts an optional ``parcel_mask`` for regional
 scoring.
 """
@@ -75,53 +72,3 @@ def score_focal(
         else:
             raise ValueError(f"Unknown aggregation: {aggregation}")
     return scores
-
-
-def score_functional_temporal(
-    reference_timeseries: dict[str, np.ndarray],
-    lesion_timeseries: np.ndarray,
-) -> dict[str, float]:
-    """Correlate the lesion timeseries with each target's timeseries, separately.
-
-    **Univariate**: each target is scored on its own, with no other target in
-    the computation. A target's value is therefore a property of that target
-    alone -- adding or removing targets from the set cannot change it.
-
-    This is the second half of the univariate pipeline recommended by Lawn,
-    Nakuci, Williams, Turkheimer & Mehta (2026, bioRxiv
-    10.64898/2026.06.10.731385): the original REACT authors measured the cost
-    of fitting spatially overlapping PET maps jointly and found that
-    multivariate partialling degraded reliability and, in an LSD dataset,
-    attenuated a known pharmacological effect below detection. Their
-    univariate alternative models each target independently at *both* stages,
-    as lacuna now does.
-
-    What that buys and what it costs: a joint fit reports the variance unique
-    to a target after partialling out its competitors -- a lower bound that is
-    informative only when it can be estimated stably. This univariate form
-    reports all variance co-distributed with the target, including variance it
-    shares with overlapping systems -- an upper bound. Consequently
-    **selectivity cannot be read off a single target**; it has to emerge from
-    the pattern across targets at the group level.
-
-    Pearson correlation rather than a standardized regression coefficient: for
-    a single predictor the two are identical, and the correlation states the
-    intent without an intercept term or a separate standardization step.
-
-    Returns ``{target: r}``; all zeros if the lesion timeseries has no variance.
-    """
-    targets = list(reference_timeseries)
-    y = np.asarray(lesion_timeseries, dtype=float)
-    y_sd = y.std()
-    if y_sd < 1e-12:
-        return dict.fromkeys(targets, 0.0)
-    yz = (y - y.mean()) / y_sd
-
-    out: dict[str, float] = {}
-    for t in targets:
-        x = np.asarray(reference_timeseries[t], dtype=float)
-        sd = x.std()
-        # A target whose stage-1 timeseries is flat for this connectome
-        # subject carries no temporal information; 0 is the neutral answer.
-        out[t] = 0.0 if sd < 1e-12 else float(np.dot((x - x.mean()) / sd, yz) / len(yz))
-    return out

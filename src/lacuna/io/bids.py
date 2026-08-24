@@ -972,15 +972,16 @@ def export_bids_derivatives(
                         # noise. It stays in the JSON sidecar's metadata.
                         ntf_metadata = value.metadata or {}
                         lens = ntf_metadata.get("lens")
-                        # The functional lens records its method (e.g.
-                        # "temporal") and the structural lens its aggregate
-                        # ("mean"/"share") in a desc entity, so alternative
-                        # methods and the two structural aggregates coexist
-                        # without breaking naming or discovery; focal carries
-                        # no desc.
+                        # Every lens now reports one of two aggregates
+                        # ("mean"/"share"), recorded in a desc entity so both
+                        # can coexist in one output directory. Focal is
+                        # included: with --focal-score both it emits two
+                        # results, and without a desc they would collide on
+                        # one filename and silently overwrite each other.
                         desc = (
                             to_bids_label(str(ntf_metadata["method"]))
-                            if lens in ("functional", "structural") and ntf_metadata.get("method")
+                            if lens in ("focal", "functional", "structural")
+                            and ntf_metadata.get("method")
                             else None
                         )
                         try:

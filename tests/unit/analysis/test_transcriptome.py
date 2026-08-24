@@ -120,7 +120,7 @@ class TestMethodEntity:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-tf_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_fingerprint.tsv"
         )
         assert expected.exists(), sorted(p.name for p in output_dir.rglob("*"))
         assert "method-ntf" not in expected.name

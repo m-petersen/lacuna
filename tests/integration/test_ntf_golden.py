@@ -35,9 +35,10 @@ def _write_requested() -> bool:
 def _collect(pipeline) -> dict[str, dict[str, dict[str, float]]]:
     """``{'<sub>|<lens part of the filename>': {element: {column: value}}}``.
 
-    EVERY numeric column is pinned, not just ``value``. The functional lens
-    also writes ``t`` and ``sd``, and ``sd`` is computed independently of the
-    mean, so a refactor could move it while leaving ``value`` untouched --
+    EVERY numeric column is pinned, not just ``value``: each lens also writes
+    the aggregate it did not promote (``mean``/``share``), and the functional
+    lens writes ``share_left``/``share_right``. Those are computed on their own
+    paths, so a refactor could move one while leaving ``value`` untouched --
     which is exactly the drift this guard exists to catch.
     """
     output_dir = pipeline["output_dir"]

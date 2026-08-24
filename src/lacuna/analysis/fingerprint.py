@@ -10,12 +10,10 @@ through up to three lenses:
   intersect the lesion; a streamline's weight is the product of its two raw
   endpoint values, z-scored across the tractogram (Koch-style, see
   :meth:`~lacuna.reference.products.StructuralProduct.combined_values`);
-- **functional** -- per connectome subject, the lesion seed timecourse
-  (shared FNM extraction) is correlated with each target's prepared stage-1
-  reference timeseries, one target at a time
-  (:func:`lacuna.reference.scoring.score_functional_temporal`); the
-  per-subject correlations are Fisher-z transformed and aggregated across
-  subjects into value/t/sd per target (see ``_group_stats``).
+- **functional** -- the prepared per-target functional network map is read
+  under the lesion. Those maps average each voxel's correlation with the
+  target's stage-1 reference timeseries across the connectome cohort at
+  PREPARE time, so no connectome is touched at run time.
 
 Each set x lens yields one :class:`~lacuna.core.data_types.ParcelData` named
 ``fingerprint_<set>_<lens>`` with ``{target: value}`` data.
@@ -60,7 +58,6 @@ from lacuna.core.data_types import ParcelData
 from lacuna.reference.errors import ReferenceSetError
 from lacuna.reference.pipelines import get_pipeline
 from lacuna.reference.products import (
-    FunctionalProduct,
     StructuralProduct,
     load_functional_product,
     load_structural_product,
@@ -132,17 +129,22 @@ class Fingerprint(BaseAnalysis):
         Lenses to compute (``"focal"``, ``"structural"``, ``"functional"``).
         None (default) auto-selects per set: focal always; structural when a
         structural product exists and *tractogram_path* is given; functional
-        when a functional product exists and *connectome_path* is given.
-        Explicitly requested lenses hard-fail with an actionable error when
-        their product or input is missing.
-    connectome_path : str or Path or None
-        HDF5 connectome (file or batch directory) for the functional lens.
-        Must be the same connectome the functional product was prepared
-        from (validated via subject keys at run time).
+        when the per-target network maps exist. Explicitly requested lenses
+        hard-fail with an actionable error when their product is missing.
     tractogram_path : str or Path or None
         Tractogram (``.tck``) for the structural lens. Must be the same
         tractogram the structural product was built from (validated via
         streamline count).
+    focal_score : {"mean", "share", "both"}, default "mean"
+        Which focal aggregates to emit. ``mean`` (the default) is the mean of
+        the in-lesion PATTERN values (size-independent: the fingerprint
+        shape); ``share`` is the fraction of the target's total DENSITY
+        inside the lesion (size-coupled). Share is taken on the density
+        because a sum needs a non-negative quantity with a real total -- on
+        tracer maps it is literally the fraction of that target's binding the
+        lesion covers, and it therefore needs a set whose densities are
+        recoverable. ``both`` emits one result per aggregate, exported as
+        ``desc-mean`` / ``desc-share``.
     structural_score : {"mean", "share", "both"}, default "mean"
         Which structural aggregates to emit as results. ``mean`` (the
         default) is the per-streamline mean weight over the interrupted
@@ -154,25 +156,18 @@ class Fingerprint(BaseAnalysis):
         (``..._structural_mean`` / ``..._structural_share``, exported as
         ``desc-mean`` / ``desc-share`` fingerprint files). Each file always
         carries both aggregates as ``mean``/``share`` TSV columns.
-    functional_score : {"temporal", "spatial", "both"}, default "temporal"
-        How the functional lens scores the lesion. ``temporal`` (the
-        default) correlates the lesion's seed timecourse with each
-        target's stage-1 reference timeseries per connectome subject
-        (needs *connectome_path*). ``spatial`` reads the prepared
-        per-target functional network maps under the lesion -- no
-        connectome needed at run time. ``both`` emits one fingerprint per
-        method (``desc-temporal`` plus the spatial file(s)).
-    spatial_score : {"mean", "share", "both"}, default "mean"
-        Aggregate the spatial functional method reports as ``value``.
-        ``mean`` (the default) is the mean of the in-lesion network-map
-        values (size-independent: the fingerprint shape); ``share`` is
-        the fraction of the target's whole-map positive mass that falls
-        inside the lesion (size-coupled: a network-damage magnitude, not
-        a fingerprint shape). ``both``
-        emits one result per aggregate (exported as ``desc-spatialmean``
-        / ``desc-spatialshare``). Each file always carries both
-        aggregates as ``mean``/``share`` TSV columns. Only meaningful
-        together with ``functional_score`` ``spatial``/``both``.
+    functional_score : {"mean", "share", "both"}, default "mean"
+        Which functional aggregates to emit. The lens reads the prepared
+        per-target network maps under the lesion, so **no connectome is
+        needed at run time**. ``mean`` (the default) is the in-lesion mean
+        of the network map (size-independent: the fingerprint shape);
+        ``share`` is the fraction of the target's whole-map positive mass
+        inside the lesion (size-coupled). Read that denominator for what it
+        is: the target's positive-coupling footprint under the connectome
+        used at PREPARE time, not a receptor pool. ``both`` emits one result
+        per aggregate, exported as ``desc-mean`` / ``desc-share``; every file
+        carries both aggregates plus ``share_left``/``share_right`` as TSV
+        columns.
     normalize_targets : {"none", "demean", "zscore"}, default "none"
         Normalize each subject's fingerprint ACROSS its targets before it is
         written. ``demean`` subtracts that subject's mean over targets;
@@ -250,19 +245,23 @@ class Fingerprint(BaseAnalysis):
     #: Structural aggregates the lens can report as its primary ``value``.
     STRUCTURAL_SCORES = ("mean", "share", "both")
 
-    #: How the functional lens scores a lesion. ``temporal`` (default) is
-    #: the seed-timeseries pipeline (needs the connectome at run time);
-    #: ``spatial`` reads the prepared per-target functional NETWORK MAPS
-    #: under the lesion (mean of in-lesion voxels; no connectome needed);
-    #: ``both`` emits one result per method.
-    FUNCTIONAL_SCORES = ("temporal", "spatial", "both")
+    #: Aggregates the functional lens can report as ``value``. The lens reads
+    #: the prepared per-target functional NETWORK MAPS under the lesion, so no
+    #: connectome is needed at run time. ``mean`` is the in-lesion mean
+    #: (size-independent); ``share`` the fraction of the target's whole-map
+    #: positive mass the lesion covers (size-coupled).
+    FUNCTIONAL_SCORES = ("mean", "share", "both")
+
+    #: Aggregates the focal lens can report as ``value``: the in-lesion mean
+    #: of the target's PATTERN ("mean", size-independent) or the fraction of
+    #: the target's total DENSITY the lesion covers ("share", size-coupled).
+    FOCAL_SCORES = ("mean", "share", "both")
 
     #: Aggregates the spatial functional method can report as ``value``:
     #: the in-lesion mean of the network map ("mean", size-independent) or
     #: the fraction of the target's whole-map positive mass that the lesion
     #: covers ("share", size-coupled) -- the spatial counterpart of the
     #: structural lens's aggregate of the same name.
-    SPATIAL_SCORES = ("mean", "share", "both")
 
     #: Per-subject normalization of a fingerprint ACROSS its targets, applied
     #: to every lens after scoring. "demean" subtracts the subject's mean over
@@ -279,11 +278,10 @@ class Fingerprint(BaseAnalysis):
         self,
         refset_dir: str | Path,
         lenses: list[str] | None = None,
-        connectome_path: str | Path | None = None,
         tractogram_path: str | Path | None = None,
         structural_score: str = "mean",
-        functional_score: str = "temporal",
-        spatial_score: str = "mean",
+        functional_score: str = "mean",
+        focal_score: str = "mean",
         normalize_targets: str = "none",
         verbose: bool = False,
         keep_intermediate: bool = False,
@@ -295,21 +293,26 @@ class Fingerprint(BaseAnalysis):
                 f"got {structural_score!r}."
             )
         self.structural_score = structural_score
+        if focal_score not in self.FOCAL_SCORES:
+            raise ValueError(
+                f"focal_score must be one of {self.FOCAL_SCORES}, got {focal_score!r}."
+            )
+        self.focal_score = focal_score
         if functional_score not in self.FUNCTIONAL_SCORES:
             raise ValueError(
                 f"functional_score must be one of {self.FUNCTIONAL_SCORES}, "
                 f"got {functional_score!r}."
             )
         self.functional_score = functional_score
-        if spatial_score not in self.SPATIAL_SCORES:
-            raise ValueError(
-                f"spatial_score must be one of {self.SPATIAL_SCORES}, " f"got {spatial_score!r}."
-            )
-        self.spatial_score = spatial_score
         #: (set, target) -> total positive mass of that network map, the
         #: ``share`` denominator. Constant across subjects; see
         #: :meth:`_spatial_positive_mass`.
         self._spatial_mass_cache: dict[tuple[str, str, str], float] = {}
+        #: (set, target) -> (network map array, affine); see
+        #: :meth:`_networkmap_array`.
+        self._networkmap_cache: dict[
+            tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray]
+        ] = {}
         #: (affine, shape) -> (left, right) voxel masks; see
         #: :meth:`_hemisphere_masks`.
         self._hemi_cache: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
@@ -330,16 +333,12 @@ class Fingerprint(BaseAnalysis):
                 f"bundled {pipeline.domain} set first: "
                 f"'{pipeline.fetch_command} --output-dir {self.refset_dir}'."
             )
-        self.connectome_path = Path(connectome_path) if connectome_path is not None else None
-        if self.connectome_path is not None and not self.connectome_path.exists():
-            raise ReferenceSetError(f"--connectome-path does not exist: {self.connectome_path}")
         self.tractogram_path = Path(tractogram_path) if tractogram_path is not None else None
         if self.tractogram_path is not None and not self.tractogram_path.exists():
             raise ReferenceSetError(f"--tractogram-path does not exist: {self.tractogram_path}")
         self._requested_lenses = list(lenses) if lenses is not None else None
 
         self._refsets: dict[str, ReferenceMapSet] = self._load_sets()
-        self._functional_products: dict[str, FunctionalProduct] = {}
         self._structural_products: dict[str, StructuralProduct] = {}
         self._lenses_by_set: dict[str, list[str]] = self._resolve_lenses()
 
@@ -388,12 +387,6 @@ class Fingerprint(BaseAnalysis):
         refset = load_set(self.refset_dir)
         return {refset.name: refset}
 
-    def _try_load_functional(self, set_name: str) -> FunctionalProduct | None:
-        try:
-            return load_functional_product(self.refset_dir)
-        except ReferenceSetError:
-            return None
-
     def _try_load_structural(self, set_name: str) -> StructuralProduct | None:
         try:
             return load_structural_product(self.refset_dir)
@@ -415,17 +408,6 @@ class Fingerprint(BaseAnalysis):
                     "Pass the tractogram the structural product was built from "
                     "(CLI: --struct-connectome-path)."
                 )
-            if (
-                "functional" in requested
-                and self._wants_functional_temporal
-                and self.connectome_path is None
-            ):
-                raise ReferenceSetError(
-                    "Functional lens requested but no connectome_path was provided. "
-                    "Pass the connectome the functional product was built from "
-                    "(CLI: --func-connectome-path), or use --functional-score "
-                    "spatial to read the prepared functional network maps instead."
-                )
 
         lenses_by_set: dict[str, list[str]] = {}
         for name in self._refsets:
@@ -444,17 +426,7 @@ class Fingerprint(BaseAnalysis):
                             )
                         self._structural_products[name] = prod
                     elif lens == "functional":
-                        if self._wants_functional_temporal:
-                            prod = self._try_load_functional(name)
-                            if prod is None:
-                                raise ReferenceSetError(
-                                    f"Functional lens requested but no functional product "
-                                    f"exists for set '{name}'. Build it with: "
-                                    f"{self._prepare_hint(name, '--func-connectome-path <connectome>')}"
-                                )
-                            self._functional_products[name] = prod
-                        if self._wants_functional_spatial:
-                            self._check_networkmaps(name)
+                        self._check_networkmaps(name)
                     selected.append(lens)
             else:
                 selected = ["focal"]
@@ -463,11 +435,10 @@ class Fingerprint(BaseAnalysis):
                     if prod is not None:
                         self._structural_products[name] = prod
                         selected.append("structural")
-                if self.connectome_path is not None:
-                    fprod = self._try_load_functional(name)
-                    if fprod is not None:
-                        self._functional_products[name] = fprod
-                        selected.append("functional")
+                if all(
+                    self._networkmap_path(t).exists() for t in self._refsets[name].targets
+                ):
+                    selected.append("functional")
             lenses_by_set[name] = selected
         return lenses_by_set
 
@@ -483,14 +454,6 @@ class Fingerprint(BaseAnalysis):
     @property
     def _needs_structural(self) -> bool:
         return any("structural" in lenses for lenses in self._lenses_by_set.values())
-
-    @property
-    def _wants_functional_temporal(self) -> bool:
-        return self.functional_score in ("temporal", "both")
-
-    @property
-    def _wants_functional_spatial(self) -> bool:
-        return self.functional_score in ("spatial", "both")
 
     def _networkmap_path(self, target: str) -> Path:
         return self.refset_dir / f"target-{target}_lens-functional_networkmap.nii.gz"
@@ -586,27 +549,12 @@ class Fingerprint(BaseAnalysis):
     def _functional_sets(self) -> list[str]:
         return [name for name, lenses in self._lenses_by_set.items() if "functional" in lenses]
 
-    @property
-    def _functional_temporal_sets(self) -> list[str]:
-        """Sets whose functional lens needs the seed-timeseries pass (and
-        hence the connectome) this run."""
-        return self._functional_sets if self._wants_functional_temporal else []
-
     def _run_analysis(self, mask_data: SubjectData) -> dict[str, ParcelData]:
         intersecting_ids: np.ndarray | None = None
         if self._needs_structural:
             intersecting_ids = self._intersecting_streamline_ids(mask_data.mask_img)
 
-        functional_stats: dict[str, dict[str, dict[str, float]]] = {}
-        functional_sets = self._functional_temporal_sets
-        if functional_sets:
-            functional_stats = self._compute_functional_stats(
-                [mask_data.mask_img],
-                functional_sets,
-                [str(mask_data.metadata.get("subject_id", "sub-unknown"))],
-            )[0]
-
-        return self._assemble_results(mask_data, intersecting_ids, functional_stats)
+        return self._assemble_results(mask_data, intersecting_ids)
 
     def run_batch(self, mask_data_list: list[SubjectData]) -> list[SubjectData]:
         """Score a whole cohort, reading each shared input exactly once.
@@ -683,18 +631,6 @@ class Fingerprint(BaseAnalysis):
                 )
             ]
 
-        functional_sets = self._functional_temporal_sets
-        if functional_sets:
-            functional_stats = self._compute_functional_stats(
-                [prepared.mask_img for prepared in prepared_list],
-                functional_sets,
-                [
-                    str(prepared.metadata.get("subject_id", "sub-unknown"))
-                    for prepared in prepared_list
-                ],
-            )
-        else:
-            functional_stats = [{} for _ in prepared_list]
 
         results: list[SubjectData] = []
         assembly_iter = progress_bar(
@@ -705,7 +641,7 @@ class Fingerprint(BaseAnalysis):
         )
         for i, prepared in assembly_iter:
             results_dict = self._assemble_results(
-                prepared, intersecting_ids[i], functional_stats[i]
+                prepared, intersecting_ids[i]
             )
             results.append(
                 self._finalize_results(
@@ -722,7 +658,6 @@ class Fingerprint(BaseAnalysis):
         self,
         mask_data: SubjectData,
         intersecting_ids: np.ndarray | None,
-        functional_stats: dict[str, dict[str, dict[str, float]]],
     ) -> dict[str, ParcelData]:
         """Build one subject's ``{name: ParcelData}`` from precomputed lens inputs."""
         results: dict[str, ParcelData] = {}
@@ -730,15 +665,11 @@ class Fingerprint(BaseAnalysis):
             refset = self._refsets[name]
             for lens in lenses:
                 if lens == "focal":
-                    lens_results = [self._focal_result(refset, mask_data)]
+                    lens_results = self._focal_results(refset, mask_data)
                 elif lens == "structural":
                     lens_results = self._structural_results(name, intersecting_ids, mask_data)
                 else:
-                    lens_results = []
-                    if self._wants_functional_temporal:
-                        lens_results.append(self._functional_result(name, functional_stats[name], mask_data))
-                    if self._wants_functional_spatial:
-                        lens_results.extend(self._functional_spatial_results(name, mask_data))
+                    lens_results = self._functional_results(name, mask_data)
                 for result in lens_results:
                     results[result.name] = self._normalized(result)
         return results
@@ -789,7 +720,19 @@ class Fingerprint(BaseAnalysis):
     # Focal lens
     # ------------------------------------------------------------------
 
-    def _focal_result(self, refset: ReferenceMapSet, mask_data: SubjectData) -> ParcelData:
+    def _focal_density_mass(self, refset: ReferenceMapSet, target: str) -> float:
+        """Total density of a target over the whole grid -- the focal ``share``
+        denominator. Cached per (set, target): constant across subjects."""
+        key = (refset.name, target, "focal")
+        cached = self._spatial_mass_cache.get(key)
+        if cached is None:
+            density = refset.density_array(target)
+            finite = density[np.isfinite(density)]
+            cached = float(finite.sum()) if finite.size else 0.0
+            self._spatial_mass_cache[key] = cached
+        return cached
+
+    def _focal_results(self, refset: ReferenceMapSet, mask_data: SubjectData) -> list[ParcelData]:
         """Score in-lesion reference values, loudly when the lesion misses the set.
 
         A lesion with no overlap at all with the set's support (e.g. a
@@ -807,6 +750,33 @@ class Fingerprint(BaseAnalysis):
         scores = score_focal(refset, lesion, aggregation="mean")
         n_voxels = self._focal_support_voxels(refset, lesion)
 
+        # ``share`` is computed on the DENSITY, not the pattern. Densities are
+        # the non-negative representation (the one the structural lens
+        # multiplies), so a sum over them is a real quantity with a real total
+        # to divide by. The pattern is z-scored, where "total mass" would mean
+        # total above-average-ness -- no physical referent. On tracer maps this
+        # makes focal share exactly "what fraction of this target's binding
+        # lies inside the lesion", the claim the functional share cannot carry.
+        #
+        # Computed only when asked for: a set normalized without recorded
+        # parameters has no recoverable density, and building share eagerly
+        # would break the focal lens for it even under --focal-score mean.
+        share: dict[str, float] = {}
+        if self.focal_score in ("share", "both"):
+            try:
+                for target in refset.targets:
+                    density = refset.density_array(target)
+                    total = self._focal_density_mass(refset, target)
+                    vals = density[lesion]
+                    vals = vals[np.isfinite(vals)]
+                    share[target] = float(vals.sum() / total) if total > 0 else float("nan")
+            except ReferenceSetError as exc:
+                raise ReferenceSetError(
+                    f"focal_score={self.focal_score!r} needs each target's density, "
+                    f"which set '{refset.name}' cannot provide: {exc} "
+                    "Use --focal-score mean, which reads only the pattern."
+                ) from exc
+
         if n_voxels == 0:
             subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
             logger.warning(
@@ -822,19 +792,31 @@ class Fingerprint(BaseAnalysis):
                 len(refset.targets),
             )
 
-        return ParcelData(
-            name=f"fingerprint_{refset.name}_focal",
-            data=scores,
-            region_labels=list(refset.targets),
-            aggregation_method="mean",
-            metadata={
-                "set": refset.name,
-                "lens": "focal",
-                "method": "mean",
-                "n_voxels": n_voxels,
-                "refset_dir": str(self.refset_dir),
-            },
-        )
+        aggregates = {"mean": scores, "share": share}
+        selected = ("mean", "share") if self.focal_score == "both" else (self.focal_score,)
+        results = []
+        for aggregate in selected:
+            values = aggregates[aggregate]
+            results.append(
+                ParcelData(
+                    name=f"fingerprint_{refset.name}_focal_{aggregate}",
+                    data=dict(values),
+                    region_labels=list(refset.targets),
+                    aggregation_method=aggregate,
+                    metadata={
+                        "set": refset.name,
+                        "lens": "focal",
+                        "method": aggregate,
+                        "value": dict(values),
+                        "mean": dict(scores),
+                        **({"share": dict(share)} if share else {}),
+                        "focal_score": self.focal_score,
+                        "n_voxels": n_voxels,
+                        "refset_dir": str(self.refset_dir),
+                    },
+                )
+            )
+        return results
 
     @staticmethod
     def _focal_support_voxels(refset: ReferenceMapSet, lesion: np.ndarray) -> int:
@@ -1140,318 +1122,6 @@ class Fingerprint(BaseAnalysis):
     # Functional lens
     # ------------------------------------------------------------------
 
-    def _lesion_voxel_indices(self, mask_img: nib.Nifti1Image, mask_info: dict) -> np.ndarray:
-        """Indices of lesion voxels within the connectome's masked voxel axis.
-
-        Same lookup-array approach as FNM's ``_get_mask_voxel_indices``:
-        resample the lesion onto the connectome grid (unless already on it),
-        then map lesion coordinates to flat connectome-voxel indices.
-        """
-        import nibabel as nib_mod
-
-        mask_shape = mask_info["mask_shape"]
-        mask_indices = mask_info["mask_indices"]
-        mask_affine = mask_info["mask_affine"]
-
-        grids_match = mask_img.shape == tuple(mask_shape) and np.allclose(
-            mask_img.affine, mask_affine, atol=1e-4
-        )
-        if grids_match:
-            lesion = np.asarray(mask_img.dataobj).astype(bool)
-        else:
-            from nilearn.image import resample_to_img
-
-            template_img = nib_mod.Nifti1Image(np.zeros(mask_shape), mask_affine)
-            resampled = resample_to_img(
-                mask_img,
-                template_img,
-                interpolation="nearest",
-                force_resample=True,
-                copy_header=True,
-            )
-            lesion = resampled.get_fdata().astype(bool)
-
-        lookup = np.full(tuple(mask_shape), -1, dtype=np.int64)
-        lookup[mask_indices] = np.arange(len(mask_indices[0]), dtype=np.int64)
-        flat = lookup[np.where(lesion)]
-        return flat[flat >= 0]
-
-    def _compute_functional_stats(
-        self,
-        mask_imgs: list[nib.Nifti1Image],
-        set_names: list[str],
-        subject_ids: list[str] | None = None,
-    ) -> list[dict[str, dict[str, dict[str, float]]]]:
-        """ONE pass over the connectome for ALL lesions; per set: value/t/sd.
-
-        Loop order is ``for connectome batch file: for connectome subject:
-        for lesion:`` -- deliberately, and this is the whole point of the
-        method taking a list. The per-lesion work (a seed mean over the
-        lesion's voxel columns plus one small least-squares fit) is trivial
-        next to reading a connectome batch file, so the read is hoisted to
-        the outermost loop: an N-lesion cohort streams the connectome once,
-        not N times. The seed timecourses for all lesions are extracted from
-        a batch's timeseries before it is dropped, and each connectome
-        subject's stage-1 reference timeseries -- already precomputed in the
-        prepare product -- is regressed against every lesion's seed in turn
-        (product row matched by POSITION, with the subject-key equality check
-        applied once per position).
-
-        Returns one ``{set: stats}`` mapping per lesion, in input order.
-        """
-        from lacuna.analysis.functional_network_mapping import (
-            extract_lesion_timeseries_batch,
-        )
-        from lacuna.assets.connectomes.functional_io import (
-            list_connectome_batch_files,
-            read_mask_info,
-        )
-        from lacuna.reference.scoring import score_functional_temporal
-
-        products = {name: self._functional_products[name] for name in set_names}
-        n_lesions = len(mask_imgs)
-
-        batch_files = list_connectome_batch_files(self.connectome_path)
-        mask_info = read_mask_info(batch_files[0])
-        lesion_indices = [self._lesion_voxel_indices(img, mask_info) for img in mask_imgs]
-        # A lesion with no connectome overlap is UNMEASURABLE here, so it
-        # scores NaN for every target -- the convention the focal and
-        # structural lenses already use, and for the same reason: these are
-        # correlations, so 0.0 is a perfectly ordinary value ("no coupling
-        # anywhere") and would read as a real measurement. Distinct from
-        # score_functional_temporal's zero-variance rule, which concerns a
-        # lesion that IS in the connectome but whose seed is flat for one
-        # subject -- there 0 keeps one bad subject from poisoning the mean.
-        overlapping = [i for i, idx in enumerate(lesion_indices) if len(idx) > 0]
-        missing = [i for i in range(n_lesions) if i not in set(overlapping)]
-        for i in missing:
-            who = (
-                subject_ids[i]
-                if subject_ids is not None and i < len(subject_ids)
-                else f"lesion #{i}"
-            )
-            logger.warning(
-                "Fingerprint functional lens: lesion for '%s' has zero overlap with "
-                "the connectome mask at %s. All target scores are NaN. Check that "
-                "the lesion and the connectome cover the same territory and are in "
-                "the same space.",
-                who,
-                self.connectome_path,
-            )
-
-        # values_by_set[set][lesion] -> one value vector per connectome subject.
-        values_by_set: dict[str, list[list[np.ndarray]]] = {
-            name: [[] for _ in range(n_lesions)] for name in set_names
-        }
-
-        if not overlapping:
-            # No lesion overlaps the connectome: skip reading its timeseries
-            # entirely. The connectome<->product identity is still validated
-            # (cheaply, via the shape-only subject-key iteration) so a wrong
-            # connectome fails loudly here too instead of returning silent
-            # zeros.
-            from lacuna.reference.products import iter_connectome_subject_keys
-
-            position = 0
-            for key in iter_connectome_subject_keys(self.connectome_path):
-                for name, prod in products.items():
-                    self._check_subject_key(name, position, key, prod)
-                position += 1
-            self._check_subject_count(products, position)
-
-            for name, prod in products.items():
-                for i in range(n_lesions):
-                    values_by_set[name][i] = [
-                        np.full(len(prod.targets), np.nan) for _ in range(len(prod.subject_keys))
-                    ]
-        else:
-            from lacuna.reference.products import iter_batch_subject_timeseries
-
-            position = 0
-            batch_iter = progress_bar(
-                batch_files,
-                desc=f"ntf: connectome batches ({n_lesions} lesion(s))",
-                unit="batch",
-                total=len(batch_files),
-            )
-            for batch_file in batch_iter:
-                # Stream one connectome subject at a time: a whole gsp1000
-                # batch is ~5.5 GB in RAM (an observed OOM kill on real
-                # cohorts), while a per-subject slice is ~110 MB and reads
-                # just as fast (the files are chunked one subject per HDF5
-                # chunk). Each lesion's seed timecourse is a mean over its
-                # voxel columns of that slice.
-                subject_index = 0
-                for _n_in_batch, subject_ts in iter_batch_subject_timeseries(batch_file):
-                    n_timepoints = int(subject_ts.shape[0])
-                    key = subject_key(batch_file, subject_index)
-                    seeds = {
-                        i: extract_lesion_timeseries_batch(
-                            subject_ts[None, :, :], lesion_indices[i]
-                        )[0]
-                        for i in overlapping
-                    }
-                    for name, prod in products.items():
-                        self._check_subject_key(name, position, key, prod)
-                        if prod.timeseries.shape[1] != n_timepoints:
-                            raise ReferenceSetError(
-                                f"Timepoint mismatch for set '{name}': the connectome has "
-                                f"{n_timepoints} timepoints but the functional product "
-                                f"was built with {prod.timeseries.shape[1]}."
-                            )
-                        reference_ts = {
-                            target: prod.timeseries[position, :, j]
-                            for j, target in enumerate(prod.targets)
-                        }
-                        for i in range(n_lesions):
-                            if i not in seeds:
-                                values_by_set[name][i].append(
-                                    np.full(len(prod.targets), np.nan)
-                                )
-                                continue
-                            scored = score_functional_temporal(reference_ts, seeds[i])
-                            values_by_set[name][i].append(
-                                np.array([scored[t] for t in prod.targets], dtype=np.float64)
-                            )
-                    position += 1
-                    subject_index += 1
-
-            self._check_subject_count(products, position)
-
-        stats: list[dict[str, dict[str, dict[str, float]]]] = []
-        for i in range(n_lesions):
-            per_set: dict[str, dict[str, dict[str, float]]] = {}
-            for name, prod in products.items():
-                stacked = np.vstack(values_by_set[name][i])  # (n_subjects, k)
-                per_set[name] = self._group_stats(prod.targets, stacked)
-            stats.append(per_set)
-        return stats
-
-    def _check_subject_key(
-        self, name: str, position: int, key: str, prod: FunctionalProduct
-    ) -> None:
-        """Hard-fail when the connectome's subject key differs from the product's."""
-        n_stored = len(prod.subject_keys)
-        if position < n_stored and prod.subject_keys[position] == key:
-            return
-        stored = (
-            prod.subject_keys[position]
-            if position < n_stored
-            else "<none: product has fewer subjects>"
-        )
-        raise ReferenceSetError(
-            f"Connectome subject key mismatch for set '{name}' at "
-            f"position {position}: connectome yields '{key}' but the "
-            f"functional product stores '{stored}'. The connectome at "
-            f"{self.connectome_path} differs from the one used at "
-            "prepare time; rerun with that connectome, or rebuild "
-            f"the product with: "
-            f"{self._prepare_hint(name, f'--connectome-path {self.connectome_path}')}"
-        )
-
-    def _check_subject_count(
-        self, products: dict[str, FunctionalProduct], n_connectome: int
-    ) -> None:
-        """Hard-fail when the connectome yields fewer subjects than a product stores."""
-        for name, prod in products.items():
-            if n_connectome != len(prod.subject_keys):
-                raise ReferenceSetError(
-                    f"Connectome at {self.connectome_path} yields {n_connectome} subjects "
-                    f"but the functional product for set '{name}' stores "
-                    f"{len(prod.subject_keys)}. The connectome differs from the one used "
-                    "at prepare time."
-                )
-
-    @staticmethod
-    def _group_stats(targets: list[str], values: np.ndarray) -> dict[str, dict[str, float]]:
-        """Aggregate per-connectome-subject correlations into the fingerprint.
-
-        *values* holds one Pearson correlation per (connectome subject,
-        target), Fisher-z transformed (``arctanh``) before averaging.
-
-        The reason is variance stabilization, not bias: at ~120 timepoints
-        the bias of a raw mean of correlations is negligible (<0.003, and
-        not consistently signed). What is NOT negligible is that the spread
-        of r depends strongly on its own magnitude -- measured across 1000
-        simulated subjects at T=120, sd(r) falls from 0.096 at rho=0 to
-        0.004 at rho=0.98, a 26x collapse driven purely by the bound at
-        +/-1. Fisher z removes that dependence (var(z) ~ 1/(T-3),
-        independent of rho).
-
-        This matters because ``t`` and ``sd`` are reported. Since
-        ``t = mean / (sd / sqrt(n))``, averaging raw correlations would give
-        a strongly-coupled target an artificially small sd and so an
-        inflated t, and a weakly-coupled one the reverse -- distorting the
-        t column across targets, which is exactly the comparison a
-        fingerprint is read for.
-
-        Reported per target:
-
-        ``value``
-            Mean Fisher z across connectome subjects -- the fingerprint.
-        ``t``
-            ``mean / (sd / sqrt(n))`` with sample sd (ddof=1). This measures
-            how *consistent* the coupling is across the normative connectome,
-            NOT whether it is significant for the lesion: the connectome
-            subjects are the reference sample, not a sample of patients, so
-            with n in the hundreds almost any non-zero mean yields a large t.
-            Read it as a stability indicator alongside ``value``.
-        ``sd``
-            Spread of the per-subject Fisher z. Redundant with ``t`` and
-            ``value`` by construction (``sd = value * sqrt(n) / t``), kept
-            because it is the directly interpretable quantity.
-
-        No p-value is reported: there is no null hypothesis about the lesion
-        that a test across normative connectome subjects would address.
-        """
-        n = values.shape[0]
-        # Guard the arctanh asymptote: a subject-level |r| of exactly 1 is a
-        # degenerate fit, not infinite evidence.
-        z_per_subject = np.arctanh(np.clip(values, -1.0 + 1e-12, 1.0 - 1e-12))
-
-        mean = z_per_subject.mean(axis=0)
-        sd = z_per_subject.std(axis=0, ddof=1) if n > 1 else np.zeros_like(mean)
-
-        with np.errstate(divide="ignore", invalid="ignore"):
-            se = sd / np.sqrt(n)
-            t = np.where(se > 0, mean / np.where(se > 0, se, 1.0), 0.0)
-        t = np.nan_to_num(t, nan=0.0, posinf=0.0, neginf=0.0)
-
-        return {
-            "value": {tg: float(v) for tg, v in zip(targets, mean, strict=True)},
-            "t": {tg: float(v) for tg, v in zip(targets, t, strict=True)},
-            "sd": {tg: float(v) for tg, v in zip(targets, sd, strict=True)},
-            "n_subjects": int(n),
-        }
-
-    def _functional_result(
-        self,
-        set_name: str,
-        stats: dict[str, dict[str, float]],
-        mask_data: SubjectData,
-    ) -> ParcelData:
-        prod = self._functional_products[set_name]
-        overlap = self._overlap_score(set_name, mask_data)
-        metadata = {
-            "set": set_name,
-            "lens": "functional",
-            "method": "temporal",
-            "overlap": overlap,
-            "value": stats["value"],
-            "t": stats["t"],
-            "sd": stats["sd"],
-            "n_subjects": stats["n_subjects"],
-            "connectome_path": str(self.connectome_path),
-            "refset_dir": str(self.refset_dir),
-        }
-        return ParcelData(
-            name=f"fingerprint_{set_name}_functional",
-            data=dict(stats["value"]),
-            region_labels=list(prod.targets),
-            aggregation_method="temporal_correlation",
-            metadata=metadata,
-        )
-
     def _spatial_positive_mass(
         self,
         set_name: str,
@@ -1483,7 +1153,31 @@ class Fingerprint(BaseAnalysis):
             self._spatial_mass_cache[key] = cached
         return cached
 
-    def _functional_spatial_results(
+    def _networkmap_array(self, set_name: str, target: str):
+        """A target's network map as ``(data, affine)``, read once per run.
+
+        Returns ``(data, flat, affine)``. The maps do not vary by subject, but
+        this is called once per SUBJECT per target -- so loading inside the loop
+        made an N-lesion cohort decompress the whole atlas N times (measured:
+        0.23 s per pass over 22 maps, so 23 s of pure repeat work for 100
+        lesions). Cached, the atlas is read once for 79 MB.
+        """
+        key = (set_name, target)
+        cached = self._networkmap_cache.get(key)
+        if cached is None:
+            import nibabel as nib
+
+            img = nib.load(self._networkmap_path(target))
+            # Contiguous, and the flat view built ONCE. nibabel's array is not
+            # C-contiguous, so `.reshape(-1)` copies the whole 3.6 MB volume --
+            # and this is called per target per subject, which profiling put at
+            # 4.8 s of a 10.3 s 100-lesion run.
+            data = np.ascontiguousarray(np.asarray(img.dataobj))
+            cached = (data, data.reshape(-1), img.affine)
+            self._networkmap_cache[key] = cached
+        return cached
+
+    def _functional_results(
         self, set_name: str, mask_data: SubjectData
     ) -> list[ParcelData]:
         """Read the prepared functional network maps under the lesion.
@@ -1493,7 +1187,7 @@ class Fingerprint(BaseAnalysis):
         and ``share``, the fraction of that target's whole-map positive
         mass that falls inside the lesion (a Boes-style network-damage
         magnitude that grows with lesion size).
-        ``spatial_score`` selects which become results (one ParcelData per
+        ``functional_score`` selects which become results (one ParcelData per
         selected aggregate, exported as ``desc-spatialmean`` /
         ``desc-spatialshare``); each result carries both aggregates as
         ``mean``/``share`` TSV columns. No connectome needed -- the
@@ -1529,18 +1223,30 @@ class Fingerprint(BaseAnalysis):
         share_left: dict[str, float] = {}
         share_right: dict[str, float] = {}
         hemis: tuple[np.ndarray, np.ndarray] | None = None
+        # Index once, not per target. Boolean masking (`data[lesion]`) scans the
+        # WHOLE volume every time, and this loop did it three times per target
+        # (whole, left, right) -- 66 passes over ~900k voxels per lesion. The
+        # lesion is typically a few hundred voxels, so gathering by flat index
+        # is the same answer for ~1/1000th of the work.
+        flat_idx: np.ndarray | None = None
+        left_idx: np.ndarray | None = None
+        right_idx: np.ndarray | None = None
         for target in refset.targets:
-            netmap = nib.load(self._networkmap_path(target))
-            data = np.asarray(netmap.dataobj)
+            data, flat, affine = self._networkmap_array(set_name, target)
             if hemis is None:
-                hemis = self._hemisphere_masks(netmap.affine, data.shape)
+                hemis = self._hemisphere_masks(affine, data.shape)
+                flat_idx = np.flatnonzero(np.ascontiguousarray(lesion).reshape(-1))
+                left_flat = np.ascontiguousarray(hemis[0]).reshape(-1)[flat_idx]
+                right_flat = np.ascontiguousarray(hemis[1]).reshape(-1)[flat_idx]
+                left_idx = flat_idx[left_flat]
+                right_idx = flat_idx[right_flat]
             if data.shape != lesion.shape:
                 raise ReferenceSetError(
                     f"Functional network map for target '{target}' is not on the "
                     f"atlas grid ({data.shape} vs {lesion.shape}); rebuild with "
                     f"{self._prepare_hint(set_name, '--func-connectome-path <connectome> --overwrite')}"
                 )
-            vals = data[lesion]
+            vals = flat[flat_idx]
             vals = vals[np.isfinite(vals)]
             mean_vals[target] = float(vals.mean()) if vals.size else float("nan")
             total = self._spatial_positive_mass(set_name, target, data)
@@ -1555,14 +1261,14 @@ class Fingerprint(BaseAnalysis):
             # lesion. Within-hemisphere denominators make the two sides
             # directly comparable, at the cost of losing additivity
             # (left + right no longer sums to `share`).
-            for hemi_name, hemi_mask, out in (
-                ("left", hemis[0], share_left),
-                ("right", hemis[1], share_right),
+            for hemi_name, hemi_mask, hemi_idx, out in (
+                ("left", hemis[0], left_idx, share_left),
+                ("right", hemis[1], right_idx, share_right),
             ):
                 hemi_total = self._spatial_positive_mass(
                     set_name, target, data, hemi=hemi_name, hemi_mask=hemi_mask
                 )
-                hemi_vals = data[lesion & hemi_mask]
+                hemi_vals = flat[hemi_idx]
                 hemi_vals = hemi_vals[np.isfinite(hemi_vals)]
                 # NaN only when the DENOMINATOR is empty -- that target has no
                 # mass in this hemisphere, so the question is undefined. A
@@ -1589,27 +1295,27 @@ class Fingerprint(BaseAnalysis):
 
         overlap = self._overlap_score(set_name, mask_data, lesion)
         aggregates = {"mean": mean_vals, "share": share}
-        selected = ("mean", "share") if self.spatial_score == "both" else (self.spatial_score,)
+        selected = ("mean", "share") if self.functional_score == "both" else (self.functional_score,)
         results = []
         for aggregate in selected:
             values = aggregates[aggregate]
             results.append(
                 ParcelData(
-                    name=f"fingerprint_{set_name}_functional_spatial{aggregate}",
+                    name=f"fingerprint_{set_name}_functional_{aggregate}",
                     data=dict(values),
                     region_labels=list(refset.targets),
-                    aggregation_method=f"spatial_{aggregate}",
+                    aggregation_method=aggregate,
                     metadata={
                         "set": set_name,
                         "lens": "functional",
-                        "method": f"spatial{aggregate}",
+                        "method": aggregate,
                         "value": dict(values),
                         "mean": dict(mean_vals),
                         "share": dict(share),
                         "share_left": dict(share_left),
                         "share_right": dict(share_right),
                         "overlap": overlap,
-                        "spatial_score": self.spatial_score,
+                        "functional_score": self.functional_score,
                         "n_voxels": n_voxels,
                         "refset_dir": str(self.refset_dir),
                     },
@@ -1627,12 +1333,10 @@ class Fingerprint(BaseAnalysis):
             {
                 "refset_dir": str(self.refset_dir),
                 "functional_score": self.functional_score,
-                "spatial_score": self.spatial_score,
+                "functional_score": self.functional_score,
                 "sets": list(self._refsets),
                 "lenses_by_set": {k: list(v) for k, v in self._lenses_by_set.items()},
-                "connectome_path": (
-                    str(self.connectome_path) if self.connectome_path is not None else None
-                ),
+
                 "tractogram_path": (
                     str(self.tractogram_path) if self.tractogram_path is not None else None
                 ),

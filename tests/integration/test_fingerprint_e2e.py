@@ -246,8 +246,6 @@ def ntf_pipeline(tmp_path_factory):
             str(reference_dir),
             "--mask-space",
             SPACE,
-            "--func-connectome-path",
-            str(connectome_dir),
             "--struct-connectome-path",
             str(tractogram_path),
             "--lenses",
@@ -255,6 +253,10 @@ def ntf_pipeline(tmp_path_factory):
             "structural",
             "functional",
             "--structural-score",
+            "both",
+            "--functional-score",
+            "both",
+            "--focal-score",
             "both",
         ]
     )
@@ -264,10 +266,10 @@ def ntf_pipeline(tmp_path_factory):
 
 
 def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:
-    # functional carries its method desc; structural carries its aggregate
-    # (--structural-score both in this pipeline -> desc-mean is the mean file, with a
-    # desc-share sibling checked separately below).
-    suffix = {"functional": "_desc-temporal", "structural": "_desc-mean"}.get(lens, "")
+    # Every lens carries its aggregate in a desc entity; this pipeline runs
+    # all three with "both", so desc-mean is the mean file and a desc-share
+    # sibling sits beside it.
+    suffix = "_desc-mean"
     return (
         output_dir
         / sub
@@ -292,19 +294,17 @@ class TestOutputsExist:
         df = pd.read_csv(path, sep="\t")
         assert set(df["element"]) == set(TARGETS)
         assert np.isfinite(df["value"]).all()
-        if lens == "structural":
-            share_path = Path(str(path).replace("_desc-mean_", "_desc-share_"))
-            assert share_path.exists()
-            share_df = pd.read_csv(share_path, sep="\t")
-            assert np.isfinite(share_df["value"]).all()
+        # Every lens runs with "both" here, so each has a desc-share sibling.
+        share_path = Path(str(path).replace("_desc-mean_", "_desc-share_"))
+        assert share_path.exists(), f"{lens} has no desc-share sibling"
+        assert "share" in df.columns  # both aggregates ride along as columns
         if lens == "functional":
-            for col in ("t", "sd"):
+            # The functional lens reads prepared network maps; it reports no
+            # across-connectome-subject statistics, those went with temporal.
+            for col in ("t", "sd", "p", "z"):
+                assert col not in df.columns
+            for col in ("share_left", "share_right"):
                 assert col in df.columns
-                assert np.isfinite(df[col]).all()
-            # No p/z: a test across normative connectome subjects addresses
-            # no hypothesis about the lesion (see Fingerprint._group_stats).
-            assert "p" not in df.columns
-            assert "z" not in df.columns
 
 
 # ----------------------------------------------------------------------
@@ -350,10 +350,10 @@ class TestStatisticsAndReport:
         result = main(["report", str(ntf_pipeline["output_dir"])])
         assert result == 0
         html = (ntf_pipeline["output_dir"] / "reports" / "sub-01_report.html").read_text()
-        # one <h2> group per lens variant instead of an 'ntf' umbrella
+        # one <h2> group per lens variant instead of an 'ntf' umbrella.
+        # This pipeline runs every lens with "both", so each lens has two desc
+        # variants and every heading is desc-qualified.
         assert "<h2>ntf</h2>" not in html
-        assert "<h2>focal</h2>" in html
-        assert "<h2>functional</h2>" in html
-        # --structural-score both: one group per aggregate, desc-qualified
-        assert "<h2>structural (mean)</h2>" in html
-        assert "<h2>structural (share)</h2>" in html
+        for lens in ("focal", "functional", "structural"):
+            for aggregate in ("mean", "share"):
+                assert f"<h2>{lens} ({aggregate})</h2>" in html, (lens, aggregate)

@@ -8,7 +8,8 @@ consequences of the choice:
 * focal/structural-style readouts (plain means of map values) DO change with
   the domain, because a domain change is a per-target affine transform;
 * the functional lens does NOT, because stage-1 column-demeans the design and
-  ``score_functional_temporal`` standardizes every reference timeseries.
+  stage 1 correlates rather than regresses, so a per-target affine
+  rescale of the maps leaves every reference timeseries unchanged.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from lacuna.reference.normalization import (
 )
 from lacuna.reference.products import _stage1_timeseries
 from lacuna.reference.roi import build_set_from_roi_table
-from lacuna.reference.scoring import score_focal, score_functional_temporal
+from lacuna.reference.scoring import score_focal
 from lacuna.reference.store import build_reference_set, load_set, save_set
 
 # ---------------------------------------------------------------------------
@@ -379,7 +380,6 @@ class TestFunctionalLensIsDomainInvariant:
         x = rng.standard_normal((3, n_vox))
         bold = rng.standard_normal((n_time, n_vox))
         mask = np.ones(n_vox, dtype=bool)
-        lesion_ts = rng.standard_normal(n_time)
 
         # A per-target affine change is what a domain switch amounts to.
         scale = np.array([0.5, 2.0, 7.0])[:, None]
@@ -388,15 +388,11 @@ class TestFunctionalLensIsDomainInvariant:
         ts_a = _stage1_timeseries(bold, x, mask)
         ts_b = _stage1_timeseries(bold, x * scale + shift, mask)
 
-        targets = ["T1", "T2", "T3"]
-        betas_a = score_functional_temporal(
-            {t: ts_a[:, i] for i, t in enumerate(targets)}, lesion_ts
-        )
-        betas_b = score_functional_temporal(
-            {t: ts_b[:, i] for i, t in enumerate(targets)}, lesion_ts
-        )
-        for t in targets:
-            assert betas_a[t] == pytest.approx(betas_b[t], abs=1e-6)
+        # Stage 1 correlates, so a per-target affine rescale of the maps
+        # cannot move the reference timeseries -- which is what makes the
+        # whole functional lens invariant to how a set was normalized.
+        for i in range(len(["T1", "T2", "T3"])):
+            assert ts_a[:, i] == pytest.approx(ts_b[:, i], abs=1e-6)
 
 
 class TestNonFiniteVoxels:

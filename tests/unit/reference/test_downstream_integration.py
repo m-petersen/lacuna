@@ -57,11 +57,11 @@ def ntf_derivatives(tmp_path):
     for i, sub in enumerate(["sub-01", "sub-02"]):
         anat = root / sub / "anat"
         write_fingerprint(
-            anat / f"{sub}_label-lesion_method-ntf_lens-focal_fingerprint.tsv",
+            anat / f"{sub}_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv",
             seed=i,
         )
         write_fingerprint(
-            anat / f"{sub}_label-lesion_method-ntf_lens-functional_desc-temporal_fingerprint.tsv",
+            anat / f"{sub}_label-lesion_method-ntf_lens-functional_desc-mean_fingerprint.tsv",
             seed=10 + i,
             extra_cols={
                 "t": [1.0, -2.0, 0.5],
@@ -79,7 +79,7 @@ def ntf_both_scores_derivatives(tmp_path):
     root = tmp_path / "derivatives"
     anat = root / "sub-01" / "anat"
     write_fingerprint(
-        anat / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv",
+        anat / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv",
         seed=0,
     )
     for i, score in enumerate(["mean", "share"]):
@@ -103,7 +103,7 @@ class TestStatisticsDiscovery:
         assert {f.token for f in ntf_features} == {"focal", "functional"}
         # desc carries the REAL desc entity (the lens's method/aggregate),
         # not a copy of the lens
-        assert {f.desc for f in ntf_features} == {None, "temporal"}
+        assert {f.desc for f in ntf_features} == {"mean"}
         for f in ntf_features:
             assert f.atlas is None
             assert f.kind == "parcel"
@@ -253,7 +253,7 @@ class TestSidecarRecordsTheReferenceDirectory:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.json"
+            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.json"
         )
         assert sidecar.exists()
         metadata = json.loads(sidecar.read_text())["Metadata"]
@@ -288,7 +288,7 @@ class TestReportBuild:
             ntf_derivatives
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
         )
         df = pd.read_csv(stale, sep="\t").rename(columns={"element": "region"})
         df.to_csv(stale, sep="\t", index=False)
@@ -346,7 +346,7 @@ class TestReportBuild:
         assert "lesion mask on functional network maps" in html
         assert "lesion mask on structural network maps" not in html
         # focal facet comes AFTER the focal fingerprint, inside its group
-        assert html.index("focal_lesion_facet") > html.index("focal_radar")
+        assert html.index("focal_lesion_facet") > html.index("focal-mean_radar")
         # slice-choosable facet: a stack container with a slider, exactly
         # one slice image visible per stack (the rest carry `hidden`)
         assert 'class="facet-stack"' in html
@@ -470,7 +470,7 @@ class TestReportBuild:
         root = tmp_path / "derivatives"
         write_fingerprint(
             root / "sub-01" / "anat" / "sub-01_label-lesion_method-ntf"
-            "_lens-focal_fingerprint.tsv",
+            "_lens-focal_desc-mean_fingerprint.tsv",
             regions=["small_pos", "big_neg"],
             values=[0.1, -0.9],
         )
@@ -580,7 +580,7 @@ class TestStatisticsScoreSelection:
         provenance = _json.loads((out / "provenance.json").read_text())
         assert provenance["desc"] == "share"
 
-    def test_score_rejected_for_single_variant_feature(
+    def test_score_rejected_when_the_variant_was_not_written(
         self, ntf_both_scores_derivatives, design_files, tmp_path, capsys
     ):
         from lacuna.cli import main
@@ -598,10 +598,12 @@ class TestStatisticsScoreSelection:
                 "--contrasts",
                 str(contrasts),
                 "--score",
-                "mean",
+                "share",
             ]
         )
         captured = capsys.readouterr()
+        # This fixture wrote only lens-focal_desc-mean, so asking for the
+        # share variant of focal must fail rather than silently pick the mean.
         assert result == 1
         assert "--score" in captured.err
 
@@ -621,7 +623,7 @@ class TestCheckNtf:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
         )
 
         result = main(["check", "ntf", str(bids_dir), str(output_dir), "--quiet"])
@@ -641,7 +643,7 @@ class TestCheckNtf:
                 output_dir
                 / sub
                 / "anat"
-                / f"{sub}_label-lesion_method-ntf_lens-focal_fingerprint.tsv"
+                / f"{sub}_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
             )
 
         result = main(["check", "ntf", str(bids_dir), str(output_dir), "--quiet"])
@@ -655,7 +657,7 @@ class TestCollect:
         from lacuna.io.bids import aggregate_parcelstats
 
         result = aggregate_parcelstats(ntf_derivatives, progress=False)
-        # two output types: lens-focal and lens-functional_desc-temporal
+        # two output types: lens-focal_desc-mean and lens-functional_desc-mean
         ntf_keys = [k for k in result if "method-ntf" in k]
         assert len(ntf_keys) == 2
         for key in ntf_keys:
@@ -677,7 +679,7 @@ class TestCollect:
         derivatives_dir = tmp_path / "lacuna"
         for sub in ["sub-01", "sub-02"]:
             anat = derivatives_dir / sub / "anat"
-            write_fingerprint(anat / f"{sub}_label-lesion_method-ntf_lens-focal_fingerprint.tsv")
+            write_fingerprint(anat / f"{sub}_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv")
             pd.DataFrame({"element": ["A"], "value": [0.5]}).to_csv(
                 anat / f"{sub}_label-lesion_method-fd_atlas-jhu_parcelstats.tsv",
                 sep="\t",
@@ -706,7 +708,7 @@ class TestReportWithTwoFingerprintPipelines:
                     root
                     / sub
                     / "anat"
-                    / f"{sub}_label-lesion_method-{method}_lens-focal_fingerprint.tsv",
+                    / f"{sub}_label-lesion_method-{method}_lens-focal_desc-mean_fingerprint.tsv",
                     seed=hash(method) % 10,
                 )
         build_reports(root)
@@ -726,7 +728,7 @@ class TestReportWithTwoFingerprintPipelines:
 
         root = tmp_path / "derivatives"
         write_fingerprint(
-            root / "sub-01" / "anat" / "sub-01_label-lesion_method-tf_lens-focal_fingerprint.tsv",
+            root / "sub-01" / "anat" / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_fingerprint.tsv",
         )
         build_reports(root)
         assert (root / "reports" / "sub-01_report.html").exists()
@@ -740,7 +742,7 @@ class TestReportWithTwoFingerprintPipelines:
         root = tmp_path / "derivatives"
         for method in ("ntf", "tf"):
             for lens in ("focal", "functional"):
-                suffix = "_desc-temporal" if lens == "functional" else ""
+                suffix = "_desc-mean"
                 write_fingerprint(
                     root
                     / "sub-01"
@@ -755,3 +757,83 @@ class TestReportWithTwoFingerprintPipelines:
         images = sorted(p.name for p in (root / "reports").rglob("*overlap_radar.png"))
         assert len(images) == len(set(images)), f"colliding image names: {images}"
         assert len(images) == 2, images
+
+
+class TestFacetOmissionIsExplained:
+    """A report page with no lesion-overlap facets must say why.
+
+    All three of these exits used to return silently, so a user got a page
+    with no facets and nothing anywhere explaining it. A missing MAP FAMILY
+    stays quiet -- that facet is context, not data -- but "no lesion mask"
+    and "no readable atlas" are the reader's problem to fix.
+    """
+
+    @staticmethod
+    def _features(tmp_path):
+        from lacuna.stats.discovery import discover_features
+
+        return [f for f in discover_features(tmp_path) if f.analysis == "ntf"]
+
+    def _facets(self, tmp_path, subject="sub-01"):
+        from lacuna.viz.report.build import _ntf_lesion_facet_sections
+
+        warnings: list[str] = []
+        sections = _ntf_lesion_facet_sections(
+            subject,
+            self._features(tmp_path),
+            lesion_mask=None,
+            warnings=warnings,
+            image_root=tmp_path / "img",
+            reports_dir=tmp_path / "reports",
+            bundle=False,
+        )
+        return sections, warnings
+
+    def test_missing_lesion_mask_is_named(self, ntf_derivatives):
+        sections, warnings = self._facets(ntf_derivatives)
+        assert sections == {}
+        assert any("no lesion mask" in w for w in warnings), warnings
+
+    def test_missing_refset_dir_is_named(self, ntf_derivatives, tmp_path):
+        import json as _json
+        from pathlib import Path as _Path
+
+        from lacuna.viz.report.build import _ntf_lesion_facet_sections
+
+        for tsv in ntf_derivatives.rglob("*_fingerprint.tsv"):
+            _Path(str(tsv)[: -len(".tsv")] + ".json").write_text(_json.dumps({"Metadata": {}}))
+        warnings: list[str] = []
+        sections = _ntf_lesion_facet_sections(
+            "sub-01",
+            self._features(ntf_derivatives),
+            lesion_mask=object(),  # present, so the atlas is what fails
+            warnings=warnings,
+            image_root=tmp_path / "img",
+            reports_dir=tmp_path / "reports",
+            bundle=False,
+        )
+        assert sections == {}
+        assert any("refset_dir" in w for w in warnings), warnings
+
+    def test_unreadable_atlas_names_the_path_it_tried(self, ntf_derivatives, tmp_path):
+        import json as _json
+        from pathlib import Path as _Path
+
+        from lacuna.viz.report.build import _ntf_lesion_facet_sections
+
+        for tsv in ntf_derivatives.rglob("*_fingerprint.tsv"):
+            _Path(str(tsv)[: -len(".tsv")] + ".json").write_text(
+                _json.dumps({"Metadata": {"refset_dir": "/nonexistent/atlas"}})
+            )
+        warnings: list[str] = []
+        sections = _ntf_lesion_facet_sections(
+            "sub-01",
+            self._features(ntf_derivatives),
+            lesion_mask=object(),
+            warnings=warnings,
+            image_root=tmp_path / "img",
+            reports_dir=tmp_path / "reports",
+            bundle=False,
+        )
+        assert sections == {}
+        assert any("/nonexistent/atlas" in w for w in warnings), warnings

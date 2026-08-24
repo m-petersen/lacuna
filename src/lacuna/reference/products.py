@@ -11,7 +11,7 @@ connectome or tractogram at analysis time:
   modelled independently; adding or removing targets cannot change another
   target's timeseries.
   Consumed by the functional lens together with a subject's lesion
-  timeseries via :func:`lacuna.reference.scoring.score_functional_temporal`.
+  timeseries, from which the per-target functional network maps are built.
 - :class:`StructuralProduct` -- for every streamline in a tractogram, the
   RAW (pre-normalization) reference-map value at each of its two endpoints,
   kept separate, plus the set's per-target normalization parameters and the

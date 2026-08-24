@@ -1,30 +1,82 @@
 {
-  "sub-01|lens-focal_fingerprint.tsv": {
+  "sub-01|lens-focal_desc-mean_fingerprint.tsv": {
     "TA": {
+      "mean": 0.9965881556272508,
+      "share": 0.9090908674345528,
       "value": 0.9965881556272508
     },
     "TB": {
+      "mean": -0.9965881854295732,
+      "share": 0.102941179580774,
       "value": -0.9965881854295732
     },
     "TC": {
+      "mean": 0.0985328368842601,
+      "share": 0.5121951195508996,
       "value": 0.0985328368842601
     }
   },
-  "sub-01|lens-functional_desc-temporal_fingerprint.tsv": {
+  "sub-01|lens-focal_desc-share_fingerprint.tsv": {
     "TA": {
-      "sd": 0.063259602088513,
-      "t": 21.346475649107976,
-      "value": 0.4774277349202974
+      "mean": 0.9965881556272508,
+      "share": 0.9090908674345528,
+      "value": 0.9090908674345528
     },
     "TB": {
-      "sd": 0.0635661145894982,
-      "t": -21.08079308543437,
-      "value": -0.4737700671805252
+      "mean": -0.9965881854295732,
+      "share": 0.102941179580774,
+      "value": 0.102941179580774
     },
     "TC": {
-      "sd": 0.0487602425179964,
-      "t": 24.07596856375298,
-      "value": 0.4150540262300721
+      "mean": 0.0985328368842601,
+      "share": 0.5121951195508996,
+      "value": 0.5121951195508996
+    }
+  },
+  "sub-01|lens-functional_desc-mean_fingerprint.tsv": {
+    "TA": {
+      "mean": 0.4405524134635925,
+      "share": 1.0,
+      "share_left": NaN,
+      "share_right": NaN,
+      "value": 0.4405524134635925
+    },
+    "TB": {
+      "mean": -0.437577873468399,
+      "share": 0.0,
+      "share_left": NaN,
+      "share_right": 0.0,
+      "value": -0.437577873468399
+    },
+    "TC": {
+      "mean": 0.3872424960136413,
+      "share": 0.6366607546806335,
+      "share_left": NaN,
+      "share_right": 0.0,
+      "value": 0.3872424960136413
+    }
+  },
+  "sub-01|lens-functional_desc-share_fingerprint.tsv": {
+    "TA": {
+      "mean": 0.4405524134635925,
+      "share": 1.0,
+      "share_left": NaN,
+      "share_right": NaN,
+      "value": 1.0
+    },
+    "TB": {
+      "mean": -0.437577873468399,
+      "share": 0.0,
+      "share_left": NaN,
+      "share_right": 0.0,
+      "value": 0.0
+    },
+    "TC": {
+      "mean": 0.3872424960136413,
+      "share": 0.6366607546806335,
+      "share_left": NaN,
+      "share_right": 0.0,
+      "value": 0.6366607546806335
     }
   },
   "sub-01|lens-structural_desc-mean_fingerprint.tsv": {
@@ -61,32 +113,84 @@
       "value": 0.6913407751103283
     }
   },
-  "sub-02|lens-focal_fingerprint.tsv": {
+  "sub-02|lens-focal_desc-mean_fingerprint.tsv": {
     "TA": {
+      "mean": -0.9965880811214448,
+      "share": 0.0909091325654471,
       "value": -0.9965880811214448
     },
     "TB": {
+      "mean": 0.9965881407260896,
+      "share": 0.897058820419226,
       "value": 0.9965881407260896
     },
     "TC": {
+      "mean": -0.0985329747200012,
+      "share": 0.4878048804491003,
       "value": -0.0985329747200012
     }
   },
-  "sub-02|lens-functional_desc-temporal_fingerprint.tsv": {
+  "sub-02|lens-focal_desc-share_fingerprint.tsv": {
     "TA": {
-      "sd": 0.0542954549713407,
-      "t": -28.407281935957897,
-      "value": -0.5453159049839017
+      "mean": -0.9965880811214448,
+      "share": 0.0909091325654471,
+      "value": 0.0909091325654471
     },
     "TB": {
-      "sd": 0.0548007097696647,
-      "t": 28.36433841163592,
-      "value": 0.5495583971406364
+      "mean": 0.9965881407260896,
+      "share": 0.897058820419226,
+      "value": 0.897058820419226
     },
     "TC": {
-      "sd": 0.0533885051730501,
-      "t": 12.198498188297918,
-      "value": 0.2302550339485331
+      "mean": -0.0985329747200012,
+      "share": 0.4878048804491003,
+      "value": 0.4878048804491003
+    }
+  },
+  "sub-02|lens-functional_desc-mean_fingerprint.tsv": {
+    "TA": {
+      "mean": -0.4941819906234741,
+      "share": 0.0,
+      "share_left": NaN,
+      "share_right": NaN,
+      "value": -0.4941819906234741
+    },
+    "TB": {
+      "mean": 0.497399091720581,
+      "share": 1.0,
+      "share_left": NaN,
+      "share_right": 1.0,
+      "value": 0.497399091720581
+    },
+    "TC": {
+      "mean": 0.2209974080324173,
+      "share": 0.3633391857147217,
+      "share_left": NaN,
+      "share_right": 1.0,
+      "value": 0.2209974080324173
+    }
+  },
+  "sub-02|lens-functional_desc-share_fingerprint.tsv": {
+    "TA": {
+      "mean": -0.4941819906234741,
+      "share": 0.0,
+      "share_left": NaN,
+      "share_right": NaN,
+      "value": 0.0
+    },
+    "TB": {
+      "mean": 0.497399091720581,
+      "share": 1.0,
+      "share_left": NaN,
+      "share_right": 1.0,
+      "value": 1.0
+    },
+    "TC": {
+      "mean": 0.2209974080324173,
+      "share": 0.3633391857147217,
+      "share_left": NaN,
+      "share_right": 1.0,
+      "value": 0.3633391857147217
     }
   },
   "sub-02|lens-structural_desc-mean_fingerprint.tsv": {

@@ -182,7 +182,7 @@ class TestDispatch:
             / "out"
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-tf_lens-focal_fingerprint.tsv"
+            / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_fingerprint.tsv"
         )
         assert written.exists(), sorted(p.name for p in (tmp_path / "out").rglob("*"))
 

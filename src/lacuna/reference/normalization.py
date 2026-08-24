@@ -44,7 +44,7 @@ Why the choice matters: the focal and structural lenses are plain means of
 map values, so a per-map affine change (which is all a change of
 normalization domain is) survives into the fingerprint and can reorder it.
 The functional lens is provably invariant -- stage-1 column-demeans the
-design and :func:`~lacuna.reference.scoring.score_functional_temporal`
+design and the stage-1 reference timeseries
 standardizes every reference timeseries to unit variance, so a per-target
 ``x -> a*x + b`` (a > 0) cancels exactly.
 """

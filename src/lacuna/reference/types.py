@@ -145,6 +145,20 @@ class ReferenceMapSet:
         mean, sd = self.normalization_params()[target]
         return raw_from_normalized(values, mean, sd)
 
+    def density_array(self, target: str) -> np.ndarray:
+        """The target's DENSITY over the whole grid, as one array.
+
+        Same quantity :meth:`density_values` samples, but whole-volume --
+        what a sum over the map needs (the focal ``share`` denominator).
+        Non-negative, on the source's own scale; see :meth:`density_values`
+        for why the structural lens must never see z-scores.
+        """
+        if target in self.density_maps:
+            return np.asarray(self.density_maps[target].dataobj, dtype=np.float64)
+        data = np.asarray(self.pattern_map(target).dataobj, dtype=np.float64)
+        mean, sd = self.normalization_params()[target]
+        return raw_from_normalized(data, mean, sd)
+
     def normalization_params(self) -> dict[str, tuple[float, float]]:
         """Per-target ``(mean, sd)`` this set's normalization applied.
 

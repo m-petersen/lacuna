@@ -848,7 +848,7 @@ def _build_ntf_parser(subparsers) -> None:
             "Relates a lesion to the neurotransmitter reference-map set prepared\n"
             "under --ntatlas-dir through up to three lenses: focal overlap,\n"
             "structural streamline endpoint-product weights, and per-target\n"
-            "temporal correlation against a normative connectome. Every target is\n"
+            "the per-target functional network maps built at prepare time. Every target is\n"
             "scored independently at every stage (univariate; Lawn et al. 2026).\n\n"
             "The reference-map set and its per-lens products must be prepared first\n"
             "with 'lacuna prepare ntf'. This command scores whatever set is present\n"
@@ -889,7 +889,7 @@ def _build_tf_parser(subparsers) -> None:
             "Transcriptomic Fingerprinting Analysis\n\n"
             "Relates a lesion to the gene-set reference-map set prepared under\n"
             "--mrna-dir through up to three lenses: focal overlap, structural\n"
-            "streamline endpoint-product weights, and per-target temporal\n"
+            "streamline endpoint-product weights, and the per-target functional\n"
             "correlation against a normative connectome. Every target is scored\n"
             "independently at every stage (univariate; Lawn et al. 2026).\n\n"
             "The reference-map set and its per-lens products must be prepared first\n"
@@ -1004,36 +1004,37 @@ def _add_fingerprint_run_arguments(
     )
     g_fp.add_argument(
         "--functional-score",
-        choices=["temporal", "spatial", "both"],
-        default="temporal",
-        help=(
-            "How the functional lens scores the lesion. 'temporal' (default): "
-            "correlate the lesion's seed timecourse with each target's stage-1 "
-            "reference timeseries per connectome subject (needs "
-            "--func-connectome-path). 'spatial': read the prepared per-target "
-            "functional network maps under the lesion (mean of in-lesion "
-            "values; the share of the target's whole-map positive mass "
-            "rides along as a share column) "
-            "-- no connectome needed at run time. 'both' emits one "
-            "fingerprint per method (desc-temporal plus the desc-spatial* "
-            "files selected by --spatial-score)."
-        ),
-    )
-    g_fp.add_argument(
-        "--spatial-score",
         choices=["mean", "share", "both"],
         default="mean",
         help=(
-            "Aggregate the spatial functional method reports as the primary "
-            "value. 'mean' (default): mean of the in-lesion network-map "
-            "values -- size-independent, the fingerprint shape. 'share': "
-            "the fraction of that target's whole-map positive mass falling "
-            "inside the lesion -- comparable across targets and size-coupled, "
-            "a network-damage magnitude rather than a fingerprint shape (the "
-            "spatial counterpart of --structural-score share). 'both' "
-            "writes one desc-spatialmean and one desc-spatialshare file. "
-            "Every file carries both aggregates as TSV columns. Only "
-            "meaningful together with --functional-score spatial/both."
+            "Aggregate the functional lens reports as the primary value. The "
+            "lens reads the prepared per-target functional network maps under "
+            "the lesion -- no connectome is needed at run time. 'mean' "
+            "(default): mean of the in-lesion network-map values -- "
+            "size-independent, the fingerprint shape. 'share': the fraction of "
+            "that target's whole-map positive mass falling inside the lesion "
+            "-- comparable across targets and size-coupled, a network-damage "
+            "magnitude rather than a fingerprint shape. Note the denominator "
+            "is the target's positive-coupling footprint under the connectome "
+            "used at PREPARE time, not a receptor pool. 'both' writes one "
+            "desc-mean and one desc-share file; every file carries both "
+            "aggregates, plus share_left/share_right, as TSV columns."
+        ),
+    )
+    g_fp.add_argument(
+        "--focal-score",
+        choices=["mean", "share", "both"],
+        default="mean",
+        help=(
+            "Aggregate the focal lens reports as the primary value. 'mean' "
+            "(default): mean of the in-lesion PATTERN values -- "
+            "size-independent, the fingerprint shape. 'share': the fraction of "
+            "the target's total DENSITY inside the lesion -- size-coupled, and "
+            "on tracer maps this is literally the fraction of that target's "
+            "binding the lesion covers. Share is computed on the density "
+            "because a sum needs a non-negative quantity with a real total; it "
+            "therefore requires a set whose densities are recoverable. 'both' "
+            "writes one desc-mean and one desc-share file."
         ),
     )
     g_fp.add_argument(
@@ -1049,17 +1050,6 @@ def _add_fingerprint_run_arguments(
             "subject's own profile. Default: none (raw scores). The mode is not "
             "part of the filename, so write runs that differ only in it to "
             "different --output-dir."
-        ),
-    )
-    g_fp.add_argument(
-        "--func-connectome-path",
-        dest="func_connectome_path",
-        type=Path,
-        metavar="PATH",
-        help=(
-            "HDF5 functional connectome (file or batch directory) for the "
-            "functional lens. Must be the same connectome the functional "
-            "product was prepared from."
         ),
     )
     g_fp.add_argument(

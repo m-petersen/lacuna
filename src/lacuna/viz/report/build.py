@@ -841,6 +841,25 @@ def _feature_section(
     return {"heading": heading, "body_html": body}, thumb
 
 
+def _ntf_recorded_refset_dirs(subject_name: str, parcel_features) -> set[str]:
+    """Every ``refset_dir`` the sidecars name, readable or not -- for error text."""
+    found: set[str] = set()
+    for feature in parcel_features:
+        if subject_name not in feature.files:
+            continue
+        path, _entities = feature.files[subject_name][0]
+        sidecar = Path(str(path)[: -len(".tsv")] + ".json")
+        if not sidecar.exists():
+            continue
+        try:
+            recorded = json.loads(sidecar.read_text()).get("Metadata", {}).get("refset_dir")
+        except Exception:
+            continue
+        if recorded:
+            found.add(str(recorded))
+    return found
+
+
 def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | None:
     """The atlas location recorded in any ntf sidecar's ``refset_dir``."""
     for feature in parcel_features:
@@ -899,10 +918,35 @@ def _ntf_lesion_facet_sections(
     contributes both aggregates). Missing map families (network maps not
     built) skip silently -- the facet is context, not data.
     """
-    if lesion_mask is None or not parcel_features:
+    if not parcel_features:
+        return {}
+    # These three exits used to be silent. A missing MAP FAMILY is fine to skip
+    # quietly -- the facet is context, not data -- but "no lesion mask" and "no
+    # atlas" mean the reader gets a page with no facets at all and nothing
+    # anywhere saying why. Name the reason.
+    if lesion_mask is None:
+        warnings.append(
+            f"{subject_name}: no lesion mask in the derivatives, so the lesion-overlap "
+            "facets are omitted. They need the mask 'lacuna run' copies next to the "
+            "fingerprints; a run with --no-lesion-copy has none."
+        )
         return {}
     atlas_dir = _ntf_atlas_dir_from_sidecars(subject_name, parcel_features)
     if atlas_dir is None:
+        recorded = _ntf_recorded_refset_dirs(subject_name, parcel_features)
+        if recorded:
+            warnings.append(
+                f"{subject_name}: the reference set recorded in the fingerprint sidecars "
+                f"is not readable, so the lesion-overlap facets are omitted. Tried: "
+                f"{', '.join(sorted(recorded))} (each must contain provenance.json). "
+                "Re-run 'lacuna run' if the atlas has moved."
+            )
+        else:
+            warnings.append(
+                f"{subject_name}: no 'refset_dir' recorded in the fingerprint sidecars, so "
+                "the lesion-overlap facets are omitted -- the report cannot tell which "
+                "reference set to draw. Re-run 'lacuna run' to write sidecars that carry it."
+            )
         return {}
 
     from lacuna.viz.ntatlas import LENS_MAP_TEMPLATES, render_lesion_overlap_facet
@@ -1041,7 +1085,7 @@ def _ntf_overlap_sections(
         path, _entities = feature.files[subject_name][0]
         # qualify the legend label with the desc only when the lens has
         # several variants (structural mean/share); a single-variant lens
-        # stays plain even though it carries a desc (functional/temporal)
+        # stays plain even though it carries a desc (the lens aggregate)
         label = (
             f"{feature.token} ({feature.desc})"
             if feature.desc and len(variants[feature.token]) > 1
