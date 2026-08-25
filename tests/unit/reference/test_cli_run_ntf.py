@@ -678,3 +678,44 @@ class TestExportDispatchAndSanitization:
         anat_files = list((output_dir / "sub-01" / "anat").iterdir())
         assert not any("fingerprint" in f.name for f in anat_files)
         assert not any("refmap-" in f.name for f in anat_files)
+
+
+class TestEveryHelpPageRenders:
+    """`--help` must not crash on any subcommand.
+
+    argparse runs every help string through ``help % params``, so a literal
+    percent sign is read as a conversion specifier. "16.8% of" became "% o",
+    an octal conversion, and `lacuna run ntf --help` died with
+    "TypeError: %o format: an integer is required, not dict". A "10% subsample"
+    was worse in a way: "% s" does not raise, it silently formats the params
+    dict into the help text.
+    """
+
+    @staticmethod
+    def _walk(parser, path="lacuna"):
+        yield path, parser
+        for action in parser._actions:
+            for name, sub in getattr(action, "_name_parser_map", {}).items():
+                yield from TestEveryHelpPageRenders._walk(sub, f"{path} {name}")
+
+    def test_all_subcommand_help_pages_render(self):
+        from lacuna.cli.parser import build_parser
+
+        broken = []
+        for path, parser in self._walk(build_parser()):
+            try:
+                parser.format_help()
+            except Exception as exc:  # noqa: BLE001 - reporting every failure at once
+                broken.append(f"{path}: {type(exc).__name__}: {exc}")
+        assert not broken, "help pages that fail to render:\n" + "\n".join(broken)
+
+    def test_no_help_string_leaks_a_params_dict(self):
+        """An unescaped '% s' renders the params dict instead of raising."""
+        from lacuna.cli.parser import build_parser
+
+        offenders = []
+        for path, parser in self._walk(build_parser()):
+            text = parser.format_help()
+            if "'prog'" in text or "{'" in text:
+                offenders.append(path)
+        assert not offenders, f"help text contains a formatted dict: {offenders}"
