@@ -989,7 +989,15 @@ def _add_fingerprint_run_arguments(
     )
     g_fp.add_argument(
         "--structural-score",
-        choices=["mean", "share", "all"],
+        choices=[
+            "mean",
+            "share",
+            "shareleft",
+            "shareright",
+            "shareinter",
+            "diversity",
+            "all",
+        ],
         default="mean",
         help=(
             "Which structural aggregate to write. Each is its own "
@@ -998,7 +1006,15 @@ def _add_fingerprint_run_arguments(
             "-- size-independent, what KIND of streamlines were cut. 'share': "
             "the fraction of the tractogram's total weight for that target "
             "carried by them -- size-coupled, HOW MUCH of the target's "
-            "connectivity was cut. 'all' writes every aggregate."
+            "connectivity was cut. 'diversity': a one-row table holding the "
+            "mean effective number of co-present targets under the lesion, "
+            "read from the structural diversity map. 'shareleft'/'shareright'/"
+            "'shareinter': the share restricted to streamlines with both "
+            "endpoints in one hemisphere, or one in each. Three categories, "
+            "not two, because a streamline has two endpoints -- 16.8% of the "
+            "dTOR tractogram is interhemispheric, too many to drop and "
+            "impossible to count on both sides without the shares summing "
+            "past the whole. 'all' writes every aggregate."
         ),
     )
     g_fp.add_argument(
@@ -1025,7 +1041,14 @@ def _add_fingerprint_run_arguments(
     )
     g_fp.add_argument(
         "--focal-score",
-        choices=["mean", "share", "all"],
+        choices=[
+            "mean",
+            "share",
+            "shareleft",
+            "shareright",
+            "diversity",
+            "all",
+        ],
         default="mean",
         help=(
             "Which focal aggregate to write. Each is its own element/value "
@@ -1036,7 +1059,13 @@ def _add_fingerprint_run_arguments(
             "fraction of that target's binding the lesion covers. Share is "
             "taken on the density because a sum needs a non-negative "
             "quantity with a real total, so it needs a set whose densities "
-            "are recoverable. 'all' writes every aggregate."
+            "are recoverable. 'diversity': a one-row table holding the mean "
+            "effective number of co-present targets under the lesion. Note it "
+            "correlates r = +0.56 with a gray-matter prior, so about a third "
+            "of it is how much gray matter the lesion covers. "
+            "'shareleft'/'shareright': the same fraction normalized WITHIN "
+            "each hemisphere, so the two sides stay comparable even though "
+            "the maps are not symmetric. 'all' writes every aggregate."
         ),
     )
     g_fp.add_argument(

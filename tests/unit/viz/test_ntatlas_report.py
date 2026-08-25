@@ -93,7 +93,7 @@ class TestBuildNtatlasReport:
         """
         html = build_ntatlas_report(atlas_dir).read_text()
         assert "z-scored" in html
-        assert "track density" in html
+        assert "weighted track density" in html
         # The captions repeat once per target row, so compare counts rather
         # than positions: every GM-masked claim must belong to an NT panel.
         assert html.count("GM-masked") == html.count("NT map (z-scored")
@@ -294,17 +294,18 @@ class TestDiversitySection:
         import nibabel as nib
         import numpy as np
 
-        from lacuna.viz.ntatlas import DIVERSITY_MAP_FILENAME
+        from lacuna.reference.products import diversity_map_path
 
         reference = nib.load(next(atlas_dir.glob("[!t]*.nii.gz")))
         data = np.abs(np.asarray(reference.dataobj)) + 1.0
         nib.save(
             nib.Nifti1Image(data.astype("float32"), reference.affine),
-            atlas_dir / DIVERSITY_MAP_FILENAME,
+            diversity_map_path(atlas_dir, "functional"),
         )
         html = build_ntatlas_report(atlas_dir).read_text()
         assert html.count("Atlas-level") == 1
-        assert "effective number of co-present networks" in html
+        assert "Effective number of co-present targets" in html
+        assert "Diversity of the functional network maps" in html
         # It closes the report rather than opening it: the per-target maps are
         # what the atlas IS, this is a derived summary of them.
         assert html.index("Atlas-level") > html.index("NT map (z-scored")

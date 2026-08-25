@@ -39,6 +39,8 @@ from lacuna.reference.products import (
     STRUCTURAL_PRODUCT_FILENAME,
     build_functional_product,
     build_structural_product,
+    diversity_map_path,
+    write_diversity_map,
 )
 from lacuna.reference.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
 from lacuna.reference.types import ReferenceMapSet
@@ -133,6 +135,24 @@ def build_bundled_ntatlas(
 # ----------------------------------------------------------------------
 
 
+def _structural_networkmaps(refset, output_dir: Path) -> dict:
+    """The structural network maps that exist, keyed by target.
+
+    Empty when MRtrix was unavailable at build time: the structural product
+    is still usable, there is simply no voxel-space family to summarize.
+    """
+    import nibabel as nib
+
+    from lacuna.reference.products import _structural_networkmap_path
+
+    found = {}
+    for target in refset.targets:
+        path = _structural_networkmap_path(output_dir, target)
+        if path.exists():
+            found[target] = nib.load(path)
+    return found
+
+
 def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
     """Entry point for ``lacuna prepare ntf`` / ``lacuna prepare tf``: add
     per-lens products to a prepared reference-map set.
@@ -185,6 +205,15 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
             )
 
         built_any = False
+        # The focal diversity map needs no connectome -- its family is the
+        # atlas's own target maps -- so any prepare run can write it. Cached
+        # like every other product: a rerun with nothing to do does nothing.
+        focal_path = diversity_map_path(output_dir, "focal")
+        if overwrite or not focal_path.exists():
+            written = write_diversity_map(refset.maps, "focal", output_dir)
+            if written is not None:
+                built_any = True
+                print(f"[{cli_label}] wrote {written.name}")
         if connectome_path:
             built_any |= _build_product_if_missing(
                 refset,
@@ -217,6 +246,16 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
                 label="structural",
                 cli_label=cli_label,
             )
+            # Its family exists only once the network maps do, and those need
+            # MRtrix -- absent it, the structural product is still built and
+            # this simply has nothing to summarize.
+            structural_path = diversity_map_path(output_dir, "structural")
+            if overwrite or not structural_path.exists():
+                structural_maps = _structural_networkmaps(refset, output_dir)
+                if structural_maps:
+                    written = write_diversity_map(structural_maps, "structural", output_dir)
+                    if written is not None:
+                        print(f"[{cli_label}] wrote {written.name}")
 
         # Atlas report: NT map | functional network map | structural network
         # map per target, grouped by NT system. NT-specific (not yet

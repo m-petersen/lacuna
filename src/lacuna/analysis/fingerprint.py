@@ -243,7 +243,15 @@ class Fingerprint(BaseAnalysis):
         return get_pipeline(cls.pipeline_method).display_name
 
     #: Structural aggregates the lens can report as its primary ``value``.
-    STRUCTURAL_SCORES = ("mean", "share", "all")
+    STRUCTURAL_SCORES = (
+        "mean",
+        "share",
+        "shareleft",
+        "shareright",
+        "shareinter",
+        "diversity",
+        "all",
+    )
 
     #: Aggregates the functional lens can report as ``value``. The lens reads
     #: the prepared per-target functional NETWORK MAPS under the lesion, so no
@@ -255,7 +263,7 @@ class Fingerprint(BaseAnalysis):
     #: Aggregates the focal lens can report as ``value``: the in-lesion mean
     #: of the target's PATTERN ("mean", size-independent) or the fraction of
     #: the target's total DENSITY the lesion covers ("share", size-coupled).
-    FOCAL_SCORES = ("mean", "share", "all")
+    FOCAL_SCORES = ("mean", "share", "shareleft", "shareright", "diversity", "all")
 
     #: Aggregates the spatial functional method can report as ``value``:
     #: the in-lesion mean of the network map ("mean", size-independent) or
@@ -317,8 +325,8 @@ class Fingerprint(BaseAnalysis):
         #: :meth:`_hemisphere_masks`.
         self._hemi_cache: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
         #: Lazily-read diversity map and its one-time missing-file warning.
-        self._diversity_map_data: np.ndarray | None = None
-        self._diversity_missing_warned = False
+        self._diversity_map_data: dict[str, np.ndarray] = {}
+        self._diversity_missing_warned: set[str] = set()
         if normalize_targets not in self.NORMALIZATIONS:
             raise ValueError(
                 f"normalize_targets must be one of {self.NORMALIZATIONS}, "
@@ -458,8 +466,10 @@ class Fingerprint(BaseAnalysis):
     def _networkmap_path(self, target: str) -> Path:
         return self.refset_dir / f"target-{target}_lens-functional_networkmap.nii.gz"
 
-    def _diversity_map_path(self) -> Path:
-        return self.refset_dir / "lens-functional_desc-diversity_map.nii.gz"
+    def _diversity_map_path(self, lens: str = "functional") -> Path:
+        from lacuna.reference.products import diversity_map_path
+
+        return diversity_map_path(self.refset_dir, lens)
 
     def _hemisphere_masks(self, affine: np.ndarray, shape: tuple[int, ...]):
         """Left/right voxel masks for a grid, from world x sign.
@@ -483,7 +493,11 @@ class Fingerprint(BaseAnalysis):
         return cached
 
     def _diversity_score(
-        self, set_name: str, mask_data: SubjectData, lesion: np.ndarray | None = None
+        self,
+        set_name: str,
+        lens: str,
+        mask_data: SubjectData,
+        lesion: np.ndarray | None = None,
     ) -> float | None:
         """Mean effective number of co-present networks under the lesion.
 
@@ -503,9 +517,9 @@ class Fingerprint(BaseAnalysis):
         prepared atlas still scores its fingerprint instead of failing over an
         enrichment.
         """
-        path = self._diversity_map_path()
+        path = self._diversity_map_path(lens)
         if not path.exists():
-            if not self._diversity_missing_warned:
+            if lens not in self._diversity_missing_warned:
                 logger.warning(
                     "Set '%s': no diversity map at %s, so the functional diversity score is "
                     "omitted. It is written by %s.",
@@ -513,22 +527,24 @@ class Fingerprint(BaseAnalysis):
                     path.name,
                     self._prepare_hint(set_name, "--func-connectome-path <connectome> --overwrite"),
                 )
-                self._diversity_missing_warned = True
+                self._diversity_missing_warned.add(lens)
             return None
 
         import nibabel as nib
 
-        if self._diversity_map_data is None:
-            self._diversity_map_data = np.asarray(nib.load(path).dataobj)
+        cached = self._diversity_map_data.get(lens)
+        if cached is None:
+            cached = np.asarray(nib.load(path).dataobj)
+            self._diversity_map_data[lens] = cached
         if lesion is None:
             lesion = self._lesion_on_set_grid(self._refsets[set_name], mask_data.mask_img)
-        if self._diversity_map_data.shape != lesion.shape:
+        if cached.shape != lesion.shape:
             raise ReferenceSetError(
                 f"Diversity map for set '{set_name}' is not on the atlas grid "
-                f"({self._diversity_map_data.shape} vs {lesion.shape}); rebuild with "
+                f"({cached.shape} vs {lesion.shape}); rebuild with "
                 f"{self._prepare_hint(set_name, '--func-connectome-path <connectome> --overwrite')}"
             )
-        vals = self._diversity_map_data[lesion]
+        vals = cached[lesion]
         vals = vals[np.isfinite(vals)]
         return float(vals.mean()) if vals.size else float("nan")
 
@@ -786,15 +802,26 @@ class Fingerprint(BaseAnalysis):
             },
         )
 
-    def _focal_density_mass(self, refset: ReferenceMapSet, target: str) -> float:
-        """Total density of a target over the whole grid -- the focal ``share``
-        denominator. Cached per (set, target): constant across subjects."""
-        key = (refset.name, target, "focal")
+    def _focal_density_mass(
+        self,
+        refset: ReferenceMapSet,
+        target: str,
+        hemi: str = "both",
+        hemi_mask: np.ndarray | None = None,
+    ) -> float:
+        """Total density of a target -- the focal ``share`` denominator.
+
+        Cached per (set, target, hemisphere): constant across subjects.
+        """
+        key = (refset.name, target, f"focal-{hemi}")
         cached = self._spatial_mass_cache.get(key)
         if cached is None:
             density = refset.density_array(target)
-            finite = density[np.isfinite(density)]
-            cached = float(finite.sum()) if finite.size else 0.0
+            keep = np.isfinite(density)
+            if hemi_mask is not None:
+                keep &= hemi_mask
+            values = density[keep]
+            cached = float(values.sum()) if values.size else 0.0
             self._spatial_mass_cache[key] = cached
         return cached
 
@@ -828,14 +855,39 @@ class Fingerprint(BaseAnalysis):
         # parameters has no recoverable density, and building share eagerly
         # would break the focal lens for it even under --focal-score mean.
         share: dict[str, float] = {}
-        if "share" in self._selected_aggregates(self.focal_score, self.FOCAL_SCORES):
+        share_left: dict[str, float] = {}
+        share_right: dict[str, float] = {}
+        wanted = self._selected_aggregates(self.focal_score, self.FOCAL_SCORES)
+        if {"share", "shareleft", "shareright"} & set(wanted):
             try:
+                hemis = self._hemisphere_masks(
+                    refset.get_map(refset.targets[0]).affine, lesion.shape
+                )
                 for target in refset.targets:
                     density = refset.density_array(target)
                     total = self._focal_density_mass(refset, target)
                     vals = density[lesion]
                     vals = vals[np.isfinite(vals)]
                     share[target] = float(vals.sum() / total) if total > 0 else float("nan")
+                    # Within-hemisphere denominators, as for the functional
+                    # lens: the maps are not left-right symmetric, so a
+                    # whole-map total would make a left lesion score lower
+                    # than an identical right one for reasons belonging to
+                    # the atlas rather than the lesion.
+                    for name, hemi_mask, out in (
+                        ("left", hemis[0], share_left),
+                        ("right", hemis[1], share_right),
+                    ):
+                        hemi_total = self._focal_density_mass(
+                            refset, target, hemi=name, hemi_mask=hemi_mask
+                        )
+                        hemi_vals = density[lesion & hemi_mask]
+                        hemi_vals = hemi_vals[np.isfinite(hemi_vals)]
+                        out[target] = (
+                            float(hemi_vals.sum() / hemi_total)
+                            if hemi_total > 0
+                            else float("nan")
+                        )
             except ReferenceSetError as exc:
                 raise ReferenceSetError(
                     f"focal_score={self.focal_score!r} needs each target's density, "
@@ -858,14 +910,33 @@ class Fingerprint(BaseAnalysis):
                 len(refset.targets),
             )
 
-        aggregates = {"mean": scores, "share": share}
-        return [
-            self._aggregate_result(
-                refset.name, "focal", aggregate, aggregates[aggregate], refset.targets,
-                {"focal_score": self.focal_score, "n_voxels": n_voxels},
-            )
-            for aggregate in self._selected_aggregates(self.focal_score, self.FOCAL_SCORES)
-        ]
+        aggregates = {
+            "mean": scores,
+            "share": share,
+            "shareleft": share_left,
+            "shareright": share_right,
+        }
+        shared = {"focal_score": self.focal_score, "n_voxels": n_voxels}
+        results = []
+        for aggregate in self._selected_aggregates(self.focal_score, self.FOCAL_SCORES):
+            if aggregate == "diversity":
+                results.append(
+                    self._scalar_result(
+                        refset.name,
+                        "focal",
+                        "diversity",
+                        self._diversity_score(refset.name, "focal", mask_data, lesion),
+                        shared,
+                    )
+                )
+            else:
+                results.append(
+                    self._aggregate_result(
+                        refset.name, "focal", aggregate, aggregates[aggregate],
+                        refset.targets, shared,
+                    )
+                )
+        return results
 
     @staticmethod
     def _focal_support_voxels(refset: ReferenceMapSet, lesion: np.ndarray) -> int:
@@ -1130,6 +1201,27 @@ class Fingerprint(BaseAnalysis):
                     sd_w = stats["sd"][target]
                     share[target] = float(n_intersecting * (scores[target] * sd_w + mean_w) / sum_w)
             aggregates["share"] = share
+            # Three categories, not two: a streamline has two endpoints, so
+            # 16.8% of the dTOR tractogram is interhemispheric. Dropping them
+            # would discard the commissural system; counting them on both
+            # sides would push left + right past the whole. Each category is
+            # normalized within itself, so the three are comparable.
+            hemis = prod.streamline_hemispheres(
+                self._refsets[set_name].get_map(prod.targets[0]).affine
+            )
+            raw = prod.endpoint_values_raw
+            for category, member in hemis.items():
+                values: dict[str, float] = {}
+                hit = np.intersect1d(intersecting_ids, np.flatnonzero(member))
+                for j, target in enumerate(prod.targets):
+                    column = raw[:, 0, j].astype(np.float64) * raw[:, 1, j].astype(np.float64)
+                    denominator = float(column[member].sum())
+                    values[target] = (
+                        float(column[hit].sum() / denominator)
+                        if denominator > 0
+                        else float("nan")
+                    )
+                aggregates[f"share{category}"] = values
         elif "share" in self._selected_aggregates(
             self.structural_score, self.STRUCTURAL_SCORES
         ):
@@ -1139,25 +1231,38 @@ class Fingerprint(BaseAnalysis):
                 "the share is defined on raw product weights."
             )
 
-        return [
-            self._aggregate_result(
-                set_name,
-                "structural",
-                aggregate,
-                aggregates[aggregate],
-                prod.targets,
-                {
-                    "structural_score": aggregate,
-                    "n_streamlines": n_intersecting,
-                    "se": se,
-                    "endpoint_combine": _ENDPOINT_COMBINE,
-                    "tractogram_path": str(self.tractogram_path),
-                },
-            )
-            for aggregate in self._selected_aggregates(
-                self.structural_score, self.STRUCTURAL_SCORES
-            )
-        ]
+        shared = {
+            "n_streamlines": n_intersecting,
+            "se": se,
+            "endpoint_combine": _ENDPOINT_COMBINE,
+            "tractogram_path": str(self.tractogram_path),
+        }
+        results = []
+        for aggregate in self._selected_aggregates(
+            self.structural_score, self.STRUCTURAL_SCORES
+        ):
+            if aggregate == "diversity":
+                results.append(
+                    self._scalar_result(
+                        set_name,
+                        "structural",
+                        "diversity",
+                        self._diversity_score(set_name, "structural", mask_data),
+                        shared,
+                    )
+                )
+            else:
+                results.append(
+                    self._aggregate_result(
+                        set_name,
+                        "structural",
+                        aggregate,
+                        aggregates[aggregate],
+                        prod.targets,
+                        {"structural_score": aggregate, **shared},
+                    )
+                )
+        return results
 
     # ------------------------------------------------------------------
     # Functional lens
@@ -1334,7 +1439,7 @@ class Fingerprint(BaseAnalysis):
                 set_name,
             )
 
-        diversity = self._diversity_score(set_name, mask_data, lesion)
+        diversity = self._diversity_score(set_name, "functional", mask_data, lesion)
         aggregates = {
             "mean": mean_vals,
             "share": share,

@@ -309,6 +309,36 @@ class StructuralProduct:
         self._combined_cache[combine] = values
         return values
 
+    def streamline_hemispheres(self, affine: np.ndarray) -> dict[str, np.ndarray]:
+        """Boolean masks splitting streamlines into left / right / inter.
+
+        A streamline has TWO endpoints, so unlike a voxel it need not belong
+        to one hemisphere: in the dTOR tractogram 16.8% of streamlines are
+        interhemispheric. That is far too many to drop (they are exactly the
+        commissural system) and counting them on both sides would make the
+        two shares sum past the whole, so they get their own category and
+        the three partition the tractogram exactly.
+
+        Hemisphere is the sign of the endpoint's world x, MNI putting the
+        midline at 0; a streamline with an endpoint exactly on the midline
+        is counted as interhemispheric rather than silently assigned.
+        """
+        world_x = (
+            affine[0, 0] * self.endpoints_start[:, 0]
+            + affine[0, 1] * self.endpoints_start[:, 1]
+            + affine[0, 2] * self.endpoints_start[:, 2]
+            + affine[0, 3]
+        )
+        world_x_end = (
+            affine[0, 0] * self.endpoints_end[:, 0]
+            + affine[0, 1] * self.endpoints_end[:, 1]
+            + affine[0, 2] * self.endpoints_end[:, 2]
+            + affine[0, 3]
+        )
+        left = (world_x < 0) & (world_x_end < 0)
+        right = (world_x > 0) & (world_x_end > 0)
+        return {"left": left, "right": right, "inter": ~(left | right)}
+
     def product_weight_stats(self) -> dict[str, dict[str, float]]:
         """Per-target sum/mean/sd of the RAW product weights, over ALL streamlines.
 
@@ -416,8 +446,9 @@ def _networkmap_path(output_dir: str | Path, target: str) -> Path:
     return Path(output_dir) / f"target-{target}_lens-functional_networkmap.nii.gz"
 
 
-def _functional_diversity_path(output_dir: str | Path) -> Path:
-    return Path(output_dir) / "lens-functional_desc-diversity_map.nii.gz"
+def diversity_map_path(output_dir: str | Path, lens: str) -> Path:
+    """Where a lens's diversity map lives. One per lens, no target axis."""
+    return Path(output_dir) / f"lens-{lens}_desc-diversity_map.nii.gz"
 
 
 def effective_n_systems(presence: np.ndarray) -> np.ndarray:
@@ -444,6 +475,51 @@ def effective_n_systems(presence: np.ndarray) -> np.ndarray:
     np.log(p, out=log_p, where=p > 0)
     out[ok] = np.exp(-(p * log_p).sum(axis=0))
     return out
+
+
+def write_diversity_map(
+    maps: dict[str, "nib.Nifti1Image"],
+    lens: str,
+    output_dir: str | Path,
+) -> Path | None:
+    """Write a lens's diversity map from its family of per-target maps.
+
+    Presence is the POSITIVE part of each map. That choice is load-bearing and
+    was made by measurement on the bundled 22-map NT atlas: ``|r|`` instead
+    collapses the map's spread from sd 5.05 to 1.19, because counting
+    anti-coupled voxels as present leaves almost every voxel maximally mixed.
+
+    Which family to summarize matters as much. For the focal lens it is the
+    z-scored PATTERNS, not the densities: every tracer binds nearly
+    everywhere, so a density-based map sits at a near-constant ~18 of 22
+    systems (sd 1.69) and carries no information, while the patterns give
+    median 7.5 (sd 4.5). Read the focal map knowing it correlates r = +0.56
+    with a gray-matter prior -- about a third of it is "how much gray matter
+    is here", which the functional map is nearly free of (r = +0.08).
+
+    Targets that are empty everywhere are skipped, so an absent target does
+    not count as a system that happens to be missing at every voxel. Returns
+    None when fewer than two targets carry any signal, since a diversity of
+    one target is definitionally 1 everywhere.
+    """
+    import nibabel as nib_mod
+
+    stacked, reference = [], None
+    for image in maps.values():
+        data = np.asarray(image.dataobj, dtype=np.float64)
+        if not np.any(np.isfinite(data) & (data > 0)):
+            continue
+        stacked.append(np.clip(np.nan_to_num(data, nan=0.0), 0.0, None).reshape(-1))
+        reference = reference or image
+    if len(stacked) < 2 or reference is None:
+        return None
+
+    values = effective_n_systems(np.vstack(stacked))
+    volume = values.reshape(reference.shape).astype(np.float32)
+    path = diversity_map_path(output_dir, lens)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    nib_mod.save(nib_mod.Nifti1Image(volume, reference.affine), path)
+    return path
 
 
 def _write_functional_diversity_map(
@@ -473,7 +549,7 @@ def _write_functional_diversity_map(
     presence = np.clip(mean_correlations[:, informative].T, 0.0, None)  # (k_inf, n_vox)
     volume = np.full(tuple(mask_shape), np.nan, dtype=np.float32)
     volume[mask_indices[0], mask_indices[1], mask_indices[2]] = effective_n_systems(presence)
-    path = _functional_diversity_path(output_dir)
+    path = diversity_map_path(output_dir, "functional")
     path.parent.mkdir(parents=True, exist_ok=True)
     nib.save(nib.Nifti1Image(volume, np.asarray(mask_affine)), path)
     return path
@@ -1187,11 +1263,24 @@ def _write_structural_networkmaps(
 ) -> list[Path]:
     """Write one weighted track-density map per target, on the set's grid.
 
-    ``tckmap -tck_weights_in`` with each target's z-scored product weights:
-    every voxel a streamline traverses accumulates that streamline's weight,
-    which is the voxel-space picture behind the scalar the structural lens
-    later reports per lesion. Prepare-only outputs; nothing reads them at
-    run time.
+    ``tckmap -tck_weights_in`` with each target's RAW product weights: every
+    voxel a streamline traverses accumulates that streamline's weight, so the
+    map is the voxel-space picture of where a target's connectivity mass
+    lives -- exactly the total the ``share`` aggregate takes a fraction of.
+    Prepare-only outputs; nothing reads them at run time.
+
+    RAW, not the z-scored weights the per-streamline ``mean`` reports. The
+    raw endpoint products are strongly right-skewed (measured on the bundled
+    NT maps: skew 0.4 to 10.9), so z-scoring puts 48-76% of streamlines
+    BELOW zero, and tckmap then accumulates signed contributions along each
+    path. Two failures follow. A voxel carrying heavy traffic can cancel to
+    ~0 and become indistinguishable from one no streamline touches, which
+    conflates "no connectivity" with "average connectivity". And the picture
+    stops matching the number: ``share`` integrates raw weights via
+    :meth:`StructuralProduct.product_weight_stats`, so a signed map answers a
+    different question from the scalar beside it. Standardization belongs on
+    the per-streamline scalar, where it makes targets comparable; it has no
+    place in a quantity that is summed along a path.
 
     MRtrix's absence degrades gracefully (a warning, no maps): the
     structural product itself is pure numpy/nibabel and remains fully
@@ -1217,7 +1306,7 @@ def _write_structural_networkmaps(
         )
         return []
 
-    weights = prod.combined_values("product")
+    raw = prod.endpoint_values_raw
     paths = []
     target_iter = progress_bar(
         list(enumerate(refset.targets)),
@@ -1228,7 +1317,11 @@ def _write_structural_networkmaps(
     with tempfile.TemporaryDirectory(prefix="lacuna_ntf_weights_") as tmp:
         for j, target in target_iter:
             weights_path = Path(tmp) / f"{target}.txt"
-            np.savetxt(weights_path, weights[:, j].astype(np.float64), fmt="%.9g")
+            # One target at a time: a whole-brain tractogram has millions of
+            # streamlines, and materializing every target's float64 column at
+            # once would cost several GB for no benefit.
+            column = raw[:, 0, j].astype(np.float64) * raw[:, 1, j].astype(np.float64)
+            np.savetxt(weights_path, column, fmt="%.9g")
             out_path = _structural_networkmap_path(output_dir, target)
             out_path.parent.mkdir(parents=True, exist_ok=True)
             mrtrix_mod.compute_weighted_tdi_map(

@@ -1178,3 +1178,125 @@ class TestStoredDensityCombineRule:
             metadata={"density_source": "affine_inverse"},
         )
         assert prod.combined_values("mean").shape == (4, 1)
+
+
+class TestStructuralNetworkMapWeights:
+    """tckmap must accumulate RAW products, never the z-scored weights.
+
+    Raw endpoint products are right-skewed, so z-scoring puts most streamlines
+    below zero and tckmap then sums signed contributions along each path: a
+    busy voxel can cancel to ~0 and read like one no streamline touches. The
+    map also has to match ``share``, which integrates the raw total.
+    """
+
+    def test_weights_written_for_tckmap_are_raw_not_zscored(self, tmp_path, monkeypatch):
+        import nibabel as nib
+        import numpy as np
+        from nibabel.streamlines import Tractogram
+
+        import lacuna.utils.mrtrix as mrtrix_mod
+        from lacuna.reference.products import build_structural_product
+
+        # Endpoints exactly at in-support voxel centres, so the products are
+        # real and varied rather than all zero.
+        rng = np.random.default_rng(51)
+        refset = _make_refset("tdi", {"A": rng.uniform(1.0, 5.0, len(VOXEL_COORDS))})
+        refset.metadata.update(
+            {"normalize": "zscore", "normalize_params": {"A": {"mean": 2.0, "sd": 0.7}}}
+        )
+        streams = []
+        for start_vox, end_vox in [
+            ((0, 0, 0), (1, 1, 1)),
+            ((0, 0, 1), (1, 1, 0)),
+            ((0, 1, 0), (1, 0, 1)),
+            ((0, 1, 1), (1, 0, 0)),
+        ]:
+            start = np.asarray(start_vox, dtype=np.float64) * 2.0
+            end = np.asarray(end_vox, dtype=np.float64) * 2.0
+            streams.append(np.linspace(start, end, num=3).astype(np.float32))
+        tck = tmp_path / "tdi.tck"
+        nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
+
+        seen: list[np.ndarray] = []
+
+        def fake_tdi(tractogram_path, template, weights_path, output_path, force=False):
+            seen.append(np.loadtxt(weights_path, ndmin=1))
+            nib.save(
+                nib.Nifti1Image(np.zeros(MASK_SHAPE, dtype=np.float32), MASK_AFFINE),
+                str(output_path),
+            )
+
+        monkeypatch.setattr(mrtrix_mod, "check_mrtrix_available", lambda: None)
+        monkeypatch.setattr(mrtrix_mod, "compute_weighted_tdi_map", fake_tdi)
+
+        prod = build_structural_product(refset, tractogram_path=tck, output_dir=tmp_path)
+        assert seen, "tckmap was never called"
+        written = seen[0]
+
+        raw = prod.endpoint_values_raw
+        expected = raw[:, 0, 0].astype(float) * raw[:, 1, 0].astype(float)
+        assert expected.max() > 0, "fixture degenerate: no streamline lands in support"
+        np.testing.assert_allclose(written, expected, rtol=1e-6)
+        assert (written >= 0).all(), "a track-density weight must never be negative"
+
+        # And decisively NOT the z-scored weights the per-streamline scalar
+        # reports -- those go below zero, which is what made the old map cancel.
+        zscored = prod.combined_values("product")[:, 0]
+        assert (zscored < 0).any(), "fixture degenerate: z-scoring produced no negatives"
+        assert not np.allclose(written, zscored)
+
+
+class TestStreamlineHemispheres:
+    """A streamline has TWO endpoints, so it needs three categories.
+
+    16.8% of the dTOR tractogram is interhemispheric: too many to drop (they
+    are the commissural system) and impossible to count on both sides without
+    the shares summing past the whole.
+    """
+
+    @staticmethod
+    def _product(tmp_path, starts, ends):
+        import numpy as np
+
+        from lacuna.reference.products import StructuralProduct
+
+        return StructuralProduct(
+            set_name="s",
+            targets=["A"],
+            endpoint_values_raw=np.ones((len(starts), 2, 1), dtype=np.float32),
+            normalization_mean=np.zeros(1),
+            normalization_sd=np.ones(1),
+            endpoints_start=np.asarray(starts, dtype=np.int64),
+            endpoints_end=np.asarray(ends, dtype=np.int64),
+            metadata={},
+        )
+
+    def test_three_categories_partition_the_tractogram(self, tmp_path):
+        import numpy as np
+
+        affine = np.diag([2.0, 2.0, 2.0, 1.0])
+        affine[0, 3] = -3.0  # world x over four planes: -3, -1, +1, +3
+        prod = self._product(
+            tmp_path,
+            starts=[(0, 0, 0), (2, 0, 0), (0, 0, 0), (3, 0, 0)],
+            ends=[(1, 0, 0), (3, 0, 0), (2, 0, 0), (0, 0, 0)],
+        )
+        hemis = prod.streamline_hemispheres(affine)
+        assert list(hemis["left"]) == [True, False, False, False]
+        assert list(hemis["right"]) == [False, True, False, False]
+        assert list(hemis["inter"]) == [False, False, True, True]
+        # Exactly one category per streamline: nothing dropped, nothing double
+        # counted -- which is the whole reason there are three and not two.
+        stacked = np.vstack([hemis["left"], hemis["right"], hemis["inter"]])
+        assert (stacked.sum(axis=0) == 1).all()
+
+    def test_a_midline_endpoint_counts_as_interhemispheric(self, tmp_path):
+        import numpy as np
+
+        affine = np.diag([2.0, 2.0, 2.0, 1.0])
+        affine[0, 3] = -2.0  # world x: -2, 0, +2, +4 -- index 1 is the midline
+        prod = self._product(tmp_path, starts=[(1, 0, 0)], ends=[(0, 0, 0)])
+        hemis = prod.streamline_hemispheres(affine)
+        # Assigned, not silently dropped into a hemisphere it only half meets.
+        assert hemis["inter"][0]
+        assert not hemis["left"][0] and not hemis["right"][0]

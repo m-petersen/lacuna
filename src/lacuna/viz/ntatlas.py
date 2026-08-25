@@ -48,7 +48,7 @@ _PANELS = (
         False,
     ),
     (
-        "Structural network map (track density from endpoint-product weights)",
+        "Structural network map (weighted track density; raw endpoint products)",
         "target-{target}_lens-structural_networkmap.nii.gz",
         "lacuna prepare ntf --struct-connectome-path ... (needs MRtrix3)",
         False,
@@ -112,11 +112,6 @@ def _source_line(map_id: str | None) -> str:
     return " &middot; ".join(parts)
 
 
-#: The atlas-level map: one per set, no target axis, so it has no place in
-#: the per-target grid below and would otherwise never be seen.
-DIVERSITY_MAP_FILENAME = "lens-functional_desc-diversity_map.nii.gz"
-
-
 def _gm_mask_for(img):
     """The MNI gray-matter mask on *img*'s grid, or None if it would blank it.
 
@@ -149,18 +144,36 @@ def _diversity_section(atlas_dir: Path) -> list[str]:
     than opening it: the per-target maps are what the atlas IS, this is a
     derived summary of them.
     """
-    path = atlas_dir / DIVERSITY_MAP_FILENAME
-    if not path.exists():
+    from lacuna.reference.products import diversity_map_path
+
+    captions = {
+        "focal": "Diversity of the raw NT maps",
+        "functional": "Diversity of the functional network maps",
+        "structural": "Diversity of the structural network maps",
+    }
+    panels = [
+        (captions[lens], diversity_map_path(atlas_dir, lens))
+        for lens in ("focal", "functional", "structural")
+        if diversity_map_path(atlas_dir, lens).exists()
+    ]
+    if not panels:
         return []
-    caption = "Network diversity (effective number of co-present networks per voxel)"
-    png = _render_panel_png(path)
-    return [
+    parts = [
         "<h2>Atlas-level</h2>",
         "<div class='target'>",
-        f"<div class='panel' style='max-width:920px'><div class='caption'>{caption}</div>",
-        f"<img src='data:image/png;base64,{png}' alt='{caption}'/>",
-        "</div></div>",
+        "<p class='source'>Effective number of co-present targets per voxel, one map "
+        "per lens.</p>",
+        "<div class='row'>",
     ]
+    for caption, path in panels:
+        png = _render_panel_png(path)
+        parts += [
+            f"<div class='panel'><div class='caption'>{caption}</div>",
+            f"<img src='data:image/png;base64,{png}' alt='{caption}'/>",
+            "</div>",
+        ]
+    parts += ["</div></div>"]
+    return parts
 
 
 def _render_panel_png(nifti_path: Path, gm_mask: bool = False) -> str:

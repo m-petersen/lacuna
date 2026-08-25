@@ -111,11 +111,19 @@ def straddling_atlas(tmp_path):
     maps = {}
     for name in ("T1", "T2"):
         data = np.zeros(shape, dtype=np.float32)
-        for (x, y, z), v in zip(coords, rng.standard_normal(len(coords)), strict=True):
+        # POSITIVE values with the identity normalization recorded: the focal
+        # share is taken on the DENSITY, so the set must be able to produce
+        # one, and a density has to be non-negative for a sum to mean anything.
+        for (x, y, z), v in zip(coords, rng.uniform(1.0, 5.0, len(coords)), strict=True):
             data[x, y, z] = v
         maps[name] = nib.Nifti1Image(data, affine)
     refset = ReferenceMapSet(
-        name="straddle", maps=maps, space=SPACE, resolution=2.0, domain="custom"
+        name="straddle",
+        maps=maps,
+        space=SPACE,
+        resolution=2.0,
+        domain="custom",
+        metadata={"normalize": "none"},
     )
 
     conn = tmp_path / "straddle_conn"
@@ -914,6 +922,33 @@ class TestFunctionalSpatial:
         affine[0, 3] = -2.0  # world x: -2, 0, +2, +4 -- index 1 is the midline
         left, right = analysis._hemisphere_masks(affine, (4, 1, 1))
         assert not left[1, 0, 0] and not right[1, 0, 0]
+
+    def test_focal_hemisphere_share_is_one_for_the_side_the_lesion_fills(
+        self, straddling_atlas
+    ):
+        """Same invariant as the functional lens, on the density.
+
+        A lesion filling the whole LEFT hemisphere takes all of every
+        target's left-hemisphere density (1.0) and none of its right (0.0 --
+        a measurement, not NaN, so a unilateral lesion carries no null).
+        """
+        from lacuna.analysis.fingerprint import Fingerprint
+
+        root, affine, shape = straddling_atlas
+        lesion = np.zeros(shape, dtype=np.float32)
+        lesion[:2] = 1.0  # world x < 0 for these voxel planes
+        subject = SubjectData(
+            mask_img=nib.Nifti1Image(lesion, affine),
+            space=SPACE, resolution=2.0, metadata={"subject_id": "sub-01"},
+        )
+        results = Fingerprint(
+            refset_dir=root, lenses=["focal"], focal_score="all"
+        ).run(subject).results["Fingerprint"]
+        left = results["fingerprint_straddle_focal_shareleft"]
+        right = results["fingerprint_straddle_focal_shareright"]
+        for target in left.data:
+            assert left.data[target] == pytest.approx(1.0), target
+            assert right.data[target] == pytest.approx(0.0), target
 
     def test_hemisphere_share_is_one_for_the_hemisphere_the_lesion_fills(
         self, straddling_atlas

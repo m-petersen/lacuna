@@ -251,12 +251,16 @@ class TestPrepareProducts:
         (atlas_dir / FUNCTIONAL_PRODUCT_FILENAME).write_bytes(b"stub")
         (atlas_dir / STRUCTURAL_PRODUCT_FILENAME).write_bytes(b"stub")
         (atlas_dir / "report.html").write_text("<html></html>")
+        # The diversity maps are products too, and are cached like the rest.
+        for lens in ("focal", "structural"):
+            (atlas_dir / f"lens-{lens}_desc-diversity_map.nii.gz").write_bytes(b"stub")
 
         def fail_if_called(*_a, **_kw):
             raise AssertionError("nothing should be recomputed")
 
         monkeypatch.setattr(fp_mod, "build_functional_product", fail_if_called)
         monkeypatch.setattr(fp_mod, "build_structural_product", fail_if_called)
+        monkeypatch.setattr(fp_mod, "write_diversity_map", fail_if_called)
         monkeypatch.setattr(viz_mod, "build_ntatlas_report", fail_if_called)
 
         rc = run_prepare_fingerprint_cli(
