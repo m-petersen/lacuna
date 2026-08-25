@@ -141,6 +141,34 @@ class TestEffectiveNSystems:
             effective_n_systems(base), effective_n_systems(base * 100.0)
         )
 
+    def test_non_finite_values_are_absence_not_dominance(self):
+        """An infinity must not read as "one target owns this voxel".
+
+        np.nan_to_num turns inf into 1.8e308, which then takes the whole of
+        its voxel's composition and yields a diversity of exactly 1 -- an
+        artifact indistinguishable from a real, strongly selective voxel.
+        """
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.reference.products import write_diversity_map
+
+        affine = np.eye(4)
+        a = np.array([[[1.0, np.inf, 2.0]]], dtype=np.float32)
+        b = np.ones((1, 1, 3), dtype=np.float32)
+        import tempfile
+        from pathlib import Path as _Path
+
+        out = _Path(tempfile.mkdtemp())
+        path = write_diversity_map(
+            {"A": nib.Nifti1Image(a, affine), "B": nib.Nifti1Image(b, affine)}, "focal", out
+        )
+        values = np.asarray(nib.load(path).dataobj).ravel()
+        # Voxel 1: A is not a measurement there, B is -- one present target.
+        assert values[1] == pytest.approx(1.0)
+        # Voxel 0 has both, so it must exceed the single-target floor.
+        assert values[0] > 1.0
+
     def test_empty_voxel_is_nan_not_zero(self):
         """No system present is absent data -- 0 is outside the statistic's range."""
         from lacuna.reference.products import effective_n_systems

@@ -504,13 +504,25 @@ def write_diversity_map(
     """
     import nibabel as nib_mod
 
-    stacked, reference = [], None
-    for image in maps.values():
+    stacked: list[np.ndarray] = []
+    reference = None
+    for target, image in maps.items():
         data = np.asarray(image.dataobj, dtype=np.float64)
-        if not np.any(np.isfinite(data) & (data > 0)):
+        present = np.isfinite(data) & (data > 0)
+        if not present.any():
             continue
-        stacked.append(np.clip(np.nan_to_num(data, nan=0.0), 0.0, None).reshape(-1))
-        reference = reference or image
+        if reference is None:
+            reference = image
+        elif image.shape != reference.shape:
+            raise ReferenceSetError(
+                f"Cannot build the {lens} diversity map: target '{target}' is "
+                f"{image.shape} but the set's grid is {reference.shape}."
+            )
+        # Non-finite AND non-positive voxels are absence. np.nan_to_num would
+        # turn an infinity into 1.8e308, which then dominates its voxel's
+        # composition entirely and reads as "one target present here" -- an
+        # artifact indistinguishable from a real finding.
+        stacked.append(np.where(present, data, 0.0).reshape(-1))
     if len(stacked) < 2 or reference is None:
         return None
 

@@ -112,6 +112,32 @@ def _source_line(map_id: str | None) -> str:
     return " &middot; ".join(parts)
 
 
+#: Resampled GM masks by grid. Every target in an atlas shares one grid, so
+#: without this the mask is rebuilt once per panel -- 0.62 s x 22 targets.
+_GM_MASK_CACHE: dict[tuple, "np.ndarray"] = {}
+
+
+def _gm_mask_on_grid(img):
+    """The MNI gray-matter mask resampled onto *img*'s grid, cached."""
+    import numpy as np
+    from nilearn.datasets import load_mni152_gm_mask
+    from nilearn.image import resample_to_img
+
+    key = (img.shape, img.affine.tobytes())
+    cached = _GM_MASK_CACHE.get(key)
+    if cached is None:
+        mask = resample_to_img(
+            load_mni152_gm_mask(resolution=2),
+            img,
+            interpolation="nearest",
+            force_resample=True,
+            copy_header=True,
+        )
+        cached = np.asarray(mask.dataobj) > 0
+        _GM_MASK_CACHE[key] = cached
+    return cached
+
+
 def _gm_mask_for(img):
     """The MNI gray-matter mask on *img*'s grid, or None if it would blank it.
 
@@ -119,17 +145,8 @@ def _gm_mask_for(img):
     the network maps must not be masked, and for the template caveat.
     """
     import numpy as np
-    from nilearn.datasets import load_mni152_gm_mask
-    from nilearn.image import resample_to_img
 
-    mask = resample_to_img(
-        load_mni152_gm_mask(resolution=2),
-        img,
-        interpolation="nearest",
-        force_resample=True,
-        copy_header=True,
-    )
-    mask_data = np.asarray(mask.dataobj) > 0
+    mask_data = _gm_mask_on_grid(img)
     if not (mask_data & (np.asarray(img.dataobj) != 0)).any():
         return None
     return mask_data

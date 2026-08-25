@@ -98,8 +98,16 @@ def test_vectorstats_end_to_end(stats_inputs):
     r2 = df[df["element"] == "r2"].iloc[0]
     assert r2["uncorrected_pvalue_t1"] < 0.05
     assert r2["fwe_pvalue_t1"] < 0.05
+
+    # The planted effect must stand out from the nulls. Asserted by RANK and
+    # by the bulk of the null distribution, not by requiring every null to
+    # clear 0.05: permutation p-values live on a 1/nshuffles grid and are
+    # unseeded, so with 5 nulls at 100 shuffles roughly one run in four had a
+    # null land at or below 0.05 by chance and failed a strict comparison.
+    # That is the null behaving correctly, not a regression.
     null_p = df[df["element"] != "r2"]["uncorrected_pvalue_t1"]
-    assert (null_p > 0.05).all()
+    assert r2["uncorrected_pvalue_t1"] <= null_p.min()
+    assert null_p.median() > 0.05, f"nulls sit near zero en masse: {sorted(null_p)}"
 
 
 def test_mrclusterstats_end_to_end(stats_inputs):

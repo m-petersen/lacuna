@@ -863,10 +863,20 @@ class Fingerprint(BaseAnalysis):
                 hemis = self._hemisphere_masks(
                     refset.get_map(refset.targets[0]).affine, lesion.shape
                 )
+                # Sample the DENSITY at the lesion's voxels rather than
+                # building the whole volume: the numerator needs a few hundred
+                # values and reconstructing all ~900k per target per subject
+                # cost 0.35 s a pass, i.e. 35 s of repeat work for 100 lesions.
+                # The denominators are whole-volume but constant, so they stay
+                # cached in _focal_density_mass.
+                ijk = np.argwhere(lesion)
+                ijk_by_hemi = {
+                    "left": np.argwhere(lesion & hemis[0]),
+                    "right": np.argwhere(lesion & hemis[1]),
+                }
                 for target in refset.targets:
-                    density = refset.density_array(target)
                     total = self._focal_density_mass(refset, target)
-                    vals = density[lesion]
+                    vals = refset.density_values(target, ijk) if ijk.size else np.empty(0)
                     vals = vals[np.isfinite(vals)]
                     share[target] = float(vals.sum() / total) if total > 0 else float("nan")
                     # Within-hemisphere denominators, as for the functional
@@ -881,8 +891,16 @@ class Fingerprint(BaseAnalysis):
                         hemi_total = self._focal_density_mass(
                             refset, target, hemi=name, hemi_mask=hemi_mask
                         )
-                        hemi_vals = density[lesion & hemi_mask]
+                        hemi_ijk = ijk_by_hemi[name]
+                        hemi_vals = (
+                            refset.density_values(target, hemi_ijk)
+                            if hemi_ijk.size
+                            else np.empty(0)
+                        )
                         hemi_vals = hemi_vals[np.isfinite(hemi_vals)]
+                        # NaN only when the DENOMINATOR is empty: a lesion that
+                        # does not reach a hemisphere destroyed none of it,
+                        # which is a measurement, not a missing value.
                         out[target] = (
                             float(hemi_vals.sum() / hemi_total)
                             if hemi_total > 0
@@ -1206,22 +1224,42 @@ class Fingerprint(BaseAnalysis):
             # would discard the commissural system; counting them on both
             # sides would push left + right past the whole. Each category is
             # normalized within itself, so the three are comparable.
-            hemis = prod.streamline_hemispheres(
-                self._refsets[set_name].get_map(prod.targets[0]).affine
-            )
-            raw = prod.endpoint_values_raw
-            for category, member in hemis.items():
-                values: dict[str, float] = {}
-                hit = np.intersect1d(intersecting_ids, np.flatnonzero(member))
+            #
+            # Computed only when asked for. Each target costs one pass over
+            # every streamline, so on a whole-brain tractogram building all
+            # three categories unconditionally cost ~5 s PER LESION that a
+            # --structural-score mean run would then throw away.
+            hemi_wanted = [
+                a
+                for a in self._selected_aggregates(
+                    self.structural_score, self.STRUCTURAL_SCORES
+                )
+                if a in ("shareleft", "shareright", "shareinter")
+            ]
+            if hemi_wanted:
+                hemis = prod.streamline_hemispheres(
+                    self._refsets[set_name].get_map(prod.targets[0]).affine
+                )
+                raw = prod.endpoint_values_raw
+                per_category: dict[str, dict[str, float]] = {
+                    f"share{name}": {} for name in hemis
+                }
                 for j, target in enumerate(prod.targets):
+                    # ONE multiplication per target, reused by all three
+                    # categories -- it was previously redone for each.
                     column = raw[:, 0, j].astype(np.float64) * raw[:, 1, j].astype(np.float64)
-                    denominator = float(column[member].sum())
-                    values[target] = (
-                        float(column[hit].sum() / denominator)
-                        if denominator > 0
-                        else float("nan")
-                    )
-                aggregates[f"share{category}"] = values
+                    for name, member in hemis.items():
+                        denominator = float(column[member].sum())
+                        # Index the intersecting rows directly instead of
+                        # materializing every member index: the lesion touches
+                        # a handful of streamlines, the category holds millions.
+                        hit = intersecting_ids[member[intersecting_ids]]
+                        per_category[f"share{name}"][target] = (
+                            float(column[hit].sum() / denominator)
+                            if denominator > 0
+                            else float("nan")
+                        )
+                aggregates.update(per_category)
         elif "share" in self._selected_aggregates(
             self.structural_score, self.STRUCTURAL_SCORES
         ):
