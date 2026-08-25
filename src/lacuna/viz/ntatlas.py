@@ -25,24 +25,28 @@ from lacuna.utils.progress import progress_bar
 NTATLAS_REPORT_FILENAME = "report.html"
 
 #: The three panels of a target row: (column title, filename template,
-#: hint shown when the file is not built yet, GM-mask for display?).
-#: The NT map and the functional network map are gray-matter signals, so
-#: CSF/ventricle spill-in is masked out FOR DISPLAY ONLY (the analysis is
-#: untouched); the structural network map is white-matter track density and
-#: must not be GM-masked.
+#: hint shown when the file is not built yet).
+#:
+#: Every panel shows the map as the ANALYSIS sees it -- no display-only
+#: masking. A GM mask used to be applied to the first two, which was wrong
+#: three ways: it came from nilearn's ICBM152-2009 grid resampled onto this
+#: MNI152NLin6Asym atlas, so its boundary was a registration artifact; the
+#: functional network map is a whole-brain correlation map, not a
+#: gray-matter signal, so masking hid the white matter the lens actually
+#: scores; and it made the picture disagree with the number, since `share`
+#: integrates 100% of a map's positive mass while the masked panel showed
+#: 94%. On the NT map it removed 19% of the support for 0.1% of the mass.
 _PANELS = (
-    ("NT map (z-scored; focal lens input; GM-masked for display)", "{target}.nii.gz", None, True),
+    ("NT map (z-scored; focal lens input)", "{target}.nii.gz", None),
     (
-        "Functional network map (mean voxel correlation; GM-masked for display)",
+        "Functional network map (mean voxel correlation)",
         "target-{target}_lens-functional_networkmap.nii.gz",
         "lacuna prepare ntf --func-connectome-path ...",
-        True,
     ),
     (
         "Structural network map (track density from endpoint-product weights)",
         "target-{target}_lens-structural_networkmap.nii.gz",
         "lacuna prepare ntf --struct-connectome-path ... (needs MRtrix3)",
-        False,
     ),
 )
 
@@ -75,26 +79,6 @@ def _target_systems() -> dict[str, str]:
     return lookup
 
 
-def _gm_mask_for(img):
-    """The MNI GM mask on *img*'s grid, or None when masking would blank it.
-
-    Display-only: GM masking removes CSF/ventricle spill-in from the
-    gray-matter panels. When the intersection is empty (e.g. a tiny test
-    volume off the GM), fall back to no mask rather than an empty plot.
-    """
-    import numpy as np
-    from nilearn.datasets import load_mni152_gm_mask
-    from nilearn.image import resample_to_img
-
-    mask = resample_to_img(
-        load_mni152_gm_mask(resolution=2), img, interpolation="nearest", force_resample=True
-    )
-    mask_data = np.asarray(mask.dataobj) > 0
-    if not (mask_data & (np.asarray(img.dataobj) != 0)).any():
-        return None
-    return mask_data
-
-
 def _source_line(map_id: str | None) -> str:
     """Human-readable per-map attribution from a NiSpace map id.
 
@@ -122,7 +106,7 @@ def _source_line(map_id: str | None) -> str:
     return " &middot; ".join(parts)
 
 
-def _render_panel_png(nifti_path: Path, gm_mask: bool) -> str:
+def _render_panel_png(nifti_path: Path) -> str:
     """One map as a base64 PNG (ortho stat-map view on the MNI background)."""
     import warnings
 
@@ -140,12 +124,6 @@ def _render_panel_png(nifti_path: Path, gm_mask: bool) -> str:
         warnings.simplefilter("ignore")
         from nilearn.plotting import plot_stat_map
 
-        if gm_mask:
-            mask_data = _gm_mask_for(img)
-            if mask_data is not None:
-                data = np.asarray(img.dataobj).copy()
-                data[~mask_data] = 0
-                img = nib.Nifti1Image(data, img.affine)
         # robust vmax: nilearn's default (the map's max) lets a few extreme
         # voxels wash out the contrast, notably in the track-density
         # structural network maps
@@ -208,11 +186,11 @@ def build_ntatlas_report(atlas_dir: str | Path, output_path: str | Path | None =
         if source:
             parts.append(f"<p class='source'>{source}</p>")
         parts.append("<div class='row'>")
-        for caption, template, hint, gm_mask in _PANELS:
+        for caption, template, hint in _PANELS:
             nifti_path = atlas_dir / template.format(target=target)
             parts.append(f"<div class='panel'><div class='caption'>{caption}</div>")
             if nifti_path.exists():
-                png = _render_panel_png(nifti_path, gm_mask=gm_mask)
+                png = _render_panel_png(nifti_path)
                 parts.append(f"<img src='data:image/png;base64,{png}' alt='{caption}'/>")
             else:
                 parts.append(f"<div class='missing'>not built &mdash; {hint}</div>")

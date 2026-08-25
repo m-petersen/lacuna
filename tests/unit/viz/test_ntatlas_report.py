@@ -83,12 +83,16 @@ class TestBuildNtatlasReport:
         assert "n = 13" in html
         assert "savli2012" in html
 
-    def test_captions_state_scale_and_masking(self, atlas_dir):
+    def test_captions_state_the_scale_and_claim_no_masking(self, atlas_dir):
         html = build_ntatlas_report(atlas_dir).read_text()
         assert "z-scored" in html
-        assert "GM-masked for display" in html
-        # The structural panel must NOT claim GM masking (it is WM density).
         assert "track density" in html
+        # Panels show the map as the ANALYSIS sees it. Display-only GM masking
+        # was removed: it came from a different template, hid the white matter
+        # the functional lens scores, and made the picture disagree with
+        # `share`, which integrates the whole positive mass.
+        assert "GM-masked" not in html
+        assert "masked for display" not in html
 
     def test_report_is_self_contained(self, atlas_dir):
         html = build_ntatlas_report(atlas_dir).read_text()
