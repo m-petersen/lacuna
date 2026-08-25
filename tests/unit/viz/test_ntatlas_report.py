@@ -83,16 +83,24 @@ class TestBuildNtatlasReport:
         assert "n = 13" in html
         assert "savli2012" in html
 
-    def test_captions_state_the_scale_and_claim_no_masking(self, atlas_dir):
+    def test_only_the_raw_nt_panel_claims_gm_masking(self, atlas_dir):
+        """GM masking is display-only and applies to the tracer maps alone.
+
+        A tracer map is a gray-matter measurement, so its CSF fringe is
+        spill-in. The functional network map is a whole-brain correlation map
+        and the structural one is white-matter track density -- masking either
+        to gray matter would hide the tissue those lenses actually score.
+        """
         html = build_ntatlas_report(atlas_dir).read_text()
         assert "z-scored" in html
         assert "track density" in html
-        # Panels show the map as the ANALYSIS sees it. Display-only GM masking
-        # was removed: it came from a different template, hid the white matter
-        # the functional lens scores, and made the picture disagree with
-        # `share`, which integrates the whole positive mass.
-        assert "GM-masked" not in html
-        assert "masked for display" not in html
+        # The captions repeat once per target row, so compare counts rather
+        # than positions: every GM-masked claim must belong to an NT panel.
+        assert html.count("GM-masked") == html.count("NT map (z-scored")
+        assert html.count("NT map (z-scored") >= 1
+        for other in ("Functional network map (", "Structural network map ("):
+            start = html.index(other)
+            assert "GM-masked" not in html[start : html.index("</div>", start)]
 
     def test_report_is_self_contained(self, atlas_dir):
         html = build_ntatlas_report(atlas_dir).read_text()
@@ -268,3 +276,35 @@ class TestLesionOverlapFacet:
             assert p.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
         # z labels come from the affine (2mm grid starting at 0)
         assert stack.z_mm == [float(k * 2.0) for k in stack.z_indices]
+
+
+class TestDiversitySection:
+    """The atlas-level diversity map must be rendered, once.
+
+    It is written by `prepare ntf` into the atlas directory but has no target
+    axis, so it has no row in the per-target grid -- before this it existed on
+    disk and appeared nowhere a reader would look.
+    """
+
+    def test_absent_when_not_prepared(self, atlas_dir):
+        html = build_ntatlas_report(atlas_dir).read_text()
+        assert "Atlas-level" not in html
+
+    def test_rendered_once_at_the_end(self, atlas_dir):
+        import nibabel as nib
+        import numpy as np
+
+        from lacuna.viz.ntatlas import DIVERSITY_MAP_FILENAME
+
+        reference = nib.load(next(atlas_dir.glob("[!t]*.nii.gz")))
+        data = np.abs(np.asarray(reference.dataobj)) + 1.0
+        nib.save(
+            nib.Nifti1Image(data.astype("float32"), reference.affine),
+            atlas_dir / DIVERSITY_MAP_FILENAME,
+        )
+        html = build_ntatlas_report(atlas_dir).read_text()
+        assert html.count("Atlas-level") == 1
+        assert "effective number of co-present networks" in html
+        # It closes the report rather than opening it: the per-target maps are
+        # what the atlas IS, this is a derived summary of them.
+        assert html.index("Atlas-level") > html.index("NT map (z-scored")

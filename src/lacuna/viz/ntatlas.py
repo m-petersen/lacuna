@@ -25,30 +25,36 @@ from lacuna.utils.progress import progress_bar
 NTATLAS_REPORT_FILENAME = "report.html"
 
 #: The three panels of a target row: (column title, filename template,
-#: hint shown when the file is not built yet).
+#: hint shown when the file is not built yet, GM-mask for display?).
 #:
-#: Every panel shows the map as the ANALYSIS sees it -- no display-only
-#: masking. A GM mask used to be applied to the first two, which was wrong
-#: three ways: it came from nilearn's ICBM152-2009 grid resampled onto this
-#: MNI152NLin6Asym atlas, so its boundary was a registration artifact; the
-#: functional network map is a whole-brain correlation map, not a
-#: gray-matter signal, so masking hid the white matter the lens actually
-#: scores; and it made the picture disagree with the number, since `share`
-#: integrates 100% of a map's positive mass while the masked panel showed
-#: 94%. On the NT map it removed 19% of the support for 0.1% of the mass.
+#: ONLY the raw NT map is masked, and only for display -- the analysis reads
+#: the file untouched. A tracer map is a gray-matter measurement, so its
+#: CSF/ventricle fringe is spill-in that clutters the picture without
+#: carrying signal (it is 19% of the map's support but 0.1% of its positive
+#: mass). The functional network map is a whole-brain correlation map and the
+#: structural one is white-matter track density: masking either to gray
+#: matter would hide the tissue those lenses actually score.
+#:
+#: The mask is nilearn's MNI152 gray-matter mask, which comes from the
+#: ICBM152-2009 template and is resampled onto this MNI152NLin6Asym grid --
+#: so its boundary is approximate. Acceptable for cropping a display fringe;
+#: it must never be used to restrict an analysis.
 _PANELS = (
-    ("NT map (z-scored; focal lens input)", "{target}.nii.gz", None),
+    ("NT map (z-scored; focal lens input; GM-masked for display)", "{target}.nii.gz", None, True),
     (
         "Functional network map (mean voxel correlation)",
         "target-{target}_lens-functional_networkmap.nii.gz",
         "lacuna prepare ntf --func-connectome-path ...",
+        False,
     ),
     (
         "Structural network map (track density from endpoint-product weights)",
         "target-{target}_lens-structural_networkmap.nii.gz",
         "lacuna prepare ntf --struct-connectome-path ... (needs MRtrix3)",
+        False,
     ),
 )
+
 
 _STYLE = """
 body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 1400px;
@@ -106,7 +112,58 @@ def _source_line(map_id: str | None) -> str:
     return " &middot; ".join(parts)
 
 
-def _render_panel_png(nifti_path: Path) -> str:
+#: The atlas-level map: one per set, no target axis, so it has no place in
+#: the per-target grid below and would otherwise never be seen.
+DIVERSITY_MAP_FILENAME = "lens-functional_desc-diversity_map.nii.gz"
+
+
+def _gm_mask_for(img):
+    """The MNI gray-matter mask on *img*'s grid, or None if it would blank it.
+
+    DISPLAY ONLY, and only for the raw tracer maps -- see ``_PANELS`` for why
+    the network maps must not be masked, and for the template caveat.
+    """
+    import numpy as np
+    from nilearn.datasets import load_mni152_gm_mask
+    from nilearn.image import resample_to_img
+
+    mask = resample_to_img(
+        load_mni152_gm_mask(resolution=2),
+        img,
+        interpolation="nearest",
+        force_resample=True,
+        copy_header=True,
+    )
+    mask_data = np.asarray(mask.dataobj) > 0
+    if not (mask_data & (np.asarray(img.dataobj) != 0)).any():
+        return None
+    return mask_data
+
+
+def _diversity_section(atlas_dir: Path) -> list[str]:
+    """The diversity map, rendered once at the END of the report.
+
+    Written by ``lacuna prepare ntf --func-connectome-path`` but absent from
+    ``_PANELS``, which is a per-target grid -- so before this it existed on
+    disk and nowhere else a reader would look. It closes the report rather
+    than opening it: the per-target maps are what the atlas IS, this is a
+    derived summary of them.
+    """
+    path = atlas_dir / DIVERSITY_MAP_FILENAME
+    if not path.exists():
+        return []
+    caption = "Network diversity (effective number of co-present networks per voxel)"
+    png = _render_panel_png(path)
+    return [
+        "<h2>Atlas-level</h2>",
+        "<div class='target'>",
+        f"<div class='panel' style='max-width:920px'><div class='caption'>{caption}</div>",
+        f"<img src='data:image/png;base64,{png}' alt='{caption}'/>",
+        "</div></div>",
+    ]
+
+
+def _render_panel_png(nifti_path: Path, gm_mask: bool = False) -> str:
     """One map as a base64 PNG (ortho stat-map view on the MNI background)."""
     import warnings
 
@@ -124,17 +181,35 @@ def _render_panel_png(nifti_path: Path) -> str:
         warnings.simplefilter("ignore")
         from nilearn.plotting import plot_stat_map
 
+        if gm_mask:
+            mask_data = _gm_mask_for(img)
+            if mask_data is not None:
+                masked = np.asarray(img.dataobj).copy()
+                masked[~mask_data] = 0
+                img = nib.Nifti1Image(masked, img.affine)
+        data = np.asarray(img.dataobj)
+        finite = data[np.isfinite(data)]
+        # A map with no negative values is not diverging, so it must not be
+        # drawn on a red-blue scale: half the colorbar would stand for values
+        # that cannot occur, and zero would read as a meaningful midpoint.
+        # The diversity map runs 1..n_targets; signed maps keep the diverging
+        # scale, where the sign IS the information.
+        signed = bool(finite.size) and bool((finite < 0).any())
         # robust vmax: nilearn's default (the map's max) lets a few extreme
         # voxels wash out the contrast, notably in the track-density
         # structural network maps
-        _vmin, vmax = _robust_vlim([np.asarray(img.dataobj)], symmetric=True)
+        _vmin, vmax = _robust_vlim([data], symmetric=signed)
+        kwargs = {"vmax": vmax}
+        if not signed:
+            kwargs["cmap"] = "viridis"
+            kwargs["vmin"] = float(finite.min()) if finite.size else 0.0
         display = plot_stat_map(
             img,
             display_mode="ortho",
             colorbar=True,
             annotate=False,
             draw_cross=False,
-            vmax=vmax,
+            **kwargs,
         )
         buffer = io.BytesIO()
         display.savefig(buffer, dpi=90)
@@ -186,17 +261,18 @@ def build_ntatlas_report(atlas_dir: str | Path, output_path: str | Path | None =
         if source:
             parts.append(f"<p class='source'>{source}</p>")
         parts.append("<div class='row'>")
-        for caption, template, hint in _PANELS:
+        for caption, template, hint, gm_mask in _PANELS:
             nifti_path = atlas_dir / template.format(target=target)
             parts.append(f"<div class='panel'><div class='caption'>{caption}</div>")
             if nifti_path.exists():
-                png = _render_panel_png(nifti_path)
+                png = _render_panel_png(nifti_path, gm_mask=gm_mask)
                 parts.append(f"<img src='data:image/png;base64,{png}' alt='{caption}'/>")
             else:
                 parts.append(f"<div class='missing'>not built &mdash; {hint}</div>")
             parts.append("</div>")
         parts.append("</div></div>")
 
+    parts.extend(_diversity_section(atlas_dir))
     parts.append("</body></html>")
     output_path.write_text("\n".join(parts))
     return output_path

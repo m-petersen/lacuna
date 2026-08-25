@@ -118,7 +118,7 @@ def tiny_tck(tmp_path):
 
 
 class TestEffectiveNSystems:
-    """The overlap statistic: exp(Shannon entropy) over the target axis."""
+    """The diversity statistic: exp(Shannon entropy) over the target axis."""
 
     def test_single_dominant_target_scores_one(self):
         from lacuna.reference.products import effective_n_systems
@@ -343,27 +343,27 @@ class TestFunctionalProduct:
         with pytest.raises(ReferenceSetError):
             build_functional_product(refset, connectome_path=fake_connectome, output_dir=tmp_path)
 
-    def test_overlap_map_is_written_and_bounded(self, fake_connectome, small_refset, tmp_path):
-        """The prepared overlap map exists, is on the connectome grid, and is
+    def test_diversity_map_is_written_and_bounded(self, fake_connectome, small_refset, tmp_path):
+        """The prepared diversity map exists, is on the connectome grid, and is
         bounded by [1, n_informative_targets] wherever it is defined."""
         from lacuna.reference.products import build_functional_product
 
         build_functional_product(
             small_refset, connectome_path=fake_connectome, output_dir=tmp_path
         )
-        path = tmp_path / "lens-functional_desc-overlap_map.nii.gz"
+        path = tmp_path / "lens-functional_desc-diversity_map.nii.gz"
         assert path.exists()
         data = np.asarray(nib.load(path).dataobj)
         assert data.shape == MASK_SHAPE
         finite = data[np.isfinite(data)]
-        assert finite.size, "overlap map is NaN everywhere"
+        assert finite.size, "diversity map is NaN everywhere"
         assert finite.min() >= 1.0 - 1e-6
         assert finite.max() <= len(small_refset.targets) + 1e-6
 
-    def test_overlap_map_ignores_empty_targets(self, fake_connectome, tmp_path):
+    def test_diversity_map_ignores_empty_targets(self, fake_connectome, tmp_path):
         """An empty target must not count as a system that is absent everywhere.
 
-        Adding one to a set may not change the overlap map at all -- otherwise
+        Adding one to a set may not change the diversity map at all -- otherwise
         a declared-empty placeholder would silently deflate every voxel.
         """
         from lacuna.reference.products import build_functional_product
@@ -380,9 +380,9 @@ class TestFunctionalProduct:
             connectome_path=fake_connectome, output_dir=tmp_path / "padded",
         )
         plain = np.asarray(nib.load(
-            tmp_path / "plain" / "lens-functional_desc-overlap_map.nii.gz").dataobj)
+            tmp_path / "plain" / "lens-functional_desc-diversity_map.nii.gz").dataobj)
         padded = np.asarray(nib.load(
-            tmp_path / "padded" / "lens-functional_desc-overlap_map.nii.gz").dataobj)
+            tmp_path / "padded" / "lens-functional_desc-diversity_map.nii.gz").dataobj)
         np.testing.assert_allclose(plain, padded, equal_nan=True)
 
     def test_absent_target_scores_nan_not_the_tractogram_mean(self, tiny_tck, tmp_path):

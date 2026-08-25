@@ -989,52 +989,54 @@ def _add_fingerprint_run_arguments(
     )
     g_fp.add_argument(
         "--structural-score",
-        choices=["mean", "share", "both"],
+        choices=["mean", "share", "all"],
         default="mean",
         help=(
-            "Which structural aggregates to emit. 'mean': per-streamline mean "
-            "weight over the interrupted streamlines (size-independent -- what "
-            "kind of streamlines were cut). 'share': disconnected-weight share, "
-            "the fraction of the tractogram's total weight for the target "
-            "carried by the interrupted streamlines (size-coupled -- how much "
-            "of the target's connectivity was cut). 'both' writes one "
-            "desc-mean and one desc-share fingerprint file. Default: mean; "
-            "every file carries both aggregates as TSV columns."
+            "Which structural aggregate to write. Each is its own "
+            "element/value file, named by a desc entity. 'mean' (default): "
+            "the per-streamline mean weight over the interrupted streamlines "
+            "-- size-independent, what KIND of streamlines were cut. 'share': "
+            "the fraction of the tractogram's total weight for that target "
+            "carried by them -- size-coupled, HOW MUCH of the target's "
+            "connectivity was cut. 'all' writes every aggregate."
         ),
     )
     g_fp.add_argument(
         "--functional-score",
-        choices=["mean", "share", "both"],
+        choices=["mean", "share", "shareleft", "shareright", "diversity", "all"],
         default="mean",
         help=(
-            "Aggregate the functional lens reports as the primary value. The "
-            "lens reads the prepared per-target functional network maps under "
-            "the lesion -- no connectome is needed at run time. 'mean' "
-            "(default): mean of the in-lesion network-map values -- "
-            "size-independent, the fingerprint shape. 'share': the fraction of "
-            "that target's whole-map positive mass falling inside the lesion "
-            "-- comparable across targets and size-coupled, a network-damage "
-            "magnitude rather than a fingerprint shape. Note the denominator "
-            "is the target's positive-coupling footprint under the connectome "
-            "used at PREPARE time, not a receptor pool. 'both' writes one "
-            "desc-mean and one desc-share file; every file carries both "
-            "aggregates, plus share_left/share_right, as TSV columns."
+            "Which functional aggregate to write. Each is its own "
+            "element/value file, named by a desc entity. The lens reads the "
+            "prepared per-target network maps, so no connectome is needed at "
+            "run time. 'mean' (default): the in-lesion mean -- "
+            "size-independent, the fingerprint shape. 'share': the fraction "
+            "of the target's whole-map positive mass inside the lesion -- "
+            "size-coupled; its denominator is the target's positive-coupling "
+            "footprint under the connectome used at PREPARE time, not a "
+            "receptor pool. 'shareleft'/'shareright': the same fraction "
+            "normalized WITHIN each hemisphere, so the two sides are "
+            "comparable despite the maps not being symmetric. 'diversity': a "
+            "one-row table holding the mean effective number of co-present "
+            "networks under the lesion -- a placement statistic with no "
+            "target axis, kept in its own file so it never joins the "
+            "fingerprint's tested vector. 'all' writes every aggregate."
         ),
     )
     g_fp.add_argument(
         "--focal-score",
-        choices=["mean", "share", "both"],
+        choices=["mean", "share", "all"],
         default="mean",
         help=(
-            "Aggregate the focal lens reports as the primary value. 'mean' "
-            "(default): mean of the in-lesion PATTERN values -- "
-            "size-independent, the fingerprint shape. 'share': the fraction of "
-            "the target's total DENSITY inside the lesion -- size-coupled, and "
-            "on tracer maps this is literally the fraction of that target's "
-            "binding the lesion covers. Share is computed on the density "
-            "because a sum needs a non-negative quantity with a real total; it "
-            "therefore requires a set whose densities are recoverable. 'both' "
-            "writes one desc-mean and one desc-share file."
+            "Which focal aggregate to write. Each is its own element/value "
+            "file, named by a desc entity. 'mean' (default): the in-lesion "
+            "mean of the PATTERN -- size-independent, the fingerprint shape. "
+            "'share': the fraction of the target's total DENSITY inside the "
+            "lesion -- size-coupled, and on tracer maps literally the "
+            "fraction of that target's binding the lesion covers. Share is "
+            "taken on the density because a sum needs a non-negative "
+            "quantity with a real total, so it needs a set whose densities "
+            "are recoverable. 'all' writes every aggregate."
         ),
     )
     g_fp.add_argument(
@@ -1096,6 +1098,16 @@ def _build_collect_parser(subparsers) -> None:
         "derivatives_dir",
         type=Path,
         help="Directory containing BIDS derivatives to aggregate (e.g., lacuna run output)",
+    )
+    collect_parser.add_argument(
+        "--list",
+        action="store_true",
+        help=(
+            "Show what WOULD be collected and exit, writing nothing: one row "
+            "per output type with its subject count and the group table it "
+            "would produce, and a warning naming any subjects an output type "
+            "is missing. Narrow a real run with --pattern."
+        ),
     )
 
     # Filtering options

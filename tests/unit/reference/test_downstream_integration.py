@@ -837,3 +837,85 @@ class TestFacetOmissionIsExplained:
         )
         assert sections == {}
         assert any("/nonexistent/atlas" in w for w in warnings), warnings
+
+
+class TestCollectCoverageAndListing:
+    """`collect` must not hand back a short group table without saying so.
+
+    Group tables are written per output type, so a subject missing ONE output
+    yields a short table for it while its siblings are complete. Before this
+    was flagged the shortfall was invisible until a design file carrying the
+    full cohort met it downstream, and the error then blamed the design.
+    """
+
+    @staticmethod
+    def _tree(root, missing_for=()):
+        for sub in ("sub-01", "sub-02", "sub-03"):
+            anat = root / sub / "anat"
+            for desc in ("mean", "share"):
+                if sub in missing_for and desc == "share":
+                    continue
+                write_fingerprint(
+                    anat / f"{sub}_label-lesion_method-ntf_lens-functional_"
+                    f"desc-{desc}_fingerprint.tsv",
+                    seed=0,
+                )
+        return root
+
+    def test_uneven_coverage_is_warned_about_by_name(self, tmp_path, caplog):
+        import logging
+
+        from lacuna.io.bids import aggregate_parcelstats
+
+        root = self._tree(tmp_path / "derivatives", missing_for={"sub-02"})
+        with caplog.at_level(logging.WARNING):
+            aggregate_parcelstats(root, overwrite=True)
+        assert "desc-share" in caplog.text
+        assert "sub-02" in caplog.text, caplog.text
+
+    def test_even_coverage_says_nothing(self, tmp_path, caplog):
+        import logging
+
+        from lacuna.io.bids import aggregate_parcelstats
+
+        root = self._tree(tmp_path / "derivatives")
+        with caplog.at_level(logging.WARNING):
+            aggregate_parcelstats(root, overwrite=True)
+        assert "missing" not in caplog.text.lower()
+
+    def test_short_table_really_is_short(self, tmp_path):
+        """The warning describes a real shortfall, not a false alarm."""
+        import pandas as pd
+
+        from lacuna.io.bids import aggregate_parcelstats
+
+        root = self._tree(tmp_path / "derivatives", missing_for={"sub-02"})
+        created = aggregate_parcelstats(root, overwrite=True)
+        by_desc = {k.split("desc-")[1].split("_")[0]: v for k, v in created.items()}
+        assert len(pd.read_csv(by_desc["mean"], sep="\t")) == 3
+        assert len(pd.read_csv(by_desc["share"], sep="\t")) == 2
+
+    def test_list_reports_types_subjects_and_the_gap(self, tmp_path):
+        from lacuna.io.bids import format_collect_overview
+
+        root = self._tree(tmp_path / "derivatives", missing_for={"sub-02"})
+        matched = set(root.rglob("*_fingerprint.tsv"))
+        text = format_collect_overview(root, matched)
+        assert "desc-mean" in text and "desc-share" in text
+        assert "(!)" in text, text
+        assert "sub-02" in text, text
+        assert "group_" in text
+        # No command trailer: `lacuna collect --help` already documents the
+        # flags, and repeating them here just pushed the table off screen.
+        assert "--pattern" not in text
+        assert "lacuna collect" not in text
+
+    def test_subject_dir_found_with_and_without_a_session_level(self, tmp_path):
+        """Counting fixed parent levels reported 0 subjects for plain trees."""
+        from lacuna.io.bids import subject_dir_name
+
+        plain = tmp_path / "sub-01" / "anat" / "x_fingerprint.tsv"
+        sessioned = tmp_path / "sub-02" / "ses-01" / "anat" / "x_fingerprint.tsv"
+        assert subject_dir_name(plain) == "sub-01"
+        assert subject_dir_name(sessioned) == "sub-02"
+        assert subject_dir_name(tmp_path / "nowhere" / "x.tsv") is None

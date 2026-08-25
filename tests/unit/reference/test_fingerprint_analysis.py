@@ -362,15 +362,14 @@ class TestStructuralLens:
             refset_dir=atlas,
             lenses=["structural"],
             tractogram_path=tck,
-            structural_score="both",
+            structural_score="all",
         )
         result = analysis.run(_lesion_subject())
         parcel = result.results["Fingerprint"]["fingerprint_pos_structural_mean"]
 
-        share = parcel.metadata["share"]
-        assert set(share) == set(prod.targets)
         share_parcel = result.results["Fingerprint"]["fingerprint_pos_structural_share"]
-        assert share_parcel.data == pytest.approx(share, nan_ok=True)
+        share = share_parcel.data
+        assert set(share) == set(prod.targets)
         n_disc = parcel.metadata["n_streamlines"]
 
         ids = _expected_intersecting_ids(tck, LESION_COORDS)
@@ -386,8 +385,7 @@ class TestStructuralLens:
             )
 
     def test_default_emits_only_the_mean(self, reference_dir, small_refset, tiny_tck):
-        """structural_score='mean' (the default) produces a single result;
-        the share is still available as a metadata column, not a file."""
+        """structural_score='mean' (the default) produces a single result."""
         from lacuna.analysis.fingerprint import Fingerprint
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
@@ -414,7 +412,7 @@ class TestStructuralLens:
             refset_dir=reference_dir,
             lenses=["structural"],
             tractogram_path=tiny_tck,
-            structural_score="both",
+            structural_score="all",
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         assert "fingerprint_small_structural_mean" in results
@@ -429,13 +427,15 @@ class TestStructuralLens:
             )
         # share values equal the mean parcel's share metadata; both files are
         # self-describing (mean + share dicts in both).
-        assert share_parcel.data == pytest.approx(mean_parcel.metadata["share"], nan_ok=True)
         assert mean_parcel.metadata["method"] == "mean"
         assert share_parcel.metadata["method"] == "share"
 
     def test_structural_score_flag_selects_the_aggregates(self, reference_dir, tmp_path):
-        """Single modes emit exactly one aggregate result; both aggregates
-        are still present as metadata columns in every file."""
+        """Single modes emit exactly one aggregate result, holding only itself.
+
+        One file per quantity: an aggregate is never duplicated into another
+        aggregate's file, so a reader cannot pick up the wrong number.
+        """
         from lacuna.analysis.fingerprint import Fingerprint
 
         rng = np.random.default_rng(37)
@@ -469,20 +469,15 @@ class TestStructuralLens:
             assert structural_keys == [f"fingerprint_pos2_structural_{score}"]
             parcel = run_results[structural_keys[0]]
             assert parcel.metadata["structural_score"] == score
-            assert set(parcel.metadata["mean"]) == {"P1"}
-            assert set(parcel.metadata["share"]) == {"P1"}
+            assert set(parcel.data) == {"P1"}
             results[score] = parcel
 
-        # value follows the flag; the two aggregates are genuinely different.
-        assert results["mean"].data["P1"] == pytest.approx(results["mean"].metadata["mean"]["P1"])
-        assert results["share"].data["P1"] == pytest.approx(
-            results["share"].metadata["share"]["P1"]
-        )
+        # Each file holds exactly its own aggregate, and they differ.
         assert results["mean"].data["P1"] != pytest.approx(results["share"].data["P1"])
-        # The metadata aggregates are identical across the two runs.
-        assert results["mean"].metadata["share"]["P1"] == pytest.approx(
-            results["share"].metadata["share"]["P1"]
-        )
+        # No aggregate is duplicated into another file's metadata any more.
+        for score, parcel in results.items():
+            assert "mean" not in parcel.metadata or score == "mean"
+            assert "share" not in parcel.metadata or score == "share"
 
     def test_invalid_structural_score_raises(self, reference_dir):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -509,10 +504,16 @@ class TestStructuralLens:
             resolution=2.0,
             metadata={"subject_id": "sub-02"},
         )
-        analysis = Fingerprint(refset_dir=reference_dir, lenses=["structural"], tractogram_path=tck)
-        result = analysis.run(lesion)
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
-        assert all(np.isnan(v) for v in parcel.metadata["share"].values())
+        analysis = Fingerprint(
+            refset_dir=reference_dir,
+            lenses=["structural"],
+            tractogram_path=tck,
+            structural_score="share",
+        )
+        share_parcel = analysis.run(lesion).results["Fingerprint"][
+            "fingerprint_small_structural_share"
+        ]
+        assert all(np.isnan(v) for v in share_parcel.data.values())
 
     def test_no_intersecting_streamlines_scores_nan(self, reference_dir, small_refset, tmp_path):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -824,26 +825,30 @@ class TestFunctionalSpatial:
             functional_score="mean",
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        # default --spatial-score mean: a single spatialmean result
+        # default score: a single mean result, no share sibling
         assert "fingerprint_small_functional_mean" in results
         assert "fingerprint_small_functional_share" not in results
-        assert "fingerprint_small_functional" not in results
-        parcel = results["fingerprint_small_functional_mean"]
-        assert parcel.metadata["method"] == "mean"
+        mean_parcel = results["fingerprint_small_functional_mean"]
+        assert mean_parcel.metadata["method"] == "mean"
+
+        # Each aggregate is its own file; ask for all of them and check both
+        # against the network maps directly.
+        every = Fingerprint(
+            refset_dir=prepared_atlas, lenses=["functional"], functional_score="all"
+        ).run(_lesion_subject()).results["Fingerprint"]
+        share_parcel = every["fingerprint_small_functional_share"]
 
         lesion = np.zeros(MASK_SHAPE, dtype=bool)
         for x, y, z in LESION_COORDS:
             lesion[x, y, z] = True
         for target in ("T1", "T2"):
             netmap = nib.load(prepared_atlas / f"target-{target}_lens-functional_networkmap.nii.gz")
-            vals = np.asarray(netmap.dataobj)[lesion]
-            vals = vals[np.isfinite(vals)]
-            assert parcel.data[target] == pytest.approx(float(vals.mean()), rel=1e-6)
-            # both aggregates always ride along as columns
-            assert parcel.metadata["mean"][target] == pytest.approx(float(vals.mean()), rel=1e-6)
             whole = np.asarray(netmap.dataobj)
+            vals = whole[lesion]
+            vals = vals[np.isfinite(vals)]
+            assert mean_parcel.data[target] == pytest.approx(float(vals.mean()), rel=1e-6)
             total = whole[np.isfinite(whole) & (whole > 0)].sum()
-            assert parcel.metadata["share"][target] == pytest.approx(
+            assert share_parcel.data[target] == pytest.approx(
                 float(vals[vals > 0].sum() / total), rel=1e-6
             )
 
@@ -862,7 +867,7 @@ class TestFunctionalSpatial:
         assert "fingerprint_small_functional_mean" not in results
         parcel = results["fingerprint_small_functional_share"]
         assert parcel.metadata["method"] == "share"
-        assert parcel.data == pytest.approx(parcel.metadata["share"], nan_ok=True)
+        assert parcel.metadata["method"] == "share"
 
     def test_share_is_one_when_the_lesion_covers_the_whole_map(self, prepared_atlas):
         """The property that gives ``share`` its unit.
@@ -930,47 +935,47 @@ class TestFunctionalSpatial:
             space=SPACE, resolution=2.0, metadata={"subject_id": "sub-01"},
         )
         analysis = Fingerprint(
-            refset_dir=root, lenses=["functional"],
-            functional_score="share",
+            refset_dir=root, lenses=["functional"], functional_score="all"
         )
-        parcel = analysis.run(subject).results["Fingerprint"][
-            "fingerprint_straddle_functional_share"
-        ]
-        for target in parcel.data:
-            assert parcel.metadata["share_left"][target] == pytest.approx(1.0), target
-            assert parcel.metadata["share_right"][target] == pytest.approx(0.0), target
+        results = analysis.run(subject).results["Fingerprint"]
+        left_parcel = results["fingerprint_straddle_functional_shareleft"]
+        right_parcel = results["fingerprint_straddle_functional_shareright"]
+        for target in left_parcel.data:
+            assert left_parcel.data[target] == pytest.approx(1.0), target
+            assert right_parcel.data[target] == pytest.approx(0.0), target
 
-    def test_overlap_score_rides_along_on_the_functional_result(self, prepared_atlas):
+    def test_diversity_is_its_own_single_row_table(self, prepared_atlas):
         """One scalar per lesion, bounded by [1, n_targets]."""
         from lacuna.analysis.fingerprint import Fingerprint
 
         analysis = Fingerprint(
-            refset_dir=prepared_atlas, lenses=["functional"], functional_score="mean"
+            refset_dir=prepared_atlas, lenses=["functional"], functional_score="diversity"
         )
-        parcel = analysis.run(_lesion_subject()).results["Fingerprint"][
-            "fingerprint_small_functional_mean"
-        ]
-        overlap = parcel.metadata["overlap"]
-        assert isinstance(overlap, float)
-        assert 1.0 - 1e-6 <= overlap <= 2.0 + 1e-6  # the fixture set has two targets
+        results = analysis.run(_lesion_subject()).results["Fingerprint"]
+        parcel = results["fingerprint_small_functional_diversity"]
+        # A one-row element/value table: a scalar, never a 23rd target row.
+        assert list(parcel.data) == ["diversity"]
+        assert parcel.metadata["scalar"] is True
+        diversity = parcel.data["diversity"]
+        assert 1.0 - 1e-6 <= diversity <= 2.0 + 1e-6  # the fixture set has two targets
 
-    def test_missing_overlap_map_omits_the_score_without_failing(self, prepared_atlas):
-        """An atlas prepared before the overlap map still scores its fingerprint.
+    def test_missing_diversity_map_omits_the_score_without_failing(self, prepared_atlas):
+        """An atlas prepared before the diversity map still scores its fingerprint.
 
-        The overlap is an enrichment alongside the fingerprint, not the
+        The diversity score is an enrichment alongside the fingerprint, not the
         requested output, so its absence must not take the run down with it.
         """
         from lacuna.analysis.fingerprint import Fingerprint
 
-        (prepared_atlas / "lens-functional_desc-overlap_map.nii.gz").unlink()
+        (prepared_atlas / "lens-functional_desc-diversity_map.nii.gz").unlink()
         analysis = Fingerprint(
-            refset_dir=prepared_atlas, lenses=["functional"], functional_score="mean"
+            refset_dir=prepared_atlas, lenses=["functional"], functional_score="all"
         )
-        parcel = analysis.run(_lesion_subject()).results["Fingerprint"][
-            "fingerprint_small_functional_mean"
-        ]
-        assert parcel.metadata["overlap"] is None
-        assert parcel.data, "the fingerprint itself must still be scored"
+        results = analysis.run(_lesion_subject()).results["Fingerprint"]
+        assert np.isnan(results["fingerprint_small_functional_diversity"].data["diversity"])
+        assert results["fingerprint_small_functional_mean"].data, (
+            "the fingerprint itself must still be scored"
+        )
 
     def test_spatial_score_both_emits_both_aggregates(self, prepared_atlas):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -978,13 +983,15 @@ class TestFunctionalSpatial:
         analysis = Fingerprint(
             refset_dir=prepared_atlas,
             lenses=["functional"],
-            functional_score="both",
+            functional_score="all",
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         mean_parcel = results["fingerprint_small_functional_mean"]
         sum_parcel = results["fingerprint_small_functional_share"]
-        assert mean_parcel.data == pytest.approx(sum_parcel.metadata["mean"], nan_ok=True)
-        assert sum_parcel.data == pytest.approx(mean_parcel.metadata["share"], nan_ok=True)
+        # Each file holds only its own aggregate; they are genuinely different.
+        assert mean_parcel.metadata["method"] == "mean"
+        assert sum_parcel.metadata["method"] == "share"
+        assert mean_parcel.data != pytest.approx(sum_parcel.data, nan_ok=True)
 
     def test_invalid_functional_score_value_raises(self, reference_dir):
         from lacuna.analysis.fingerprint import Fingerprint
@@ -1006,7 +1013,7 @@ class TestFunctionalSpatial:
         from lacuna.analysis.fingerprint import Fingerprint
 
         analysis = Fingerprint(
-            refset_dir=prepared_atlas, lenses=["functional"], functional_score="both"
+            refset_dir=prepared_atlas, lenses=["functional"], functional_score="all"
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         assert "fingerprint_small_functional_mean" in results
@@ -1286,14 +1293,14 @@ class TestNormalizeTargets:
         assert all(np.isnan(v) for v in parcel.data.values())
         assert "cannot z-score" in caplog.text
 
-    def test_aggregates_follow_value_but_statistics_do_not(
+    def test_normalize_rescales_values_but_not_counts(
         self, tmp_path, fake_connectome, small_refset
     ):
-        """Both aggregates follow ``value`` under normalize_targets.
+        """normalize_targets rescales the values but never the counts.
 
-        The functional lens no longer reports t/sd -- those were the temporal
-        method's across-connectome-subject statistics. What remains to check
-        is that mean and share are rescaled together with value.
+        Each aggregate is now its own file holding only itself, so there is
+        no ``value`` copy to keep in step -- what must hold is that the data
+        moves and the per-lesion counts do not.
         """
         from lacuna.analysis.fingerprint import Fingerprint
 
@@ -1313,10 +1320,11 @@ class TestNormalizeTargets:
 
         raw, scaled = run(), run(normalize_targets="zscore")
         assert scaled.data != pytest.approx(raw.data)
-        assert scaled.metadata["value"] == pytest.approx(scaled.data)  # moves with value
-        for key in ("mean", "share"):
-            assert scaled.metadata[key] != pytest.approx(raw.metadata[key]), key
         assert scaled.metadata["n_voxels"] == raw.metadata["n_voxels"]  # a count, untouched
+        # No aggregate is duplicated into metadata any more, so nothing can
+        # fall out of step with the data it describes.
+        assert "value" not in scaled.metadata
+        assert "share" not in scaled.metadata
 
     def test_invalid_mode_raises(self, wide_dir):
         from lacuna.analysis.fingerprint import Fingerprint

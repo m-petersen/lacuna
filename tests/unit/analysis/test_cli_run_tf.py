@@ -99,13 +99,13 @@ class TestParser:
                 "focal",
                 "structural",
                 "--structural-score",
-                "both",
+                "all",
                 "--normalize-targets",
                 "zscore",
             ]
         )
         assert args.lenses == ["focal", "structural"]
-        assert args.structural_score == "both"
+        assert args.structural_score == "all"
         assert args.normalize_targets == "zscore"
 
     def test_prepare_tf_is_a_known_target(self):

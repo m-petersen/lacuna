@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import logging
 import re
 import warnings
 from collections.abc import Sequence
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 
 
 from lacuna.core.json_utils import NumpyJSONEncoder
+
+logger = logging.getLogger(__name__)
 
 
 class BidsError(LacunaError):
@@ -580,27 +583,11 @@ def export_parcel_data(
     # files in `lacuna statistics` -- gives a row of a value vector.
     df = pd.DataFrame([{"element": k, "value": v} for k, v in parcel_data.data.items()])
 
-    # Fingerprint per-lens extras, added as extra columns alongside the
-    # required element/value pair: t/sd for the functional lens (consistency
-    # across connectome subjects; no p-value -- that statistic tests the
-    # normative reference, not a hypothesis about the lesion) and mean/share
-    # for the structural lens (the per-streamline mean and the
-    # disconnected-weight share; value duplicates whichever one
-    # --structural-score selected, so a reader never needs to know the flag
-    # to find either aggregate), and share for the spatial functional
-    # method (the fraction of the target's whole-map positive mass the lesion
-    # covers, a size-coupled network-damage magnitude next to the
-    # size-independent mean in value), plus share_left/share_right, the same
-    # quantity normalized within each hemisphere.
-    # Statistics (vectorstats) and the report's
-    # parcel-table loader only read element/value and tolerate/ignore extra
-    # columns.
-    metadata = parcel_data.metadata or {}
-    if "set" in metadata and "lens" in metadata:
-        for extra_col in ("t", "sd", "mean", "share", "share_left", "share_right"):
-            extra = metadata.get(extra_col)
-            if isinstance(extra, dict) and set(extra) >= set(parcel_data.data):
-                df[extra_col] = df["element"].map(extra)
+    # No extra columns. Every aggregate is its own element/value table, the
+    # convention the parcelstats outputs already use -- so a reader never has
+    # to know which column of a shared file holds the quantity they asked for,
+    # and two files can no longer differ only in which column was copied into
+    # ``value``.
 
     # Save TSV
     df.to_csv(tsv_path, sep="\t", index=False)
@@ -1537,6 +1524,7 @@ def aggregate_parcelstats(
 
     # Create group-level TSV for each output type
     created_files: dict[str, Path] = {}
+    subjects_per_type: dict[str, set[str]] = {}
 
     for output_type, files_with_entities in tqdm(
         file_groups.items(),
@@ -1642,8 +1630,113 @@ def aggregate_parcelstats(
             json.dump(sidecar, f, indent=2)
 
         created_files[output_type] = group_path
+        # The sub-* directory name, not participant_id: it is what the user
+        # sees on disk and what `collect --list` prints, so the two agree.
+        subjects_per_type[output_type] = {
+            name
+            for name in (subject_dir_name(path) for path, _ in files_with_entities)
+            if name
+        }
 
+    _warn_on_uneven_coverage(subjects_per_type)
     return created_files
+
+
+def subject_dir_name(path: Path) -> str | None:
+    """The ``sub-*`` directory a derivative file sits under, or None.
+
+    Walks up rather than indexing a fixed number of levels: a sessioned tree
+    puts the file at ``sub-X/ses-Y/anat/`` and a plain one at ``sub-X/anat/``,
+    so counting parents silently reports zero subjects for whichever layout
+    it was not written for.
+    """
+    for parent in path.parents:
+        if parent.name.startswith("sub-"):
+            return parent.name
+    return None
+
+
+def format_collect_overview(
+    derivatives_dir: str | Path,
+    matched_files: set[Path],
+) -> str:
+    """What ``lacuna collect --list`` prints: one row per output type.
+
+    Deliberately built from the SAME file scan the real run uses rather than
+    from the statistics discovery, so the preview can never disagree with
+    what collecting would actually write.
+    """
+    derivatives_dir = Path(derivatives_dir)
+    by_type: dict[str, set[str]] = {}
+    for path in matched_files:
+        subject = subject_dir_name(path)
+        if subject is None:
+            continue
+        by_type.setdefault(_extract_output_type(path.name), set()).add(subject)
+
+    if not by_type:
+        return (
+            f"No collectable element tables found in {derivatives_dir}.\n"
+            "Expected '*_parcelstats.tsv' or '*_fingerprint.tsv' under sub-*/ directories."
+        )
+
+    complete = set().union(*by_type.values())
+    header = ["output type", "subjects", "group table"]
+    rows = [
+        [
+            output_type,
+            f"{len(subjects)}" + ("" if subjects == complete else "  (!)"),
+            f"group_{output_type}.tsv",
+        ]
+        for output_type, subjects in sorted(by_type.items())
+    ]
+    widths = [max(len(header[i]), *(len(r[i]) for r in rows)) for i in range(len(header))]
+
+    def fmt(row):
+        return "  " + "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row))
+
+    lines = [f"Collectable output types in {derivatives_dir}:", "", fmt(header)]
+    lines += [fmt(r) for r in rows]
+
+    short = {t: sorted(complete - subs) for t, subs in by_type.items() if subs != complete}
+    if short:
+        lines += ["", f"(!) fewer than the {len(complete)} subject(s) seen across the tree:"]
+        for output_type, missing in sorted(short.items()):
+            shown = ", ".join(missing[:5]) + (", ..." if len(missing) > 5 else "")
+            lines.append(f"  {output_type} is missing {len(missing)}: {shown}")
+
+    return "\n".join(lines)
+
+
+def _warn_on_uneven_coverage(subjects_per_type: dict[str, set[str]]) -> None:
+    """Warn when some output types cover fewer subjects than others.
+
+    Group tables are written per output type, so a subject missing ONE
+    output silently yields a short table for it while its siblings are
+    complete -- and the shortfall is invisible until a design file with the
+    full cohort meets it downstream. Names the missing subjects so the gap
+    is actionable rather than merely reported.
+    """
+    if len(subjects_per_type) < 2:
+        return
+    complete = set().union(*subjects_per_type.values())
+    short = {
+        output_type: sorted(complete - subjects)
+        for output_type, subjects in subjects_per_type.items()
+        if subjects != complete
+    }
+    if not short:
+        return
+    logger.warning(
+        "%d of %d output type(s) cover fewer than the %d subject(s) seen across the "
+        "tree. Their group tables are correspondingly short:",
+        len(short),
+        len(subjects_per_type),
+        len(complete),
+    )
+    for output_type, missing in sorted(short.items()):
+        shown = ", ".join(missing[:5]) + (", ..." if len(missing) > 5 else "")
+        logger.warning("  %s is missing %d subject(s): %s", output_type, len(missing), shown)
 
 
 def _parse_bids_filename(filename: str) -> dict[str, str]:

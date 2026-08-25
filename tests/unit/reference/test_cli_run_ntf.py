@@ -126,11 +126,11 @@ class TestParser:
                 "--functional-score",
                 "share",
                 "--focal-score",
-                "both",
+                "all",
             ]
         )
         assert args.functional_score == "share"
-        assert args.focal_score == "both"
+        assert args.focal_score == "all"
         with pytest.raises(SystemExit):
             parser.parse_args(
                 [
@@ -158,10 +158,10 @@ class TestParser:
                 "--ntatlas-dir",
                 "/tmp/ntatlas",
                 "--functional-score",
-                "both",
+                "all",
             ]
         )
-        assert args.functional_score == "both"
+        assert args.functional_score == "all"
         with pytest.raises(SystemExit):
             parser.parse_args(
                 [
@@ -571,104 +571,6 @@ class TestEndToEndExport:
 
 
 class TestFunctionalExtraColumns:
-    def test_spatial_functional_exports_desc_spatial_with_share(self, tmp_path):
-        """The spatial functional method exports one desc-spatialmean file
-        (default --spatial-score mean) with both aggregates as columns."""
-        from lacuna.core.data_types import ParcelData
-        from lacuna.io.bids import export_parcel_data
-
-        result = ParcelData(
-            name="fingerprint_testset_functional_spatialmean",
-            data={"A": 0.5, "B": -0.2},
-            region_labels=["A", "B"],
-            aggregation_method="spatial_mean",
-            metadata={
-                "set": "testset",
-                "lens": "functional",
-                "method": "spatialmean",
-                "share": {"B": 0.0, "A": 1.5},
-            },
-        )
-        tsv_path = export_parcel_data(
-            result,
-            tmp_path,
-            subject_id="sub-01",
-            desc="method-ntf_lens-functional_desc-spatialmean_fingerprint",
-        )
-        assert "desc-spatialmean" in tsv_path.name
-        df = pd.read_csv(tsv_path, sep="\t")
-        assert list(df["element"]) == ["A", "B"]
-        assert list(df["share"]) == [1.5, 0.0]
-
-    def test_functional_extras_added_as_columns(self, tmp_path):
-        """Each extra dict's key order is deliberately shuffled relative to
-        `data` (and to each other), so a positional zip instead of a
-        element-keyed lookup would misalign values and fail this test."""
-        from lacuna.core.data_types import ParcelData
-        from lacuna.io.bids import export_parcel_data
-
-        result = ParcelData(
-            name="fingerprint_testset_functional",
-            data={"A": 0.5, "B": -0.2, "C": 1.3},
-            region_labels=["A", "B", "C"],
-            aggregation_method="mean",
-            metadata={
-                "set": "testset",
-                "lens": "functional",
-                "method": "temporal",
-                "t": {"C": 9.9, "A": 2.1, "B": -1.0},
-                "sd": {"B": 0.9, "C": 8.8, "A": 2.0},
-                "n_subjects": 12,
-            },
-        )
-        tsv_path = export_parcel_data(
-            result,
-            tmp_path,
-            subject_id="sub-01",
-            desc="method-ntf_lens-functional_desc-temporal_fingerprint",
-        )
-        df = pd.read_csv(tsv_path, sep="\t")
-        assert list(df.columns) == ["element", "value", "t", "sd"]
-        assert df.loc[df["element"] == "A", "t"].item() == pytest.approx(2.1)
-        assert df.loc[df["element"] == "A", "sd"].item() == pytest.approx(2.0)
-        assert df.loc[df["element"] == "B", "t"].item() == pytest.approx(-1.0)
-        assert df.loc[df["element"] == "B", "sd"].item() == pytest.approx(0.9)
-        assert df.loc[df["element"] == "C", "t"].item() == pytest.approx(9.9)
-        assert df.loc[df["element"] == "C", "sd"].item() == pytest.approx(8.8)
-
-    def test_structural_mean_and_share_added_as_columns(self, tmp_path):
-        """The structural lens exports both aggregates as named columns next
-        to value (which duplicates whichever one --structural-score chose),
-        so downstream readers never have to know the flag to find either."""
-        from lacuna.core.data_types import ParcelData
-        from lacuna.io.bids import export_parcel_data
-
-        result = ParcelData(
-            name="fingerprint_testset_structural",
-            data={"A": 0.5, "B": -0.2},
-            region_labels=["A", "B"],
-            aggregation_method="mean",
-            metadata={
-                "set": "testset",
-                "lens": "structural",
-                "method": "mean",
-                "structural_score": "mean",
-                "mean": {"A": 0.5, "B": -0.2},
-                "share": {"A": 0.012, "B": 0.003},
-                "n_streamlines": 42,
-            },
-        )
-        tsv_path = export_parcel_data(
-            result,
-            tmp_path,
-            subject_id="sub-01",
-            desc="method-ntf_lens-structural_fingerprint",
-        )
-        df = pd.read_csv(tsv_path, sep="\t")
-        assert list(df.columns) == ["element", "value", "mean", "share"]
-        assert df.loc[df["element"] == "A", "mean"].item() == pytest.approx(0.5)
-        assert df.loc[df["element"] == "A", "share"].item() == pytest.approx(0.012)
-        assert df.loc[df["element"] == "B", "share"].item() == pytest.approx(0.003)
 
     def test_focal_result_has_no_extra_columns(self, tmp_path):
         from lacuna.core.data_types import ParcelData

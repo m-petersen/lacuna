@@ -458,13 +458,15 @@ def _handle_collect_command(args: Namespace) -> int:
         for f in Path(derivatives_dir).rglob(glob_pattern)
         if not f.name.startswith("group_")
     }
-    n_subjects = len(
-        {
-            f.parent.parent.parent.name
-            for f in matched_files
-            if f.parent.parent.parent.name.startswith("sub-")
-        }
-    )
+    from lacuna.io.bids import subject_dir_name
+
+    n_subjects = len({s for s in (subject_dir_name(f) for f in matched_files) if s})
+    if getattr(args, "list", False):
+        from lacuna.io.bids import format_collect_overview
+
+        print(format_collect_overview(derivatives_dir, matched_files))
+        return 0
+
     n_output_types = len({_extract_output_type(f.name) for f in matched_files})
     logger.info(
         f"Found {len(matched_files)} file(s) across {n_subjects} subject(s) "

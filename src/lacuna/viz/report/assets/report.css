@@ -340,3 +340,9 @@ ul.group-list a {
 .facet-controls input[type="range"] {
   width: 180px;
 }
+
+/* A one-element fingerprint feature is a per-lesion scalar (the functional
+   lens's `overlap`); it shows as a number, not a one-axis radar. */
+.scalar-stat { display: flex; align-items: baseline; gap: .5rem; padding: .6rem 0; }
+.scalar-value { font-size: 2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.scalar-label { font-size: .85rem; color: #6b7280; }

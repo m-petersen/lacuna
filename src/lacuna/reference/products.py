@@ -416,8 +416,8 @@ def _networkmap_path(output_dir: str | Path, target: str) -> Path:
     return Path(output_dir) / f"target-{target}_lens-functional_networkmap.nii.gz"
 
 
-def _functional_overlap_path(output_dir: str | Path) -> Path:
-    return Path(output_dir) / "lens-functional_desc-overlap_map.nii.gz"
+def _functional_diversity_path(output_dir: str | Path) -> Path:
+    return Path(output_dir) / "lens-functional_desc-diversity_map.nii.gz"
 
 
 def effective_n_systems(presence: np.ndarray) -> np.ndarray:
@@ -446,7 +446,7 @@ def effective_n_systems(presence: np.ndarray) -> np.ndarray:
     return out
 
 
-def _write_functional_overlap_map(
+def _write_functional_diversity_map(
     mean_correlations: np.ndarray,
     informative: np.ndarray,
     mask_indices: tuple[np.ndarray, np.ndarray, np.ndarray],
@@ -454,7 +454,7 @@ def _write_functional_overlap_map(
     mask_shape: tuple[int, int, int],
     output_dir: str | Path,
 ) -> Path:
-    """Write the NT overlap map: effective number of co-present networks.
+    """Write the NT diversity map: effective number of co-present networks.
 
     Presence is the POSITIVE part of each target's mean voxel correlation.
     Two choices are load-bearing and were made by measurement on the bundled
@@ -473,7 +473,7 @@ def _write_functional_overlap_map(
     presence = np.clip(mean_correlations[:, informative].T, 0.0, None)  # (k_inf, n_vox)
     volume = np.full(tuple(mask_shape), np.nan, dtype=np.float32)
     volume[mask_indices[0], mask_indices[1], mask_indices[2]] = effective_n_systems(presence)
-    path = _functional_overlap_path(output_dir)
+    path = _functional_diversity_path(output_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     nib.save(nib.Nifti1Image(volume, np.asarray(mask_affine)), path)
     return path
@@ -909,7 +909,7 @@ def build_functional_product(
         mask_shape,
         output_dir,
     )
-    overlap_path = _write_functional_overlap_map(
+    diversity_path = _write_functional_diversity_map(
         netmap_mean, informative, mask_indices, mask_affine, mask_shape, output_dir
     )
     prod = FunctionalProduct(
@@ -924,8 +924,8 @@ def build_functional_product(
             "n_timepoints": int(stacked.shape[1]),
             "method": "stage1_univariate_spatial_correlation",
             "networkmap_files": [p.name for p in netmap_paths],
-            "overlap_map_file": overlap_path.name,
-            "overlap_n_targets": int(informative.sum()),
+            "diversity_map_file": diversity_path.name,
+            "diversity_n_targets": int(informative.sum()),
             "created_at": created_at,
             "lacuna_version": __version__,
         },

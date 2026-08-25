@@ -776,7 +776,20 @@ def _feature_section(
         # alphabetical for tf's gene sets) -- the registry names the
         # strategy, render_fingerprint_radar resolves it.
         radar_html = ""
-        if is_fingerprint(feature.analysis):
+        # A one-element feature is a per-lesion SCALAR (the functional lens's
+        # `overlap`), not a profile. A radar of a single axis reads as broken,
+        # so show the number itself.
+        is_scalar = len(container.data) == 1
+        if is_scalar and is_fingerprint(feature.analysis):
+            (only_name, only_value), = container.data.items()
+            shown = "n/a" if only_value is None or only_value != only_value else f"{only_value:.3g}"
+            radar_html = (
+                '<div class="scalar-stat">'
+                f'<span class="scalar-value">{shown}</span>'
+                f'<span class="scalar-label">{only_name}</span>'
+                "</div>"
+            )
+        elif is_fingerprint(feature.analysis):
             from lacuna.reference.pipelines import get_pipeline
             from lacuna.viz.ntatlas import render_fingerprint_radar
 
@@ -823,7 +836,11 @@ def _feature_section(
             body = radar_html + _error_card(table_result["error"])
         else:
             total = len(container.data)
-            summary = f"{heading} — {total} elements"
+            summary = (
+                f"{heading} — scalar"
+                if total == 1
+                else f"{heading} — {total} elements"
+            )
             note = ""
             if not bundle:
                 href = os.path.relpath(path, reports_dir).replace(os.sep, "/")

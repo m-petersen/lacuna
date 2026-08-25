@@ -243,19 +243,19 @@ class Fingerprint(BaseAnalysis):
         return get_pipeline(cls.pipeline_method).display_name
 
     #: Structural aggregates the lens can report as its primary ``value``.
-    STRUCTURAL_SCORES = ("mean", "share", "both")
+    STRUCTURAL_SCORES = ("mean", "share", "all")
 
     #: Aggregates the functional lens can report as ``value``. The lens reads
     #: the prepared per-target functional NETWORK MAPS under the lesion, so no
     #: connectome is needed at run time. ``mean`` is the in-lesion mean
     #: (size-independent); ``share`` the fraction of the target's whole-map
     #: positive mass the lesion covers (size-coupled).
-    FUNCTIONAL_SCORES = ("mean", "share", "both")
+    FUNCTIONAL_SCORES = ("mean", "share", "shareleft", "shareright", "diversity", "all")
 
     #: Aggregates the focal lens can report as ``value``: the in-lesion mean
     #: of the target's PATTERN ("mean", size-independent) or the fraction of
     #: the target's total DENSITY the lesion covers ("share", size-coupled).
-    FOCAL_SCORES = ("mean", "share", "both")
+    FOCAL_SCORES = ("mean", "share", "all")
 
     #: Aggregates the spatial functional method can report as ``value``:
     #: the in-lesion mean of the network map ("mean", size-independent) or
@@ -316,9 +316,9 @@ class Fingerprint(BaseAnalysis):
         #: (affine, shape) -> (left, right) voxel masks; see
         #: :meth:`_hemisphere_masks`.
         self._hemi_cache: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
-        #: Lazily-read overlap map and its one-time missing-file warning.
-        self._overlap_map_data: np.ndarray | None = None
-        self._overlap_missing_warned = False
+        #: Lazily-read diversity map and its one-time missing-file warning.
+        self._diversity_map_data: np.ndarray | None = None
+        self._diversity_missing_warned = False
         if normalize_targets not in self.NORMALIZATIONS:
             raise ValueError(
                 f"normalize_targets must be one of {self.NORMALIZATIONS}, "
@@ -458,8 +458,8 @@ class Fingerprint(BaseAnalysis):
     def _networkmap_path(self, target: str) -> Path:
         return self.refset_dir / f"target-{target}_lens-functional_networkmap.nii.gz"
 
-    def _overlap_map_path(self) -> Path:
-        return self.refset_dir / "lens-functional_desc-overlap_map.nii.gz"
+    def _diversity_map_path(self) -> Path:
+        return self.refset_dir / "lens-functional_desc-diversity_map.nii.gz"
 
     def _hemisphere_masks(self, affine: np.ndarray, shape: tuple[int, ...]):
         """Left/right voxel masks for a grid, from world x sign.
@@ -482,12 +482,12 @@ class Fingerprint(BaseAnalysis):
             self._hemi_cache[key] = cached
         return cached
 
-    def _overlap_score(
+    def _diversity_score(
         self, set_name: str, mask_data: SubjectData, lesion: np.ndarray | None = None
     ) -> float | None:
         """Mean effective number of co-present networks under the lesion.
 
-        One scalar per lesion, read off the prepared overlap map -- a
+        One scalar per lesion, read off the prepared diversity map -- a
         placement statistic, not a fingerprint: it says whether the lesion
         sits somewhere selective (few networks converge) or promiscuous
         (many do), which the 22-target profile cannot express because it is
@@ -499,36 +499,36 @@ class Fingerprint(BaseAnalysis):
         are counted as separate systems and the value overstates how many
         INDEPENDENT systems are present.
 
-        Returns None when the atlas predates the overlap map, so an older
+        Returns None when the atlas predates the diversity map, so an older
         prepared atlas still scores its fingerprint instead of failing over an
         enrichment.
         """
-        path = self._overlap_map_path()
+        path = self._diversity_map_path()
         if not path.exists():
-            if not self._overlap_missing_warned:
+            if not self._diversity_missing_warned:
                 logger.warning(
-                    "Set '%s': no overlap map at %s, so the functional overlap score is "
+                    "Set '%s': no diversity map at %s, so the functional diversity score is "
                     "omitted. It is written by %s.",
                     set_name,
                     path.name,
                     self._prepare_hint(set_name, "--func-connectome-path <connectome> --overwrite"),
                 )
-                self._overlap_missing_warned = True
+                self._diversity_missing_warned = True
             return None
 
         import nibabel as nib
 
-        if self._overlap_map_data is None:
-            self._overlap_map_data = np.asarray(nib.load(path).dataobj)
+        if self._diversity_map_data is None:
+            self._diversity_map_data = np.asarray(nib.load(path).dataobj)
         if lesion is None:
             lesion = self._lesion_on_set_grid(self._refsets[set_name], mask_data.mask_img)
-        if self._overlap_map_data.shape != lesion.shape:
+        if self._diversity_map_data.shape != lesion.shape:
             raise ReferenceSetError(
-                f"Overlap map for set '{set_name}' is not on the atlas grid "
-                f"({self._overlap_map_data.shape} vs {lesion.shape}); rebuild with "
+                f"Diversity map for set '{set_name}' is not on the atlas grid "
+                f"({self._diversity_map_data.shape} vs {lesion.shape}); rebuild with "
                 f"{self._prepare_hint(set_name, '--func-connectome-path <connectome> --overwrite')}"
             )
-        vals = self._overlap_map_data[lesion]
+        vals = self._diversity_map_data[lesion]
         vals = vals[np.isfinite(vals)]
         return float(vals.mean()) if vals.size else float("nan")
 
@@ -720,6 +720,72 @@ class Fingerprint(BaseAnalysis):
     # Focal lens
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _selected_aggregates(score: str, choices: tuple[str, ...]) -> tuple[str, ...]:
+        """Which aggregates a score flag asks for. ``all`` means every one."""
+        if score == "all":
+            return tuple(c for c in choices if c != "all")
+        return (score,)
+
+    def _aggregate_result(
+        self,
+        set_name: str,
+        lens: str,
+        aggregate: str,
+        values: dict[str, float],
+        targets,
+        extra: dict,
+    ) -> ParcelData:
+        """One aggregate as its own ``element``/``value`` table.
+
+        One file per quantity, never several quantities as columns of one
+        file: that is the convention the parcelstats outputs already use
+        (fd writes desc-damagebin and desc-damagepct separately), and it is
+        what lets --score, `collect` and the report address any aggregate
+        with no extra machinery. It also removes the trap of two files that
+        differ only in which column was copied into ``value``.
+        """
+        return ParcelData(
+            name=f"fingerprint_{set_name}_{lens}_{aggregate}",
+            data=dict(values),
+            region_labels=list(targets),
+            aggregation_method=aggregate,
+            metadata={
+                "set": set_name,
+                "lens": lens,
+                "method": aggregate,
+                "refset_dir": str(self.refset_dir),
+                **extra,
+            },
+        )
+
+    def _scalar_result(
+        self, set_name: str, lens: str, name: str, value: float | None, extra: dict
+    ) -> ParcelData:
+        """A per-lesion scalar as a ONE-ROW ``element``/``value`` table.
+
+        A scalar is not a target, so it must not become a 23rd row of the
+        fingerprint: ``lacuna statistics`` builds its vector from every row
+        of ``value``, and a quantity on a different scale would join the
+        same multiple-comparison family. Its own file keeps it out of that
+        vector while still reaching a group table through the ordinary
+        element/value path.
+        """
+        return ParcelData(
+            name=f"fingerprint_{set_name}_{lens}_{name}",
+            data={name: float("nan") if value is None else float(value)},
+            region_labels=[name],
+            aggregation_method=name,
+            metadata={
+                "set": set_name,
+                "lens": lens,
+                "method": name,
+                "scalar": True,
+                "refset_dir": str(self.refset_dir),
+                **extra,
+            },
+        )
+
     def _focal_density_mass(self, refset: ReferenceMapSet, target: str) -> float:
         """Total density of a target over the whole grid -- the focal ``share``
         denominator. Cached per (set, target): constant across subjects."""
@@ -762,7 +828,7 @@ class Fingerprint(BaseAnalysis):
         # parameters has no recoverable density, and building share eagerly
         # would break the focal lens for it even under --focal-score mean.
         share: dict[str, float] = {}
-        if self.focal_score in ("share", "both"):
+        if "share" in self._selected_aggregates(self.focal_score, self.FOCAL_SCORES):
             try:
                 for target in refset.targets:
                     density = refset.density_array(target)
@@ -793,30 +859,13 @@ class Fingerprint(BaseAnalysis):
             )
 
         aggregates = {"mean": scores, "share": share}
-        selected = ("mean", "share") if self.focal_score == "both" else (self.focal_score,)
-        results = []
-        for aggregate in selected:
-            values = aggregates[aggregate]
-            results.append(
-                ParcelData(
-                    name=f"fingerprint_{refset.name}_focal_{aggregate}",
-                    data=dict(values),
-                    region_labels=list(refset.targets),
-                    aggregation_method=aggregate,
-                    metadata={
-                        "set": refset.name,
-                        "lens": "focal",
-                        "method": aggregate,
-                        "value": dict(values),
-                        "mean": dict(scores),
-                        **({"share": dict(share)} if share else {}),
-                        "focal_score": self.focal_score,
-                        "n_voxels": n_voxels,
-                        "refset_dir": str(self.refset_dir),
-                    },
-                )
+        return [
+            self._aggregate_result(
+                refset.name, "focal", aggregate, aggregates[aggregate], refset.targets,
+                {"focal_score": self.focal_score, "n_voxels": n_voxels},
             )
-        return results
+            for aggregate in self._selected_aggregates(self.focal_score, self.FOCAL_SCORES)
+        ]
 
     @staticmethod
     def _focal_support_voxels(refset: ReferenceMapSet, lesion: np.ndarray) -> int:
@@ -1081,42 +1130,34 @@ class Fingerprint(BaseAnalysis):
                     sd_w = stats["sd"][target]
                     share[target] = float(n_intersecting * (scores[target] * sd_w + mean_w) / sum_w)
             aggregates["share"] = share
-        elif self.structural_score in ("share", "both"):
+        elif "share" in self._selected_aggregates(
+            self.structural_score, self.STRUCTURAL_SCORES
+        ):
             raise ReferenceSetError(
                 f"structural_score={self.structural_score!r} requires the "
                 f"'product' endpoint combination rule (got {_ENDPOINT_COMBINE!r}): "
                 "the share is defined on raw product weights."
             )
 
-        selected = (
-            ("mean", "share") if self.structural_score == "both" else (self.structural_score,)
-        )
-        results = []
-        for aggregate in selected:
-            metadata = {
-                "set": set_name,
-                "lens": "structural",
-                "method": aggregate,
-                "structural_score": aggregate,
-                "n_streamlines": n_intersecting,
-                "se": se,
-                "endpoint_combine": _ENDPOINT_COMBINE,
-                "tractogram_path": str(self.tractogram_path),
-                "refset_dir": str(self.refset_dir),
-            }
-            # Both aggregates ride along as TSV columns in every file.
-            for agg_name, agg_values in aggregates.items():
-                metadata[agg_name] = agg_values
-            results.append(
-                ParcelData(
-                    name=f"fingerprint_{set_name}_structural_{aggregate}",
-                    data=dict(aggregates[aggregate]),
-                    region_labels=list(prod.targets),
-                    aggregation_method=aggregate,
-                    metadata=metadata,
-                )
+        return [
+            self._aggregate_result(
+                set_name,
+                "structural",
+                aggregate,
+                aggregates[aggregate],
+                prod.targets,
+                {
+                    "structural_score": aggregate,
+                    "n_streamlines": n_intersecting,
+                    "se": se,
+                    "endpoint_combine": _ENDPOINT_COMBINE,
+                    "tractogram_path": str(self.tractogram_path),
+                },
             )
-        return results
+            for aggregate in self._selected_aggregates(
+                self.structural_score, self.STRUCTURAL_SCORES
+            )
+        ]
 
     # ------------------------------------------------------------------
     # Functional lens
@@ -1293,34 +1334,31 @@ class Fingerprint(BaseAnalysis):
                 set_name,
             )
 
-        overlap = self._overlap_score(set_name, mask_data, lesion)
-        aggregates = {"mean": mean_vals, "share": share}
-        selected = ("mean", "share") if self.functional_score == "both" else (self.functional_score,)
+        diversity = self._diversity_score(set_name, mask_data, lesion)
+        aggregates = {
+            "mean": mean_vals,
+            "share": share,
+            "shareleft": share_left,
+            "shareright": share_right,
+        }
+        shared = {"functional_score": self.functional_score, "n_voxels": n_voxels}
         results = []
-        for aggregate in selected:
-            values = aggregates[aggregate]
-            results.append(
-                ParcelData(
-                    name=f"fingerprint_{set_name}_functional_{aggregate}",
-                    data=dict(values),
-                    region_labels=list(refset.targets),
-                    aggregation_method=aggregate,
-                    metadata={
-                        "set": set_name,
-                        "lens": "functional",
-                        "method": aggregate,
-                        "value": dict(values),
-                        "mean": dict(mean_vals),
-                        "share": dict(share),
-                        "share_left": dict(share_left),
-                        "share_right": dict(share_right),
-                        "overlap": overlap,
-                        "functional_score": self.functional_score,
-                        "n_voxels": n_voxels,
-                        "refset_dir": str(self.refset_dir),
-                    },
+        for aggregate in self._selected_aggregates(self.functional_score, self.FUNCTIONAL_SCORES):
+            if aggregate == "diversity":
+                results.append(
+                    self._scalar_result(set_name, "functional", "diversity", diversity, shared)
                 )
-            )
+            else:
+                results.append(
+                    self._aggregate_result(
+                        set_name,
+                        "functional",
+                        aggregate,
+                        aggregates[aggregate],
+                        refset.targets,
+                        shared,
+                    )
+                )
         return results
 
     # ------------------------------------------------------------------

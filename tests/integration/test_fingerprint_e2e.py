@@ -253,11 +253,11 @@ def ntf_pipeline(tmp_path_factory):
             "structural",
             "functional",
             "--structural-score",
-            "both",
+            "all",
             "--functional-score",
-            "both",
+            "all",
             "--focal-score",
-            "both",
+            "all",
         ]
     )
     assert result == 0, "lacuna run ntf failed"
@@ -294,17 +294,23 @@ class TestOutputsExist:
         df = pd.read_csv(path, sep="\t")
         assert set(df["element"]) == set(TARGETS)
         assert np.isfinite(df["value"]).all()
-        # Every lens runs with "both" here, so each has a desc-share sibling.
+        # One file per aggregate, each holding ONLY element/value -- no
+        # aggregate is duplicated as a column of another aggregate's file.
+        assert list(df.columns) == ["element", "value"], df.columns.tolist()
         share_path = Path(str(path).replace("_desc-mean_", "_desc-share_"))
         assert share_path.exists(), f"{lens} has no desc-share sibling"
-        assert "share" in df.columns  # both aggregates ride along as columns
         if lens == "functional":
-            # The functional lens reads prepared network maps; it reports no
-            # across-connectome-subject statistics, those went with temporal.
-            for col in ("t", "sd", "p", "z"):
-                assert col not in df.columns
-            for col in ("share_left", "share_right"):
-                assert col in df.columns
+            anat = path.parent
+            for desc in ("shareleft", "shareright"):
+                sibling = Path(str(path).replace("_desc-mean_", f"_desc-{desc}_"))
+                assert sibling.exists(), f"missing desc-{desc}"
+            # The scalar is its own ONE-ROW table, never a 23rd target row.
+            scalar = Path(str(path).replace("_desc-mean_", "_desc-diversity_"))
+            assert scalar.exists()
+            scalar_df = pd.read_csv(scalar, sep="\t")
+            assert list(scalar_df["element"]) == ["diversity"]
+            assert list(scalar_df.columns) == ["element", "value"]
+            assert anat.is_dir()
 
 
 # ----------------------------------------------------------------------
