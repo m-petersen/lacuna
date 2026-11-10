@@ -19,8 +19,12 @@ import functools
 import io
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from lacuna.utils.progress import progress_bar
+
+if TYPE_CHECKING:
+    import numpy as np
 
 NTATLAS_REPORT_FILENAME = "report.html"
 
@@ -114,7 +118,7 @@ def _source_line(map_id: str | None) -> str:
 
 #: Resampled GM masks by grid. Every target in an atlas shares one grid, so
 #: without this the mask is rebuilt once per panel -- 0.62 s x 22 targets.
-_GM_MASK_CACHE: dict[tuple, "np.ndarray"] = {}
+_GM_MASK_CACHE: dict[tuple, np.ndarray] = {}
 
 
 def _gm_mask_on_grid(img):
@@ -242,7 +246,10 @@ def _render_panel_png(nifti_path: Path, gm_mask: bool = False) -> str:
             **kwargs,
         )
         buffer = io.BytesIO()
-        display.savefig(buffer, dpi=90)
+        # Save via the matplotlib figure: nilearn >= 0.13's display.savefig
+        # wraps its target in Path(), which rejects an in-memory buffer.
+        figure = display.frame_axes.figure
+        figure.savefig(buffer, format="png", dpi=90, facecolor=figure.get_facecolor())
         display.close()
     plt.close("all")
     return base64.b64encode(buffer.getvalue()).decode("ascii")
