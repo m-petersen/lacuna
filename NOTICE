@@ -13,7 +13,8 @@ you fetch — the GPL-3.0 license on the code does NOT grant commercial rights t
 Lacuna does not redistribute these datasets in its source tree; it downloads
 them on demand from their upstream hosts (OSF, Harvard Dataverse, Figshare,
 GitHub Releases). The license of each dataset is distributed alongside the data
-at its host.
+at its host. The one derived dataset Lacuna itself hosts, the prepared
+neurotransmitter atlas, is described in section 4.
 
 
 -------------------------------------------------------------------------------
@@ -86,7 +87,56 @@ HCP1065 structural connectome (averaged tractography atlas)
 
 
 -------------------------------------------------------------------------------
-4. Software dependencies
+4. Neurotransmitter atlas (lacuna fetch ntatlas)
+-------------------------------------------------------------------------------
+
+The prepared atlas Lacuna hosts on OSF (https://osf.io/yz9mb/) is derived
+from the datasets below: normalized PET and mRNA maps, and functional network
+maps computed from them with the GSP1000 connectome. Every license and term
+listed here applies to it, including the NON-COMMERCIAL restrictions.
+
+PET receptor and transporter maps (22 maps)
+  Source     : NiSpace-data (https://github.com/LeonDLotter/NiSpace-data),
+               commit a772c410f76dbbd022a3f5239e40176ff6f930c7, collection
+               "UniqueTracers"
+  License    : Per map, as recorded in the NiSpace metadata:
+               - CC BY-NC-SA 4.0 (NON-COMMERCIAL, ShareAlike): 20 maps --
+                 mGluR5 (smart2019), NMDA (galovic2021), GABAa (dukart2018),
+                 D1 (kaller2017), D23 (sandiego2015), DAT (dukart2018),
+                 5HT1a, 5HT1b, 5HT2a, 5HTT (savli2012), 5HT4 (beliveau2017),
+                 5HT6 (radhakrishnan2018), NET (hesse2017),
+                 A4B2 (hillmer2016), M1 (naganawa2020), VAChT (aghourian2017),
+                 MOR (kantonen2020), KOR (vijay2018), CB1 (normandin2015),
+                 H3 (gallezot2017)
+               - CC BY 4.0: GABAa5 (lukow2022)
+               - Freely available from the authors' repository:
+                 FDOPA (garciagomez2018)
+  Citation   : The publication named for each map (NiSpace metadata), and
+               Lotter LD, et al. NiSpace (https://github.com/LeonDLotter/NiSpace).
+
+Allen Human Brain Atlas gene expression (mRNA source)
+  Source     : Allen Institute for Brain Science, processed with abagen and
+               curated by NiSpace-data (commit
+               6d2f884fb6609f18f148e26d7243f8c7b313f489)
+  License    : Allen Institute Terms of Use
+               (https://alleninstitute.org/terms-of-use/); the NiSpace-data
+               curation is distributed under CC BY-NC-SA 4.0.
+  Citation   : Hawrylycz MJ, et al. (2012). Nature 489, 391-399.
+               https://doi.org/10.1038/nature11405
+               Markello RD, et al. (2021). eLife 10, e72129.
+               https://doi.org/10.7554/eLife.72129
+
+Functional network maps (derived from GSP1000)
+  Source     : Computed by Lacuna from the maps above and the GSP1000
+               connectome (section 3).
+  License    : The GSP1000 Data Use Terms on Harvard Dataverse
+               (doi:10.7910/DVN/ILXIKS) govern data derived from it,
+               including its required acknowledgement, in addition to the
+               licenses of the maps above.
+
+
+-------------------------------------------------------------------------------
+5. Software dependencies
 -------------------------------------------------------------------------------
 
 Lacuna builds on the scientific Python ecosystem. Runtime dependencies
