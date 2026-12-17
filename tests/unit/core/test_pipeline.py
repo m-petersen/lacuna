@@ -47,7 +47,7 @@ class TestPipeline:
         from lacuna.core.pipeline import Pipeline
 
         pipeline = Pipeline()
-        result = pipeline.add(FocalDamage())
+        result = pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         assert result is pipeline
 
@@ -56,7 +56,11 @@ class TestPipeline:
         from lacuna.analysis import FocalDamage
         from lacuna.core.pipeline import Pipeline
 
-        pipeline = Pipeline(name="Chained").add(FocalDamage()).add(FocalDamage())
+        pipeline = (
+            Pipeline(name="Chained")
+            .add(FocalDamage(parcel_names=["tian2020parcels16"]))
+            .add(FocalDamage(parcel_names=["tian2020parcels16"]))
+        )
 
         assert len(pipeline) == 2
 
@@ -68,7 +72,7 @@ class TestPipeline:
         from lacuna.core.subject_data import SubjectData
 
         pipeline = Pipeline()
-        pipeline.add(FocalDamage())
+        pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         result = pipeline.run(simple_subject)
 
@@ -90,7 +94,7 @@ class TestPipeline:
         from lacuna.core.pipeline import Pipeline
 
         pipeline = Pipeline(name="Test")
-        pipeline.add(FocalDamage())
+        pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         description = pipeline.describe()
 
@@ -104,7 +108,7 @@ class TestPipeline:
         from lacuna.core.pipeline import Pipeline
 
         pipeline = Pipeline(name="Test")
-        pipeline.add(FocalDamage())
+        pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         repr_str = repr(pipeline)
 
@@ -137,7 +141,11 @@ class TestAnalyzeFunction:
         """Test that analyze runs FocalDamage."""
         from lacuna import analyze
 
-        result = analyze(simple_subject, steps={"FocalDamage": None}, verbose=False)
+        result = analyze(
+            simple_subject,
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
+            verbose=False,
+        )
 
         # Should have FocalDamage results
         assert "FocalDamage" in result.results
@@ -148,7 +156,11 @@ class TestAnalyzeFunction:
         from lacuna import analyze
         from lacuna.core.subject_data import SubjectData
 
-        result = analyze(simple_subject, steps={"FocalDamage": None}, verbose=False)
+        result = analyze(
+            simple_subject,
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
+            verbose=False,
+        )
 
         assert isinstance(result, SubjectData)
         assert not isinstance(result, list)
@@ -158,7 +170,11 @@ class TestAnalyzeFunction:
         """Test that list input returns list output."""
         from lacuna import analyze
 
-        results = analyze([simple_subject], steps={"FocalDamage": None}, verbose=False)
+        results = analyze(
+            [simple_subject],
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
+            verbose=False,
+        )
 
         assert isinstance(results, list)
         assert len(results) == 1
@@ -171,7 +187,7 @@ class TestAnalyzeFunction:
         subjects = [simple_subject, simple_subject]
         results = analyze(
             subjects,
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             n_jobs=1,
             verbose=False,
             show_progress=False,
@@ -253,7 +269,7 @@ class TestAnalyzeStepsParameter:
 
         result = analyze(
             simple_subject,
-            steps={"FocalDamage": {"verbose": False}},
+            steps={"FocalDamage": {"verbose": False, "parcel_names": ["tian2020parcels16"]}},
             verbose=False,
         )
 
@@ -268,7 +284,7 @@ class TestAnalyzeStepsParameter:
         # but practically we'd use different analyses
         result = analyze(
             simple_subject,
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             verbose=False,
         )
 
@@ -303,7 +319,7 @@ class TestAnalyzeBatchProcessing:
 
         results = analyze(
             [simple_subject, simple_subject],
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             n_jobs=1,
             show_progress=False,
             verbose=False,
@@ -319,7 +335,7 @@ class TestAnalyzeBatchProcessing:
         # Should not raise even with progress disabled
         results = analyze(
             [simple_subject],
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             show_progress=False,
             verbose=False,
         )
@@ -333,7 +349,7 @@ class TestAnalyzeBatchProcessing:
 
         results = analyze(
             [simple_subject, simple_subject, simple_subject],
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             n_jobs=2,
             show_progress=False,
             verbose=False,
@@ -370,7 +386,11 @@ class TestAnalyzeLogLevel:
         """Test analyze with verbose=False (silent)."""
         from lacuna import analyze
 
-        analyze(simple_subject, steps={"FocalDamage": None}, verbose=False)
+        analyze(
+            simple_subject,
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
+            verbose=False,
+        )
 
         _ = capsys.readouterr()
         # Silent mode should have minimal output
@@ -382,7 +402,11 @@ class TestAnalyzeLogLevel:
         from lacuna import analyze
 
         # Should complete without error
-        result = analyze(simple_subject, steps={"FocalDamage": None}, verbose=True)
+        result = analyze(
+            simple_subject,
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
+            verbose=True,
+        )
         assert result is not None
 
     @pytest.mark.slow
@@ -391,7 +415,9 @@ class TestAnalyzeLogLevel:
         from lacuna import analyze
 
         # Should complete without error
-        result = analyze(simple_subject, steps={"FocalDamage": None})
+        result = analyze(
+            simple_subject, steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}}
+        )
         assert result is not None
 
 
@@ -429,7 +455,7 @@ class TestPipelineBatchProcessing:
         from lacuna.core.pipeline import Pipeline
 
         pipeline = Pipeline()
-        pipeline.add(FocalDamage())
+        pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         results = pipeline.run_batch(
             simple_subjects,
@@ -449,7 +475,7 @@ class TestPipelineBatchProcessing:
         from lacuna.core.subject_data import SubjectData
 
         pipeline = Pipeline()
-        pipeline.add(FocalDamage())
+        pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         results = pipeline.run_batch(
             simple_subjects,

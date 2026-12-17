@@ -58,7 +58,7 @@ class TestAnalyzeBatchNJobs:
 
         results = analyze(
             batch_subjects,
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             n_jobs=1,
             show_progress=False,
             verbose=False,
@@ -75,7 +75,7 @@ class TestAnalyzeBatchNJobs:
 
         results = analyze(
             batch_subjects,
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             n_jobs=2,
             show_progress=False,
             verbose=False,
@@ -93,7 +93,7 @@ class TestAnalyzeBatchNJobs:
         # Should not raise
         results = analyze(
             batch_subjects[:2],  # Use fewer subjects for speed
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             n_jobs=-1,
             show_progress=False,
             verbose=False,
@@ -121,7 +121,7 @@ class TestAnalyzeBatchShowProgress:
 
         results = analyze(
             batch_subjects[:2],
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             show_progress=False,
             verbose=False,
         )
@@ -135,7 +135,7 @@ class TestAnalyzeBatchShowProgress:
 
         results = analyze(
             batch_subjects[:2],
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             show_progress=True,
             verbose=False,
         )
@@ -153,7 +153,7 @@ class TestBatchOutputConsistency:
 
         results = analyze(
             batch_subjects,
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             n_jobs=1,
             show_progress=False,
             verbose=False,
@@ -171,13 +171,16 @@ class TestBatchOutputConsistency:
 
         # Process sequentially
         sequential_results = [
-            analyze(s, steps={"FocalDamage": None}, verbose=False) for s in batch_subjects[:2]
+            analyze(
+                s, steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}}, verbose=False
+            )
+            for s in batch_subjects[:2]
         ]
 
         # Process as batch
         batch_results = analyze(
             batch_subjects[:2],
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             n_jobs=1,
             show_progress=False,
             verbose=False,
@@ -192,7 +195,9 @@ class TestBatchOutputConsistency:
         """Test that empty batch returns empty list."""
         from lacuna import analyze
 
-        results = analyze([], steps={"FocalDamage": None}, verbose=False)
+        results = analyze(
+            [], steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}}, verbose=False
+        )
 
         assert results == []
 
@@ -208,7 +213,9 @@ class TestBatchErrorHandling:
         mixed = [batch_subjects[0], "invalid"]
 
         with pytest.raises(TypeError):
-            analyze(mixed, steps={"FocalDamage": None}, verbose=False)
+            analyze(
+                mixed, steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}}, verbose=False
+            )
 
 
 class TestPipelineRunBatch:
@@ -221,7 +228,7 @@ class TestPipelineRunBatch:
         from lacuna.core.pipeline import Pipeline
 
         pipeline = Pipeline()
-        pipeline.add(FocalDamage())
+        pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         results = pipeline.run_batch(
             batch_subjects[:2],
@@ -239,7 +246,7 @@ class TestPipelineRunBatch:
         from lacuna.core.pipeline import Pipeline
 
         pipeline = Pipeline()
-        pipeline.add(FocalDamage())
+        pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         results = pipeline.run_batch(
             batch_subjects[:2],
@@ -256,7 +263,7 @@ class TestPipelineRunBatch:
         from lacuna.core.pipeline import Pipeline
 
         pipeline = Pipeline()
-        pipeline.add(FocalDamage())
+        pipeline.add(FocalDamage(parcel_names=["tian2020parcels16"]))
 
         # Should not raise
         results = pipeline.run_batch(
@@ -285,7 +292,7 @@ class TestTqdmIntegration:
         # Run with progress
         results = analyze(
             batch_subjects[:2],
-            steps={"FocalDamage": None},
+            steps={"FocalDamage": {"parcel_names": ["tian2020parcels16"]}},
             show_progress=True,
             n_jobs=1,
             verbose=False,

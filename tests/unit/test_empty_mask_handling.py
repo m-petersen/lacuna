@@ -94,7 +94,7 @@ class TestEmptyMaskFocalDamage:
         from lacuna.analysis import FocalDamage
 
         subject = _make_subject(empty=True)
-        analysis = FocalDamage()
+        analysis = FocalDamage(parcel_names=["tian2020parcels16"])
         result = analysis.run(subject)
 
         rd_results = result.results.get("FocalDamage", {})
@@ -117,7 +117,7 @@ class TestEmptyMaskFocalDamage:
         from lacuna.analysis import FocalDamage
 
         subject = _make_subject(empty=True)
-        analysis = FocalDamage()
+        analysis = FocalDamage(parcel_names=["tian2020parcels16"])
         result = analysis.run(subject)
 
         assert isinstance(result, SubjectData)
@@ -330,7 +330,7 @@ class TestSkipEmptyMasksFlag:
             on_empty="skip",
             space="MNI152NLin6Asym",
             verbose_count=1,
-            analysis_options={},
+            analysis_options={"parcel_names": ["tian2020parcels16"]},
         )
 
         with caplog.at_level(logging.WARNING):
@@ -369,7 +369,7 @@ class TestSkipEmptyMasksFlag:
             on_empty="warn",
             space="MNI152NLin6Asym",
             verbose_count=1,
-            analysis_options={},
+            analysis_options={"parcel_names": ["tian2020parcels16"]},
         )
 
         with caplog.at_level(logging.WARNING):
