@@ -5,7 +5,7 @@ products from the full GSP1000 connectome, and writes one zip per source
 plus a manifest with the SHA-256 and size of each:
 
     python tools/package_ntatlas.py \\
-        --func-connectome-path ~/.cache/lacuna/gsp1000 \\
+        --func-connectome-path ~/.cache/lacuna/connectomes/gsp1000 \\
         --work-dir build/ntatlas_work --out-dir build/ntatlas_upload
 
 Expect about 23 minutes and 11 GB of RAM per source for the functional
