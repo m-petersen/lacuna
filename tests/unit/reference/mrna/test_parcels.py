@@ -129,6 +129,7 @@ def test_parcel_swallowed_by_subcortex_is_refused():
     import nibabel as nib
     import numpy as np
     import pytest
+
     from lacuna.reference.errors import ReferenceSetError
     from lacuna.reference.mrna.parcels import combine_parcellations
 
@@ -140,6 +141,8 @@ def test_parcel_swallowed_by_subcortex_is_refused():
     sub[1] = 1
     with pytest.raises(ReferenceSetError, match="no voxel left after the merge"):
         combine_parcellations(
-            nib.Nifti1Image(cortex, affine), ["ctxA", "ctxB"],
-            nib.Nifti1Image(sub, affine), ["subA"],
+            nib.Nifti1Image(cortex, affine),
+            ["ctxA", "ctxB"],
+            nib.Nifti1Image(sub, affine),
+            ["subA"],
         )

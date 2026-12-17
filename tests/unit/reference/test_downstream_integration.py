@@ -721,7 +721,9 @@ class TestCollect:
         derivatives_dir = tmp_path / "lacuna"
         for sub in ["sub-01", "sub-02"]:
             anat = derivatives_dir / sub / "anat"
-            write_fingerprint(anat / f"{sub}_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv")
+            write_fingerprint(
+                anat / f"{sub}_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
+            )
             pd.DataFrame({"element": ["A"], "value": [0.5]}).to_csv(
                 anat / f"{sub}_label-lesion_method-fd_atlas-jhu_parcelstats.tsv",
                 sep="\t",
@@ -770,7 +772,10 @@ class TestReportWithTwoFingerprintPipelines:
 
         root = tmp_path / "derivatives"
         write_fingerprint(
-            root / "sub-01" / "anat" / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_fingerprint.tsv",
+            root
+            / "sub-01"
+            / "anat"
+            / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_fingerprint.tsv",
         )
         build_reports(root)
         assert (root / "reports" / "sub-01_report.html").exists()

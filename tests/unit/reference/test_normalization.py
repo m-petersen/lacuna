@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import nibabel as nib
 import numpy as np
-import pytest
 import pandas as pd
 import pytest
 
@@ -406,6 +405,7 @@ class TestNonFiniteVoxels:
 
     def test_nan_does_not_poison_the_whole_map(self):
         import numpy as np
+
         from lacuna.reference.normalization import apply_normalization
 
         a = np.array([1.0, 2.0, 3.0, np.nan])
@@ -417,6 +417,7 @@ class TestNonFiniteVoxels:
     def test_nan_is_excluded_from_the_statistics(self):
         """The mean/sd must equal those of the finite voxels alone."""
         import numpy as np
+
         from lacuna.reference.normalization import apply_normalization
 
         a = np.array([1.0, 2.0, 3.0, np.nan])
@@ -426,6 +427,7 @@ class TestNonFiniteVoxels:
 
     def test_nan_is_not_common_support(self):
         import numpy as np
+
         from lacuna.reference.normalization import common_support
 
         mask = common_support({"A": np.array([1.0, np.nan]), "B": np.array([2.0, 3.0])})
@@ -433,7 +435,9 @@ class TestNonFiniteVoxels:
 
     def test_non_finite_voxels_are_reported(self, caplog):
         import logging
+
         import numpy as np
+
         from lacuna.reference.normalization import apply_normalization
 
         with caplog.at_level(logging.WARNING):

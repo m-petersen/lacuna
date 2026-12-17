@@ -94,8 +94,10 @@ def _build_product_if_missing(
         )
         return False
 
-    print(f"[{cli_label}] building {label} products for atlas '{refset.name}': "
-          f"{_PRODUCT_CONTENTS[label]} ...")
+    print(
+        f"[{cli_label}] building {label} products for atlas '{refset.name}': "
+        f"{_PRODUCT_CONTENTS[label]} ..."
+    )
     started = time.perf_counter()
     build_fn(refset)
     elapsed = format_duration(time.perf_counter() - started)

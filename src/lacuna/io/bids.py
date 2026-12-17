@@ -1633,9 +1633,7 @@ def aggregate_parcelstats(
         # The sub-* directory name, not participant_id: it is what the user
         # sees on disk and what `collect --list` prints, so the two agree.
         subjects_per_type[output_type] = {
-            name
-            for name in (subject_dir_name(path) for path, _ in files_with_entities)
-            if name
+            name for name in (subject_dir_name(path) for path, _ in files_with_entities) if name
         }
 
     _warn_on_uneven_coverage(subjects_per_type)

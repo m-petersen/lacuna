@@ -137,9 +137,7 @@ class TestEffectiveNSystems:
         from lacuna.reference.products import effective_n_systems
 
         base = np.array([[3.0], [1.0], [0.5]])
-        np.testing.assert_allclose(
-            effective_n_systems(base), effective_n_systems(base * 100.0)
-        )
+        np.testing.assert_allclose(effective_n_systems(base), effective_n_systems(base * 100.0))
 
     def test_non_finite_values_are_absence_not_dominance(self):
         """An infinity must not read as "one target owns this voxel".
@@ -376,9 +374,7 @@ class TestFunctionalProduct:
         bounded by [1, n_informative_targets] wherever it is defined."""
         from lacuna.reference.products import build_functional_product
 
-        build_functional_product(
-            small_refset, connectome_path=fake_connectome, output_dir=tmp_path
-        )
+        build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=tmp_path)
         path = tmp_path / "lens-functional_desc-diversity_map.nii.gz"
         assert path.exists()
         data = np.asarray(nib.load(path).dataobj)
@@ -401,16 +397,20 @@ class TestFunctionalProduct:
         a, b = rng.standard_normal(n_vox), rng.standard_normal(n_vox)
         build_functional_product(
             _make_refset("plain", {"A": a, "B": b}),
-            connectome_path=fake_connectome, output_dir=tmp_path / "plain",
+            connectome_path=fake_connectome,
+            output_dir=tmp_path / "plain",
         )
         build_functional_product(
             _make_refset("padded", {"A": a, "Z": np.zeros(n_vox), "B": b}),
-            connectome_path=fake_connectome, output_dir=tmp_path / "padded",
+            connectome_path=fake_connectome,
+            output_dir=tmp_path / "padded",
         )
-        plain = np.asarray(nib.load(
-            tmp_path / "plain" / "lens-functional_desc-diversity_map.nii.gz").dataobj)
-        padded = np.asarray(nib.load(
-            tmp_path / "padded" / "lens-functional_desc-diversity_map.nii.gz").dataobj)
+        plain = np.asarray(
+            nib.load(tmp_path / "plain" / "lens-functional_desc-diversity_map.nii.gz").dataobj
+        )
+        padded = np.asarray(
+            nib.load(tmp_path / "padded" / "lens-functional_desc-diversity_map.nii.gz").dataobj
+        )
         np.testing.assert_allclose(plain, padded, equal_nan=True)
 
     def test_absent_target_scores_nan_not_the_tractogram_mean(self, tiny_tck, tmp_path):
@@ -427,11 +427,17 @@ class TestFunctionalProduct:
         rng = np.random.default_rng(41)
         refset = _make_refset(
             "absent",
-            {"A": rng.standard_normal(n_vox), "Z": np.zeros(n_vox), "B": rng.standard_normal(n_vox)},
+            {
+                "A": rng.standard_normal(n_vox),
+                "Z": np.zeros(n_vox),
+                "B": rng.standard_normal(n_vox),
+            },
         )
         refset.metadata.update(
-            {"normalize": "zscore",
-             "normalize_params": {t: {"mean": 0.5, "sd": 0.2} for t in ("A", "Z", "B")}}
+            {
+                "normalize": "zscore",
+                "normalize_params": {t: {"mean": 0.5, "sd": 0.2} for t in ("A", "Z", "B")},
+            }
         )
         prod = build_structural_product(refset, tractogram_path=tiny_tck, output_dir=tmp_path)
 
@@ -455,8 +461,10 @@ class TestFunctionalProduct:
         n_vox = len(VOXEL_COORDS)
         refset = _make_refset("flat", {"C": np.ones(n_vox), "D": np.ones(n_vox)})
         refset.metadata.update(
-            {"normalize": "zscore",
-             "normalize_params": {t: {"mean": 0.0, "sd": 1.0} for t in ("C", "D")}}
+            {
+                "normalize": "zscore",
+                "normalize_params": {t: {"mean": 0.0, "sd": 1.0} for t in ("C", "D")},
+            }
         )
         prod = build_structural_product(refset, tractogram_path=tiny_tck, output_dir=tmp_path)
         column = prod.combined_values("product")[:, prod.targets.index("C")]

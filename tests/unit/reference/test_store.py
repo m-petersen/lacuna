@@ -678,6 +678,7 @@ class TestPatternDensityFilenameCollision:
 
     def test_collision_is_refused(self, tmp_path):
         import pytest
+
         from lacuna.reference.errors import ReferenceSetError
         from lacuna.reference.store import save_set
 
@@ -698,6 +699,7 @@ class TestPatternDensityFilenameCollision:
 
     def test_non_colliding_densities_still_round_trip(self, tmp_path):
         import numpy as np
+
         from lacuna.reference.store import load_set, save_set
         from lacuna.reference.types import ReferenceMapSet
 

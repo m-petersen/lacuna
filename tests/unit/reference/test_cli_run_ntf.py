@@ -318,7 +318,6 @@ class TestRunConfigWiring:
         from lacuna.cli.parser import build_parser
 
         reference = tmp_path / "reference"
-        connectome = tmp_path / "connectome.h5"
         tractogram = tmp_path / "tracto.tck"
         parser = build_parser()
         args = parser.parse_args(

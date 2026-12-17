@@ -478,7 +478,7 @@ def effective_n_systems(presence: np.ndarray) -> np.ndarray:
 
 
 def write_diversity_map(
-    maps: dict[str, "nib.Nifti1Image"],
+    maps: dict[str, nib.Nifti1Image],
     lens: str,
     output_dir: str | Path,
 ) -> Path | None:

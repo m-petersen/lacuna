@@ -85,13 +85,17 @@ def test_nan_voxels_do_not_poison_the_focal_score():
     """
     import nibabel as nib
     import numpy as np
+
     from lacuna.reference.scoring import score_focal
     from lacuna.reference.types import ReferenceMapSet
 
     data = np.array([[[1.0, 3.0, np.nan, 0.0]]], dtype=np.float32)
     refset = ReferenceMapSet(
-        name="n", maps={"A": nib.Nifti1Image(data, np.eye(4))},
-        space="MNI152NLin6Asym", resolution=2.0, domain="custom",
+        name="n",
+        maps={"A": nib.Nifti1Image(data, np.eye(4))},
+        space="MNI152NLin6Asym",
+        resolution=2.0,
+        domain="custom",
     )
     mask = np.ones((1, 1, 4), dtype=bool)
     assert score_focal(refset, mask)["A"] == pytest.approx(2.0)
@@ -100,12 +104,16 @@ def test_nan_voxels_do_not_poison_the_focal_score():
 def test_all_nan_target_scores_nan_not_a_number():
     import nibabel as nib
     import numpy as np
+
     from lacuna.reference.scoring import score_focal
     from lacuna.reference.types import ReferenceMapSet
 
     data = np.full((1, 1, 3), np.nan, dtype=np.float32)
     refset = ReferenceMapSet(
-        name="n", maps={"A": nib.Nifti1Image(data, np.eye(4))},
-        space="MNI152NLin6Asym", resolution=2.0, domain="custom",
+        name="n",
+        maps={"A": nib.Nifti1Image(data, np.eye(4))},
+        space="MNI152NLin6Asym",
+        resolution=2.0,
+        domain="custom",
     )
     assert np.isnan(score_focal(refset, np.ones((1, 1, 3), dtype=bool))["A"])

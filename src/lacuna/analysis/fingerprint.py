@@ -59,9 +59,7 @@ from lacuna.reference.errors import ReferenceSetError
 from lacuna.reference.pipelines import get_pipeline
 from lacuna.reference.products import (
     StructuralProduct,
-    load_functional_product,
     load_structural_product,
-    subject_key,
 )
 from lacuna.reference.store import load_set
 from lacuna.utils.progress import progress_bar
@@ -318,9 +316,9 @@ class Fingerprint(BaseAnalysis):
         self._spatial_mass_cache: dict[tuple[str, str, str], float] = {}
         #: (set, target) -> (network map array, affine); see
         #: :meth:`_networkmap_array`.
-        self._networkmap_cache: dict[
-            tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray]
-        ] = {}
+        self._networkmap_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray]] = (
+            {}
+        )
         #: (affine, shape) -> (left, right) voxel masks; see
         #: :meth:`_hemisphere_masks`.
         self._hemi_cache: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
@@ -443,9 +441,7 @@ class Fingerprint(BaseAnalysis):
                     if prod is not None:
                         self._structural_products[name] = prod
                         selected.append("structural")
-                if all(
-                    self._networkmap_path(t).exists() for t in self._refsets[name].targets
-                ):
+                if all(self._networkmap_path(t).exists() for t in self._refsets[name].targets):
                     selected.append("functional")
             lenses_by_set[name] = selected
         return lenses_by_set
@@ -647,7 +643,6 @@ class Fingerprint(BaseAnalysis):
                 )
             ]
 
-
         results: list[SubjectData] = []
         assembly_iter = progress_bar(
             list(enumerate(prepared_list)),
@@ -656,9 +651,7 @@ class Fingerprint(BaseAnalysis):
             total=len(prepared_list),
         )
         for i, prepared in assembly_iter:
-            results_dict = self._assemble_results(
-                prepared, intersecting_ids[i]
-            )
+            results_dict = self._assemble_results(prepared, intersecting_ids[i])
             results.append(
                 self._finalize_results(
                     prepared,
@@ -902,9 +895,7 @@ class Fingerprint(BaseAnalysis):
                         # does not reach a hemisphere destroyed none of it,
                         # which is a measurement, not a missing value.
                         out[target] = (
-                            float(hemi_vals.sum() / hemi_total)
-                            if hemi_total > 0
-                            else float("nan")
+                            float(hemi_vals.sum() / hemi_total) if hemi_total > 0 else float("nan")
                         )
             except ReferenceSetError as exc:
                 raise ReferenceSetError(
@@ -950,8 +941,12 @@ class Fingerprint(BaseAnalysis):
             else:
                 results.append(
                     self._aggregate_result(
-                        refset.name, "focal", aggregate, aggregates[aggregate],
-                        refset.targets, shared,
+                        refset.name,
+                        "focal",
+                        aggregate,
+                        aggregates[aggregate],
+                        refset.targets,
+                        shared,
                     )
                 )
         return results
@@ -1231,9 +1226,7 @@ class Fingerprint(BaseAnalysis):
             # --structural-score mean run would then throw away.
             hemi_wanted = [
                 a
-                for a in self._selected_aggregates(
-                    self.structural_score, self.STRUCTURAL_SCORES
-                )
+                for a in self._selected_aggregates(self.structural_score, self.STRUCTURAL_SCORES)
                 if a in ("shareleft", "shareright", "shareinter")
             ]
             if hemi_wanted:
@@ -1241,9 +1234,7 @@ class Fingerprint(BaseAnalysis):
                     self._refsets[set_name].get_map(prod.targets[0]).affine
                 )
                 raw = prod.endpoint_values_raw
-                per_category: dict[str, dict[str, float]] = {
-                    f"share{name}": {} for name in hemis
-                }
+                per_category: dict[str, dict[str, float]] = {f"share{name}": {} for name in hemis}
                 for j, target in enumerate(prod.targets):
                     # ONE multiplication per target, reused by all three
                     # categories -- it was previously redone for each.
@@ -1260,9 +1251,7 @@ class Fingerprint(BaseAnalysis):
                             else float("nan")
                         )
                 aggregates.update(per_category)
-        elif "share" in self._selected_aggregates(
-            self.structural_score, self.STRUCTURAL_SCORES
-        ):
+        elif "share" in self._selected_aggregates(self.structural_score, self.STRUCTURAL_SCORES):
             raise ReferenceSetError(
                 f"structural_score={self.structural_score!r} requires the "
                 f"'product' endpoint combination rule (got {_ENDPOINT_COMBINE!r}): "
@@ -1276,9 +1265,7 @@ class Fingerprint(BaseAnalysis):
             "tractogram_path": str(self.tractogram_path),
         }
         results = []
-        for aggregate in self._selected_aggregates(
-            self.structural_score, self.STRUCTURAL_SCORES
-        ):
+        for aggregate in self._selected_aggregates(self.structural_score, self.STRUCTURAL_SCORES):
             if aggregate == "diversity":
                 results.append(
                     self._scalar_result(
@@ -1361,9 +1348,7 @@ class Fingerprint(BaseAnalysis):
             self._networkmap_cache[key] = cached
         return cached
 
-    def _functional_results(
-        self, set_name: str, mask_data: SubjectData
-    ) -> list[ParcelData]:
+    def _functional_results(self, set_name: str, mask_data: SubjectData) -> list[ParcelData]:
         """Read the prepared functional network maps under the lesion.
 
         Two aggregates per target -- ``mean``, the mean network-map value
@@ -1396,7 +1381,6 @@ class Fingerprint(BaseAnalysis):
         lesion. Only on raw tracer maps does "fraction of the target's
         total" correspond to anything like a fraction of a receptor pool.
         """
-        import nibabel as nib
 
         refset = self._refsets[set_name]
         lesion = self._lesion_on_set_grid(refset, mask_data.mask_img)
@@ -1513,11 +1497,10 @@ class Fingerprint(BaseAnalysis):
         params.update(
             {
                 "refset_dir": str(self.refset_dir),
-                "functional_score": self.functional_score,
+                "focal_score": self.focal_score,
                 "functional_score": self.functional_score,
                 "sets": list(self._refsets),
                 "lenses_by_set": {k: list(v) for k, v in self._lenses_by_set.items()},
-
                 "tractogram_path": (
                     str(self.tractogram_path) if self.tractogram_path is not None else None
                 ),

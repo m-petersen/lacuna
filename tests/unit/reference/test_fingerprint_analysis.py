@@ -7,8 +7,6 @@ real layout, and a tiny nibabel tractogram.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import h5py
 import nibabel as nib
 import numpy as np
@@ -841,9 +839,11 @@ class TestFunctionalSpatial:
 
         # Each aggregate is its own file; ask for all of them and check both
         # against the network maps directly.
-        every = Fingerprint(
-            refset_dir=prepared_atlas, lenses=["functional"], functional_score="all"
-        ).run(_lesion_subject()).results["Fingerprint"]
+        every = (
+            Fingerprint(refset_dir=prepared_atlas, lenses=["functional"], functional_score="all")
+            .run(_lesion_subject())
+            .results["Fingerprint"]
+        )
         share_parcel = every["fingerprint_small_functional_share"]
 
         lesion = np.zeros(MASK_SHAPE, dtype=bool)
@@ -923,9 +923,7 @@ class TestFunctionalSpatial:
         left, right = analysis._hemisphere_masks(affine, (4, 1, 1))
         assert not left[1, 0, 0] and not right[1, 0, 0]
 
-    def test_focal_hemisphere_share_is_one_for_the_side_the_lesion_fills(
-        self, straddling_atlas
-    ):
+    def test_focal_hemisphere_share_is_one_for_the_side_the_lesion_fills(self, straddling_atlas):
         """Same invariant as the functional lens, on the density.
 
         A lesion filling the whole LEFT hemisphere takes all of every
@@ -939,20 +937,22 @@ class TestFunctionalSpatial:
         lesion[:2] = 1.0  # world x < 0 for these voxel planes
         subject = SubjectData(
             mask_img=nib.Nifti1Image(lesion, affine),
-            space=SPACE, resolution=2.0, metadata={"subject_id": "sub-01"},
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-01"},
         )
-        results = Fingerprint(
-            refset_dir=root, lenses=["focal"], focal_score="all"
-        ).run(subject).results["Fingerprint"]
+        results = (
+            Fingerprint(refset_dir=root, lenses=["focal"], focal_score="all")
+            .run(subject)
+            .results["Fingerprint"]
+        )
         left = results["fingerprint_straddle_focal_shareleft"]
         right = results["fingerprint_straddle_focal_shareright"]
         for target in left.data:
             assert left.data[target] == pytest.approx(1.0), target
             assert right.data[target] == pytest.approx(0.0), target
 
-    def test_hemisphere_share_is_one_for_the_hemisphere_the_lesion_fills(
-        self, straddling_atlas
-    ):
+    def test_hemisphere_share_is_one_for_the_hemisphere_the_lesion_fills(self, straddling_atlas):
         """The invariant that gives the hemisphere shares their unit.
 
         A lesion filling the whole LEFT hemisphere must take all of every
@@ -967,11 +967,11 @@ class TestFunctionalSpatial:
         lesion[:2] = 1.0  # world x < 0 for these voxel planes
         subject = SubjectData(
             mask_img=nib.Nifti1Image(lesion, affine),
-            space=SPACE, resolution=2.0, metadata={"subject_id": "sub-01"},
+            space=SPACE,
+            resolution=2.0,
+            metadata={"subject_id": "sub-01"},
         )
-        analysis = Fingerprint(
-            refset_dir=root, lenses=["functional"], functional_score="all"
-        )
+        analysis = Fingerprint(refset_dir=root, lenses=["functional"], functional_score="all")
         results = analysis.run(subject).results["Fingerprint"]
         left_parcel = results["fingerprint_straddle_functional_shareleft"]
         right_parcel = results["fingerprint_straddle_functional_shareright"]
@@ -1008,9 +1008,9 @@ class TestFunctionalSpatial:
         )
         results = analysis.run(_lesion_subject()).results["Fingerprint"]
         assert np.isnan(results["fingerprint_small_functional_diversity"].data["diversity"])
-        assert results["fingerprint_small_functional_mean"].data, (
-            "the fingerprint itself must still be scored"
-        )
+        assert results[
+            "fingerprint_small_functional_mean"
+        ].data, "the fingerprint itself must still be scored"
 
     def test_spatial_score_both_emits_both_aggregates(self, prepared_atlas):
         from lacuna.analysis.fingerprint import Fingerprint
