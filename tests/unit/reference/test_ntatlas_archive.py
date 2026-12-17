@@ -206,6 +206,10 @@ class TestFetch:
         assert not (tmp_path / "evil.txt").exists()
 
 
+def test_every_source_has_a_published_archive():
+    assert set(na.NTATLAS_ARCHIVES) == set(na.BUNDLED_NT_SOURCES)
+
+
 def test_registry_entries_are_pinned():
     for source, archive in na.NTATLAS_ARCHIVES.items():
         assert archive.source == source

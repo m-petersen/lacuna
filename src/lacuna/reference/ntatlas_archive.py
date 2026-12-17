@@ -67,9 +67,22 @@ class NtatlasArchive:
         return f"ntatlas-{self.source}.zip"
 
 
-#: The published archives, pinned by SHA-256. Filled from the manifest
-#: ``tools/package_ntatlas.py`` writes, once the files are on OSF.
-NTATLAS_ARCHIVES: dict[str, NtatlasArchive] = {}
+#: The published archives (https://osf.io/yz9mb/), pinned by SHA-256 and
+#: size from the manifest ``tools/package_ntatlas.py`` wrote.
+NTATLAS_ARCHIVES: dict[str, NtatlasArchive] = {
+    "pet": NtatlasArchive(
+        source="pet",
+        url="https://osf.io/download/vm54b/",
+        sha256="0cdf9eb78ea816ca84397e4f60e62aca9ee1823b3ba9fab3b513473f2854623c",
+        size_bytes=20332607,
+    ),
+    "mrna": NtatlasArchive(
+        source="mrna",
+        url="https://osf.io/download/smf8e/",
+        sha256="3dcecaf6a9401752aa6ff59f5ecd72973a1b1de217762859d5d08560f143db32",
+        size_bytes=15143896,
+    ),
+}
 
 
 def _functional_networkmap_name(target: str) -> str:
