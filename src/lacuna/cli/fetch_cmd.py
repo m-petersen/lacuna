@@ -209,14 +209,7 @@ def _handle_list() -> int:
     print("    Size: <0.1 GB")
     print()
 
-    print("  mrna")
-    print(
-        "    Transcriptomic (AHBA) reference maps for a NiSpace gene-set "
-        "collection, or your own via --collection-file"
-    )
-    print("    Type: reference maps")
-    print("    Size: <0.1 GB")
-    print()
+    # 'mrna' is fetchable but hidden until lesion transcriptome profiling.
 
     return 0
 

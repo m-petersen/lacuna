@@ -18,8 +18,25 @@ Functions:
 from __future__ import annotations
 
 import os
-from argparse import ArgumentParser, RawDescriptionHelpFormatter
+from argparse import SUPPRESS, ArgumentParser, RawDescriptionHelpFormatter
 from pathlib import Path
+
+#: Fetch targets shown in help. 'mrna' still parses: the gene-set workflow
+#: (fetch mrna, prepare tf, run tf) is hidden until lesion transcriptome
+#: profiling replaces it.
+_VISIBLE_FETCH_TARGETS = (
+    "gsp1000",
+    "dtor985",
+    "dtor985_10pct",
+    "dtor985_25pct",
+    "hcp1065",
+    "ntatlas",
+)
+
+
+def _hide_subcommand(subparsers, name: str) -> None:
+    """Drop *name* from a subcommand listing in help; it still parses."""
+    subparsers._choices_actions = [a for a in subparsers._choices_actions if a.dest != name]
 
 
 def _drop_sub(value: str) -> str:
@@ -133,9 +150,7 @@ def _build_fetch_parser(subparsers) -> None:
             "  dtor985_25pct  - dTOR985 25%% subsample, ~3M streamlines (~3.1GB, no API key)\n"
             "  hcp1065        - HCP1065 structural tractogram (~1.5GB, no API key required)\n"
             "  ntatlas        - Bundled neurotransmitter PET atlas (22 maps, <100MB,\n"
-            "                   no API key; normalized and ready for 'lacuna run ntp')\n"
-            "  mrna           - Transcriptomic (AHBA) reference maps for a NiSpace gene-set\n"
-            "                   collection, or your own gene set via --collection-file\n\n"
+            "                   no API key; normalized and ready for 'lacuna run ntp')\n\n"
             "For GSP1000, if <output-dir>/raw already contains the extracted\n"
             "sub-*/func/*finalmask files, the download is skipped and they are used\n"
             "directly (remove the raw dir to force a fresh download).\n\n"
@@ -143,9 +158,7 @@ def _build_fetch_parser(subparsers) -> None:
             "  lacuna fetch gsp1000 --api-key \\$DATAVERSE_API_KEY --batches 50\n"
             "  lacuna fetch dtor985 --api-key \\$FIGSHARE_API_KEY --output-dir /data/connectomes\n"
             "  lacuna fetch dtor985_10pct          # smaller, no API key, ready-to-use .tck\n"
-            "  lacuna fetch ntatlas --output-dir /data/ntatlas_nt\n"
-            "  lacuna fetch mrna --collection SynGO\n"
-            "  lacuna fetch mrna --collection-file my_genes.txt\n"
+            "  lacuna fetch ntatlas --output-dir /data/ntatlas\n"
             "  lacuna fetch --list"
         ),
         formatter_class=RawDescriptionHelpFormatter,
@@ -164,13 +177,15 @@ def _build_fetch_parser(subparsers) -> None:
             "ntatlas",
             "mrna",
         ],
+        # 'mrna' parses but is hidden until lesion transcriptome profiling
+        # replaces the gene-set workflow.
+        metavar="{" + ",".join(_VISIBLE_FETCH_TARGETS) + "}",
         help=(
             "Data to fetch: gsp1000 (functional connectome); dtor985 (structural "
             "tractogram, full) or its smaller subsamples dtor985_10pct / "
             "dtor985_25pct; hcp1065 (structural tractogram); ntatlas (the bundled "
             "neurotransmitter PET atlas, downloaded and normalized ready for "
-            "'lacuna run ntp --ntatlas-dir'); mrna (transcriptomic reference maps "
-            "for a gene-set collection, see 'mRNA options' below)"
+            "'lacuna run ntp --ntatlas-dir')"
         ),
     )
 
@@ -289,23 +304,13 @@ def _build_fetch_parser(subparsers) -> None:
         type=str,
         default=load_dataset()["default_collection"],
         metavar="NAME",
-        help=(
-            "NiSpace gene-set collection to download (e.g. 'SynGO'). "
-            "Default: %(default)s. Mutually exclusive with --collection-file."
-        ),
+        help=SUPPRESS,  # mrna-only; hidden along with 'fetch mrna'
     )
     g_mrna_target.add_argument(
         "--collection-file",
         type=Path,
         metavar="PATH",
-        help=(
-            "Use a local gene-set collection instead of downloading one. "
-            "Replaces (does not merge with) a NiSpace collection -- put your "
-            "sets alongside e.g. the cell types in one file if you want both. "
-            "Any of three formats, detected by content: NiSpace JSON "
-            "'{set: [genes]}', a NiSpace weighted CSV 'set,map,weight', or "
-            "one gene symbol per line. Mutually exclusive with --collection."
-        ),
+        help=SUPPRESS,  # mrna-only; hidden along with 'fetch mrna'
     )
 
 
@@ -328,16 +333,14 @@ def _build_run_parser(subparsers) -> None:
             "  fnm  (functionalnetworkmapping)            - Functional lesion connectivity maps\n"
             "  snm  (structuralnetworkmapping)            - White matter disconnection\n"
             "  afnm (acceleratedfunctionalnetworkmapping)      - Accelerated functional LNM (M @ C)\n"
-            "  ntp  (neurotransmitterprofiling)       - Reference-map profiling\n"
-            "  tf                                          - Gene-set profiling\n\n"
+            "  ntp  (neurotransmitterprofiling)       - Neurotransmitter profiling\n\n"
             "Examples:\n"
             "  lacuna run fd /bids /output --parcel-atlases schaefer2018parcels100networks7\n"
             "  lacuna run fnm /bids /output --connectome-path /path/to/gsp1000_batches --method boes\n"
             "  lacuna run snm /bids /output --connectome-path /path/to/tractogram.tck --nprocs 4\n"
             "  lacuna run afnm /bids /output --matrix-path /path/to/gsp1000_schaefer400.tsv \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17\n"
-            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt\n"
-            "  lacuna run tf /bids /output --mrna-dir /data/mrna_SynGO"
+            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -357,6 +360,7 @@ def _build_run_parser(subparsers) -> None:
     _build_afnm_parser(analysis_subparsers)
     _build_ntp_parser(analysis_subparsers)
     _build_tf_parser(analysis_subparsers)
+    _hide_subcommand(analysis_subparsers, "tf")
 
 
 def _add_shared_run_arguments(parser: ArgumentParser) -> None:
@@ -1414,15 +1418,12 @@ def _build_prepare_parser(subparsers) -> None:
             "  afnm - Reduce a functional connectome to a parcel-level N×N\n"
             "         ConnectivityMatrix (the --matrix-path input to 'lacuna run afnm').\n"
             "  ntp  - Add per-lens products to a neurotransmitter atlas\n"
-            "         (the --ntatlas-dir input to 'lacuna run ntp').\n"
-            "  tf   - Add per-lens products to a gene-set reference collection\n"
-            "         (the --mrna-dir input to 'lacuna run tf').\n\n"
+            "         (the --ntatlas-dir input to 'lacuna run ntp').\n\n"
             "Examples:\n"
             "  lacuna prepare afnm --connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
             "      --parcel-atlases schaefer2018parcels400networks17 \\\n"
             "      --output /data/parcellated/\n"
-            "  lacuna prepare ntp --ntatlas-dir /data/ntatlas/ --func-connectome-path ...\n"
-            "  lacuna prepare tf --mrna-dir /data/mrna_SynGO --func-connectome-path ..."
+            "  lacuna prepare ntp --ntatlas-dir /data/ntatlas/ --func-connectome-path ..."
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
@@ -1500,6 +1501,7 @@ def _build_prepare_parser(subparsers) -> None:
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )
+    _hide_subcommand(prepare_subparsers, "tf")
     _add_prepare_profiling_args(
         prepare_tf,
         dir_flag="--mrna-dir",
@@ -1915,6 +1917,7 @@ def _build_statistics_parser(subparsers) -> None:
         "analysis",
         nargs="?",
         choices=["fd", "fnm", "snm", "afnm", "ntp", "tf"],
+        metavar="{fd,fnm,snm,afnm,ntp}",  # tf parses but is hidden
         help="Analysis whose outputs to test. Omit to list available features.",
     )
     stats_parser.add_argument(

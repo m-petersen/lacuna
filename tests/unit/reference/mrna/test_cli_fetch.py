@@ -35,9 +35,10 @@ class TestParser:
                 ["fetch", "mrna", "--collection", "nt-genes", "--collection-file", "x.txt"]
             )
 
-    def test_mrna_appears_in_the_fetch_listing(self, capsys):
+    def test_mrna_is_hidden_from_the_fetch_listing(self, capsys):
+        """Still fetchable, but hidden until lesion transcriptome profiling."""
         main(["fetch", "--list"])
-        assert "mrna" in capsys.readouterr().out
+        assert "mrna" not in capsys.readouterr().out
 
 
 class TestCommand:

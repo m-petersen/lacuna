@@ -512,3 +512,46 @@ class TestConnectomePathFlag:
 
         # Should fail due to missing required argument
         assert exc_info.value.code != 0
+
+
+class TestHiddenTranscriptomeCommands:
+    """The gene-set workflow (run tf, prepare tf, fetch mrna) stays usable but
+    is kept out of the help until lesion transcriptome profiling replaces it."""
+
+    @staticmethod
+    def _help(parser: argparse.ArgumentParser, *args: str) -> str:
+        sub = parser
+        for name in args:
+            sub = next(
+                a for a in sub._actions if isinstance(a, argparse._SubParsersAction)
+            ).choices[name]
+        return sub.format_help()
+
+    def test_run_help_does_not_list_tf(self):
+        text = self._help(build_parser(), "run")
+        assert "ntp" in text
+        assert " tf " not in text and "run tf" not in text and "--mrna-dir" not in text
+
+    def test_prepare_help_does_not_list_tf(self):
+        text = self._help(build_parser(), "prepare")
+        assert "ntp" in text
+        assert " tf " not in text and "prepare tf" not in text and "--mrna-dir" not in text
+
+    def test_fetch_help_does_not_list_mrna(self):
+        text = self._help(build_parser(), "fetch")
+        assert "ntatlas" in text
+        assert "mrna" not in text.lower()
+        assert "--collection" not in text
+
+    def test_statistics_usage_does_not_list_tf(self):
+        text = self._help(build_parser(), "statistics")
+        assert ",tf" not in text
+
+    def test_hidden_commands_still_parse(self, tmp_path):
+        parser = build_parser()
+        run = parser.parse_args(["run", "tf", str(tmp_path), str(tmp_path), "--mrna-dir", "x"])
+        assert run.analysis == "tf"
+        prep = parser.parse_args(["prepare", "tf", "--mrna-dir", "x"])
+        assert prep.prepare_target == "tf"
+        fetch = parser.parse_args(["fetch", "mrna", "--collection", "SynGO"])
+        assert fetch.connectome == "mrna" and fetch.collection == "SynGO"
