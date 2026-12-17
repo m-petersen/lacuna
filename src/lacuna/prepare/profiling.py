@@ -1,19 +1,19 @@
 """Add per-lens products to a prepared neurotransmitter atlas.
 
-Exposed via the ``lacuna prepare ntf`` CLI target -- the COMPUTE step of the
-ntf pipeline. The atlas itself comes from ``lacuna fetch ntatlas`` (the
+Exposed via the ``lacuna prepare ntp`` CLI target -- the COMPUTE step of the
+ntp pipeline. The atlas itself comes from ``lacuna fetch ntatlas`` (the
 NETWORK step); this module then builds the expensive per-lens products into
 the same directory: the functional stage-1 reference-timeseries product
 (``--func-connectome-path``) and the structural per-streamline
 endpoint-value product (``--struct-connectome-path``).
 
-``lacuna prepare ntf`` is deliberately NT-specific and takes only
+``lacuna prepare ntp`` is deliberately NT-specific and takes only
 ``--ntatlas-dir``: there is no atlas-building mode on this CLI. Custom
 reference-map atlases (a directory of your own NIfTI maps, an ROI table
 painted onto a parcellation) are built through the Python API instead
 (:func:`lacuna.reference.store.build_reference_set`,
 :func:`lacuna.reference.roi.build_set_from_roi_table`, then
-:func:`lacuna.reference.store.save_set` into a directory ``run ntf`` can
+:func:`lacuna.reference.store.save_set` into a directory ``run ntp`` can
 consume).
 
 Overwrite semantics: without ``--overwrite``, a product that already exists
@@ -72,7 +72,7 @@ def _build_product_if_missing(
     product_filename: str,
     build_fn,
     label: str,
-    cli_label: str = "prepare ntf",
+    cli_label: str = "prepare ntp",
 ) -> bool:
     """Build a product unless it already exists (then note the skip).
 
@@ -80,10 +80,10 @@ def _build_product_if_missing(
     this to decide whether the atlas report needs refreshing.
 
     Emits a line with the elapsed time of the build: these are the
-    multi-minute-to-multi-hour steps of ``lacuna prepare ntf``/``lacuna
+    multi-minute-to-multi-hour steps of ``lacuna prepare ntp``/``lacuna
     prepare tf``, and a user who came back to the terminal needs to see
     what was built and what it cost without re-deriving it from
-    timestamps. *cli_label* names the actual invocation (``"prepare ntf"``
+    timestamps. *cli_label* names the actual invocation (``"prepare ntp"``
     or ``"prepare tf"``) so the log line matches the command the user ran.
     """
     path = output_dir / product_filename
@@ -115,8 +115,8 @@ def build_bundled_ntatlas(
     """Download the bundled NT collection and build the maps-only atlas.
 
     The one-step path behind ``lacuna fetch ntatlas``: after it, the focal
-    lens works immediately (``lacuna run ntf ... --ntatlas-dir <output>``),
-    and ``lacuna prepare ntf --ntatlas-dir <output>`` adds the expensive
+    lens works immediately (``lacuna run ntp ... --ntatlas-dir <output>``),
+    and ``lacuna prepare ntp --ntatlas-dir <output>`` adds the expensive
     connectome/tractogram products later. Fetch = network, prepare =
     compute.
     """
@@ -165,8 +165,8 @@ def _structural_networkmaps(refset, output_dir: Path) -> dict:
     return found
 
 
-def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
-    """Entry point for ``lacuna prepare ntf`` / ``lacuna prepare tf``: add
+def run_prepare_profiling_cli(args: argparse.Namespace) -> int:
+    """Entry point for ``lacuna prepare ntp`` / ``lacuna prepare tf``: add
     per-lens products to a prepared reference-map set.
 
     The reference-set directory (from ``lacuna fetch ntatlas`` / ``lacuna
@@ -180,12 +180,12 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
     messages differ, and those come from the pipeline registry.
 
     Which pipeline is being prepared is read from ``args.prepare_target``,
-    defaulting to ``"ntf"`` when absent (a bare ``Namespace`` built without
+    defaulting to ``"ntp"`` when absent (a bare ``Namespace`` built without
     it, as in direct/unit-level calls, prepares the original NT target).
     """
     from lacuna.reference.pipelines import get_pipeline
 
-    pipeline = get_pipeline(getattr(args, "prepare_target", None) or "ntf")
+    pipeline = get_pipeline(getattr(args, "prepare_target", None) or "ntp")
     dir_attr = pipeline.dir_flag.lstrip("-").replace("-", "_")
     cli_label = f"prepare {pipeline.method}"
 
@@ -271,10 +271,10 @@ def run_prepare_fingerprint_cli(args: argparse.Namespace) -> int:
 
         # Atlas report: NT map | functional network map | structural network
         # map per target, grouped by NT system. NT-specific (not yet
-        # generalized to other fingerprint pipelines); regenerated whenever
+        # generalized to other profile pipelines); regenerated whenever
         # a product changed (or the report is missing), a fully-cached
         # rerun skips it like everything else.
-        if pipeline.method == "ntf":
+        if pipeline.method == "ntp":
             report_path = output_dir / NTATLAS_REPORT_FILENAME
             if built_any or overwrite or not report_path.exists():
                 from lacuna.viz.ntatlas import build_ntatlas_report

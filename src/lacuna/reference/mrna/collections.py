@@ -120,7 +120,7 @@ def load_bundled_collection(name: str) -> GeneSets:
 
     Unlike :func:`parse_collection`, an EMPTY set is kept. ``nt-genes``
     deliberately carries six targets whose genes are absent from the AHBA
-    table: dropping them would leave the transcriptomic fingerprint with
+    table: dropping them would leave the transcriptomic profile with
     fewer axes than the neurotransmitter one, so the two could no longer be
     overlaid. An empty set scores NaN, which a radar renders as a gap.
     """

@@ -45,27 +45,27 @@ class TestDiscoverFeatures:
         assert features[("fnm", "tmap", None)].tool == "mrclusterstats"
         assert features[("fd", "testatlas", "testatlas")].tool == "vectorstats"
 
-    def test_ntf_features_have_no_element_space(self, tmp_path):
+    def test_ntp_features_have_no_element_space(self, tmp_path):
         import pandas as pd
 
         for sub in ("sub-01", "sub-02"):
-            path = tmp_path / sub / "anat" / f"{sub}_method-ntf_lens-focal_fingerprint.tsv"
+            path = tmp_path / sub / "anat" / f"{sub}_method-ntp_lens-focal_profile.tsv"
             path.parent.mkdir(parents=True, exist_ok=True)
             pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]}).to_csv(
                 path, sep="\t", index=False
             )
-        feature = next(f for f in discover_features(tmp_path) if f.analysis == "ntf")
+        feature = next(f for f in discover_features(tmp_path) if f.analysis == "ntp")
         assert (feature.token, feature.atlas, feature.kind) == ("focal", None, "parcel")
 
     def test_tf_features_are_discovered_generically(self, tmp_path):
-        """Pins the payoff of the fingerprint-pipeline registry: a second
-        fingerprint pipeline (tf) is discovered by discover_features with
+        """Pins the payoff of the profile-pipeline registry: a second
+        profile pipeline (tf) is discovered by discover_features with
         zero code changes here, purely because its outputs follow the same
-        method-/lens-/*_fingerprint.tsv shape ntf's do."""
+        method-/lens-/*_profile.tsv shape ntp's do."""
         import pandas as pd
 
         for sub in ("sub-01", "sub-02"):
-            path = tmp_path / sub / "anat" / f"{sub}_method-tf_lens-focal_fingerprint.tsv"
+            path = tmp_path / sub / "anat" / f"{sub}_method-tf_lens-focal_profile.tsv"
             path.parent.mkdir(parents=True, exist_ok=True)
             pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]}).to_csv(
                 path, sep="\t", index=False
@@ -131,7 +131,7 @@ class TestFormatOverview:
                     root
                     / sub
                     / "anat"
-                    / f"{sub}_method-ntf_lens-functional_desc-{desc}_fingerprint.tsv"
+                    / f"{sub}_method-ntp_lens-functional_desc-{desc}_profile.tsv"
                 )
                 path.parent.mkdir(parents=True, exist_ok=True)
                 pd.DataFrame({"element": ["A", "B"], "value": [0.1, 0.2]}).to_csv(
@@ -141,7 +141,7 @@ class TestFormatOverview:
         rows = [
             ln
             for ln in text.splitlines()
-            if ln.strip().startswith("ntf ") and "lacuna statistics" not in ln
+            if ln.strip().startswith("ntp ") and "lacuna statistics" not in ln
         ]
         assert len(rows) == 2
         assert any("temporal" in r for r in rows)

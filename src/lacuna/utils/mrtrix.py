@@ -275,7 +275,7 @@ def compute_weighted_tdi_map(
 
     Like :func:`compute_tdi_map`, but each streamline contributes its weight
     from *weights_path* (a text file, one value per streamline in tractogram
-    order) instead of a count of 1. Used for the ntf structural network maps,
+    order) instead of a count of 1. Used for the ntp structural network maps,
     where the weight is a target's z-scored endpoint-product value.
 
     Parameters

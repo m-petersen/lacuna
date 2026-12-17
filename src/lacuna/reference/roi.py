@@ -9,7 +9,7 @@ Normalization of the painted maps is an explicit choice (``normalize``, see
 :mod:`lacuna.reference.normalization`). Tables whose values were summarized
 from already-normalized voxel maps should use ``normalize="none"``:
 re-standardizing them over the parcellation footprint re-references the
-targets and reorders the focal/structural fingerprints.
+targets and reorders the focal/structural profiles.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ def build_set_from_roi_table(
         already-normalized voxel set per parcel: re-standardizing those
         values over the parcellation footprint re-references every target to
         that footprint's mean/SD, which measurably reorders the focal and
-        structural fingerprints (it accounted for 88-92% of the apparent
+        structural profiles (it accounted for 88-92% of the apparent
         "painting loss" for the structural lens and 51-77% for the focal
         lens in the ROI-vs-voxel experiment). Normalizing here is right only
         when the table carries raw, arbitrary-unit values.

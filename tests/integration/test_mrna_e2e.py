@@ -225,7 +225,7 @@ def test_patterns_are_centred_over_covered_parcels(mrna_pipeline):
 #    real vectorstats scaffold.
 #
 # This is the strong form of Phase 1's central claim: discovery keys on
-# ``method`` + ``lens`` generically, so a second fingerprint pipeline needs
+# ``method`` + ``lens`` generically, so a second profile pipeline needs
 # NO changes to statistics discovery. That was already proven for tf with
 # synthetic reference-set fixtures (tests/unit/analysis/test_transcriptome.py,
 # tests/unit/stats). Here the reference set is the real 24-gene-set,
@@ -260,7 +260,7 @@ def test_round_trip_from_real_reference_set_to_statistics_scaffold(
     # 2. The real BIDS export path wrote the expected filename for both
     #    subjects.
     written = [
-        output_dir / sub / "anat" / f"{sub}_label-lesion_method-tf_lens-focal_fingerprint.tsv"
+        output_dir / sub / "anat" / f"{sub}_label-lesion_method-tf_lens-focal_profile.tsv"
         for sub in subjects
     ]
     for path in written:

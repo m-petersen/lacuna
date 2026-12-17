@@ -23,11 +23,11 @@ The fetch command downloads, processes, and registers normative connectomes requ
 | `dtor985_10pct` | Structural | dTOR985 10% subsample, ~1.2M streamlines | ~1.3GB | None |
 | `dtor985_25pct` | Structural | dTOR985 25% subsample, ~3M streamlines | ~3.1GB | None |
 | `hcp1065` | Structural | HCP1065 structural tractogram | ~1.5GB | None |
-| `ntatlas` | Reference maps | Bundled neurotransmitter PET atlas (22 maps), downloaded, normalized, ready for `lacuna run ntf` | <100MB | None |
+| `ntatlas` | Reference maps | Bundled neurotransmitter PET atlas (22 maps), downloaded, normalized, ready for `lacuna run ntp` | <100MB | None |
 
 The `dtor985_10pct` / `dtor985_25pct` subsamples (CC0) and `hcp1065` download as ready-to-use `.tck` files and need no API key — a good starting point for structural network mapping.
 
-`lacuna fetch ntatlas` downloads the bundled PET collection (SHA-256-pinned, cached) **and** builds the normalized, ready-to-use atlas at `--output-dir` in one step. The focal lens works immediately (`lacuna run ntf ... --ntatlas-dir <dir> --lenses focal`); add the expensive per-lens products later with [`lacuna prepare ntf --ntatlas-dir <dir> --func-connectome-path/--struct-connectome-path`](04-prepare.md#lacuna-prepare-ntf) — fetch is the network step, prepare is the compute step.
+`lacuna fetch ntatlas` downloads the bundled PET collection (SHA-256-pinned, cached) **and** builds the normalized, ready-to-use atlas at `--output-dir` in one step. The focal lens works immediately (`lacuna run ntp ... --ntatlas-dir <dir> --lenses focal`); add the expensive per-lens products later with [`lacuna prepare ntp --ntatlas-dir <dir> --func-connectome-path/--struct-connectome-path`](04-prepare.md#lacuna-prepare-ntp) — fetch is the network step, prepare is the compute step.
 
 ## Options
 

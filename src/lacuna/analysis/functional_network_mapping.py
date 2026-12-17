@@ -76,7 +76,7 @@ def extract_lesion_timeseries_batch(
     """Extract each subject's mean timeseries across lesion voxels (BOES method).
 
     Shared seed-extraction core used by FNM's per-batch pipeline and by the
-    fingerprint analysis' functional lens (which needs the same lesion seed
+    profile analysis' functional lens (which needs the same lesion seed
     timecourse per connectome subject without running the full FNM voxel
     correlation).
 
@@ -971,7 +971,7 @@ class FunctionalNetworkMapping(BaseAnalysis):
             Shape (n_subjects, n_timepoints). Mean timeseries for each subject.
         """
         # Delegates to the shared module-level helper (also used by the
-        # fingerprint analysis' functional lens).
+        # profile analysis' functional lens).
         return extract_lesion_timeseries_batch(batch_timeseries, lesion_voxel_indices)
 
     def _extract_lesion_timeseries_pini_batch(

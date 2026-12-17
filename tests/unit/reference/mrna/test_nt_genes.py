@@ -1,4 +1,4 @@
-"""The bundled NT-gene collection: ntf's PET targets, as genes."""
+"""The bundled NT-gene collection: ntp's PET targets, as genes."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ from lacuna.reference.errors import ReferenceSetError
 from lacuna.reference.mrna.collections import load_bundled_collection
 
 
-def _ntf_targets() -> set[str]:
+def _ntp_targets() -> set[str]:
     return {parse_target(map_id) for ids in load_collection()["systems"].values() for map_id in ids}
 
 
-def test_it_covers_every_ntf_target_exactly():
-    """One axis per ntf target, so the two fingerprints overlay."""
-    assert set(load_bundled_collection("nt-genes")) == _ntf_targets()
+def test_it_covers_every_ntp_target_exactly():
+    """One axis per ntp target, so the two profiles overlay."""
+    assert set(load_bundled_collection("nt-genes")) == _ntp_targets()
 
 
 def test_known_targets_map_to_their_canonical_genes():

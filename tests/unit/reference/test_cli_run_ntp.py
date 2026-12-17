@@ -1,7 +1,7 @@
-"""Tests for `lacuna run ntf` (CLI parser, construction wiring, BIDS export naming).
+"""Tests for `lacuna run ntp` (CLI parser, construction wiring, BIDS export naming).
 
 Fixture patterns mirror ``tests/unit/cli/test_lesion_mask_export.py`` (BIDS
-tree) and ``tests/unit/reference/test_fingerprint_analysis.py`` (synthetic
+tree) and ``tests/unit/reference/test_profiling_analysis.py`` (synthetic
 reference-map set). The end-to-end path uses the focal lens only, which
 needs nothing beyond a prepared reference-map set (no connectome/tractogram
 products), keeping the test fast.
@@ -72,16 +72,16 @@ class TestParser:
 
         parser = build_parser()
         with pytest.raises(SystemExit):
-            parser.parse_args(["run", "ntf", "/tmp/in", "/tmp/out"])
+            parser.parse_args(["run", "ntp", "/tmp/in", "/tmp/out"])
 
-    def test_parses_shared_and_ntf_args(self):
+    def test_parses_shared_and_ntp_args(self):
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()
         args = parser.parse_args(
             [
                 "run",
-                "ntf",
+                "ntp",
                 "/tmp/in",
                 "/tmp/out",
                 "--ntatlas-dir",
@@ -99,7 +99,7 @@ class TestParser:
                 "-v",
             ]
         )
-        assert args.analysis == "ntf"
+        assert args.analysis == "ntp"
         assert str(args.ntatlas_dir) == "/tmp/ntatlas"
         assert args.lenses == ["focal", "structural"]
         assert str(args.struct_connectome_path) == "/tmp/tracto.tck"
@@ -118,7 +118,7 @@ class TestParser:
         args = parser.parse_args(
             [
                 "run",
-                "ntf",
+                "ntp",
                 "/tmp/in",
                 "/tmp/out",
                 "--ntatlas-dir",
@@ -135,7 +135,7 @@ class TestParser:
             parser.parse_args(
                 [
                     "run",
-                    "ntf",
+                    "ntp",
                     "/tmp/in",
                     "/tmp/out",
                     "--ntatlas-dir",
@@ -152,7 +152,7 @@ class TestParser:
         args = parser.parse_args(
             [
                 "run",
-                "ntf",
+                "ntp",
                 "/tmp/in",
                 "/tmp/out",
                 "--ntatlas-dir",
@@ -166,7 +166,7 @@ class TestParser:
             parser.parse_args(
                 [
                     "run",
-                    "ntf",
+                    "ntp",
                     "/tmp/in",
                     "/tmp/out",
                     "--ntatlas-dir",
@@ -183,7 +183,7 @@ class TestParser:
         args = parser.parse_args(
             [
                 "run",
-                "ntf",
+                "ntp",
                 "/tmp/in",
                 "/tmp/out",
                 "--ntatlas-dir",
@@ -197,7 +197,7 @@ class TestParser:
             parser.parse_args(
                 [
                     "run",
-                    "ntf",
+                    "ntp",
                     "/tmp/in",
                     "/tmp/out",
                     "--ntatlas-dir",
@@ -215,7 +215,7 @@ class TestParser:
             parser.parse_args(
                 [
                     "run",
-                    "ntf",
+                    "ntp",
                     "/tmp/in",
                     "/tmp/out",
                     "--ntatlas-dir",
@@ -225,38 +225,38 @@ class TestParser:
                 ]
             )
 
-    def test_fingerprint_alias(self):
+    def test_profile_alias(self):
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()
         args = parser.parse_args(
             [
                 "run",
-                "neurotransmitterfingerprinting",
+                "neurotransmitterprofiling",
                 "/tmp/in",
                 "/tmp/out",
                 "--ntatlas-dir",
                 "/tmp/ntatlas",
             ]
         )
-        assert args.analysis == "neurotransmitterfingerprinting"
+        assert args.analysis == "neurotransmitterprofiling"
 
     def test_reference_maps_is_not_a_run_option(self):
-        """`lacuna run ntf` scores the atlas under --ntatlas-dir; atlas
+        """`lacuna run ntp` scores the atlas under --ntatlas-dir; atlas
         sources are not a run concern (--reference-maps exists nowhere on
-        the ntf CLI any more)."""
+        the ntp CLI any more)."""
         from lacuna.cli.parser import build_parser
 
         parser = build_parser()
         args = parser.parse_args(
-            ["run", "ntf", "/tmp/in", "/tmp/out", "--ntatlas-dir", "/tmp/ntatlas"]
+            ["run", "ntp", "/tmp/in", "/tmp/out", "--ntatlas-dir", "/tmp/ntatlas"]
         )
         assert not hasattr(args, "reference_maps")
         with pytest.raises(SystemExit):
             parser.parse_args(
                 [
                     "run",
-                    "ntf",
+                    "ntp",
                     "/tmp/in",
                     "/tmp/out",
                     "--ntatlas-dir",
@@ -271,7 +271,7 @@ class TestParser:
 
         parser = build_parser()
         args = parser.parse_args(
-            ["run", "ntf", "/tmp/in", "/tmp/out", "--ntatlas-dir", "/tmp/ntatlas"]
+            ["run", "ntp", "/tmp/in", "/tmp/out", "--ntatlas-dir", "/tmp/ntatlas"]
         )
         assert args.lenses is None
         assert args.struct_connectome_path is None
@@ -287,7 +287,7 @@ class TestParser:
 
 
 class TestRunConfigWiring:
-    def test_analysis_options_carry_ntf_kwargs(self, tmp_path):
+    def test_analysis_options_carry_ntp_kwargs(self, tmp_path):
         from lacuna.cli.main import RunConfig
         from lacuna.cli.parser import build_parser
 
@@ -296,7 +296,7 @@ class TestRunConfigWiring:
         args = parser.parse_args(
             [
                 "run",
-                "ntf",
+                "ntp",
                 str(tmp_path),
                 str(tmp_path),
                 "--ntatlas-dir",
@@ -323,7 +323,7 @@ class TestRunConfigWiring:
         args = parser.parse_args(
             [
                 "run",
-                "ntf",
+                "ntp",
                 str(tmp_path),
                 str(tmp_path),
                 "--ntatlas-dir",
@@ -357,7 +357,7 @@ class TestAtlasDirValidation:
             result = main(
                 [
                     "run",
-                    "ntf",
+                    "ntp",
                     str(bids_root),
                     str(tmp_path / "output"),
                     "--ntatlas-dir",
@@ -373,7 +373,7 @@ class TestAtlasDirValidation:
         assert "fetch ntatlas" in caplog.text
 
     def test_non_nt_domain_atlas_is_rejected(self, bids_root, tmp_path, caplog):
-        """run ntf refuses an atlas whose domain is not 'neurotransmitter';
+        """run ntp refuses an atlas whose domain is not 'neurotransmitter';
         the domain-agnostic engine is not exposed on this CLI target."""
         import logging
         from dataclasses import replace
@@ -387,7 +387,7 @@ class TestAtlasDirValidation:
             result = main(
                 [
                     "run",
-                    "ntf",
+                    "ntp",
                     str(bids_root),
                     str(tmp_path / "output"),
                     "--ntatlas-dir",
@@ -411,7 +411,7 @@ class TestAtlasDirValidation:
             result = main(
                 [
                     "run",
-                    "ntf",
+                    "ntp",
                     str(bids_root),
                     str(tmp_path / "output"),
                     "--ntatlas-dir",
@@ -424,8 +424,8 @@ class TestAtlasDirValidation:
             )
         assert result == 0
         # User-facing logs use the display name, not the class name.
-        assert "Running analysis: Neurotransmitter fingerprinting" in caplog.text
-        assert "Running analysis: Fingerprint\n" not in caplog.text
+        assert "Running analysis: Neurotransmitter profiling" in caplog.text
+        assert "Running analysis: Profiling\n" not in caplog.text
 
 
 # ----------------------------------------------------------------------
@@ -435,7 +435,7 @@ class TestAtlasDirValidation:
 
 class TestEndToEndExport:
     @pytest.mark.fast
-    def test_run_ntf_exports_expected_filename_and_columns(
+    def test_run_ntp_exports_expected_filename_and_columns(
         self, bids_root, reference_dir, tmp_path
     ):
         from lacuna.cli.main import main
@@ -444,7 +444,7 @@ class TestEndToEndExport:
         result = main(
             [
                 "run",
-                "ntf",
+                "ntp",
                 str(bids_root),
                 str(output_dir),
                 "--ntatlas-dir",
@@ -461,7 +461,7 @@ class TestEndToEndExport:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntp_lens-focal_desc-mean_profile.tsv"
         )
         assert expected.exists(), sorted(p.name for p in output_dir.rglob("*"))
 
@@ -486,7 +486,7 @@ class TestEndToEndExport:
         result = main(
             [
                 "run",
-                "ntf",
+                "ntp",
                 str(bids_root),
                 str(output_dir),
                 "--ntatlas-dir",
@@ -505,7 +505,7 @@ class TestEndToEndExport:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntp_lens-focal_desc-mean_profile.tsv"
         )
         values = pd.read_csv(written, sep="\t")["value"].to_numpy()
         assert values.mean() == pytest.approx(0.0, abs=1e-12)
@@ -522,7 +522,7 @@ class TestEndToEndExport:
         result = main(
             [
                 "run",
-                "ntf",
+                "ntp",
                 str(bids_root),
                 str(output_dir),
                 "--ntatlas-dir",
@@ -534,14 +534,14 @@ class TestEndToEndExport:
             ]
         )
         assert result == 0
-        fingerprint_files = list(output_dir.rglob("*_fingerprint.tsv"))
-        assert len(fingerprint_files) == 1
-        assert "lens-focal" in fingerprint_files[0].name
+        profile_files = list(output_dir.rglob("*_profile.tsv"))
+        assert len(profile_files) == 1
+        assert "lens-focal" in profile_files[0].name
 
     @pytest.mark.fast
     def test_lenses_structural_without_tractogram_fails(self, bids_root, reference_dir, tmp_path):
         """Explicitly requesting a lens whose input/product is missing must
-        hard-fail (Fingerprint's actionable-error contract), proving --lenses
+        hard-fail (Profiling's actionable-error contract), proving --lenses
         is actually threaded through to the analysis constructor."""
         from lacuna.cli.main import main
 
@@ -549,7 +549,7 @@ class TestEndToEndExport:
         result = main(
             [
                 "run",
-                "ntf",
+                "ntp",
                 str(bids_root),
                 str(output_dir),
                 "--ntatlas-dir",
@@ -561,7 +561,7 @@ class TestEndToEndExport:
             ]
         )
         assert result != 0
-        assert not list(output_dir.rglob("*_fingerprint.tsv"))
+        assert not list(output_dir.rglob("*_profile.tsv"))
 
 
 # ----------------------------------------------------------------------
@@ -576,17 +576,17 @@ class TestFunctionalExtraColumns:
         from lacuna.io.bids import export_parcel_data
 
         result = ParcelData(
-            name="fingerprint_testset_focal_mean",
+            name="profile_testset_focal_mean",
             data={"A": 0.5, "B": -0.2},
             region_labels=["A", "B"],
             aggregation_method="mean",
             metadata={"set": "testset", "lens": "focal", "method": "mean"},
         )
-        tsv_path = export_parcel_data(result, tmp_path, subject_id="sub-01", desc="ntf-focal")
+        tsv_path = export_parcel_data(result, tmp_path, subject_id="sub-01", desc="ntp-focal")
         df = pd.read_csv(tsv_path, sep="\t")
         assert list(df.columns) == ["element", "value"]
 
-    def test_non_fingerprint_result_unaffected_by_extras_logic(self, tmp_path):
+    def test_non_profile_result_unaffected_by_extras_logic(self, tmp_path):
         """A ParcelData without set/lens metadata (e.g. FocalDamage output)
         must never pick up t/z/p columns even if such keys happen to exist."""
         from lacuna.core.data_types import ParcelData
@@ -608,7 +608,7 @@ class TestFunctionalExtraColumns:
 
 
 class TestExportDispatchAndSanitization:
-    """`lacuna prepare ntf` now rejects non-slug set names, but the export
+    """`lacuna prepare ntp` now rejects non-slug set names, but the export
     site sanitizes independently (defense in depth) and must dispatch on
     the analysis namespace, not on duck-typed metadata keys."""
 
@@ -628,18 +628,18 @@ class TestExportDispatchAndSanitization:
 
     def test_export_sanitizes_unsafe_set_name(self, tmp_path):
         """A set name that reached export unsanitized (e.g. built outside
-        'lacuna prepare ntf', or a bug upstream) must still not corrupt the
+        'lacuna prepare ntp', or a bug upstream) must still not corrupt the
         filename: to_bids_label strips the underscores rather than letting
         BIDS entity parsing truncate/collide on them."""
         from lacuna.core.data_types import ParcelData
         from lacuna.io.bids import export_bids_derivatives
 
         parcel_data = ParcelData(
-            name="fingerprint_my_pet_maps_focal_mean",
+            name="profile_my_pet_maps_focal_mean",
             data={"A": 0.5, "B": -0.2},
             metadata={"set": "my_pet_maps", "lens": "focal", "method": "mean"},
         )
-        subject = self._subject_with_result("Fingerprint", parcel_data)
+        subject = self._subject_with_result("Profiling", parcel_data)
 
         output_dir = tmp_path / "output"
         export_bids_derivatives(subject, output_dir, export_provenance=False)
@@ -648,7 +648,7 @@ class TestExportDispatchAndSanitization:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-ntf_lens-focal_desc-mean_fingerprint.tsv"
+            / "sub-01_label-lesion_method-ntp_lens-focal_desc-mean_profile.tsv"
         )
         assert expected.exists(), sorted(p.name for p in (output_dir / "sub-01" / "anat").iterdir())
         # The set name is not a filename entity, so an unsafe one cannot leak
@@ -657,9 +657,9 @@ class TestExportDispatchAndSanitization:
         assert not list(anat.glob("*my_pet_maps*"))
         assert not list(anat.glob("*refmap-*"))
 
-    def test_non_fingerprint_namespace_not_misrouted_even_with_set_and_lens_keys(self, tmp_path):
+    def test_non_profile_namespace_not_misrouted_even_with_set_and_lens_keys(self, tmp_path):
         """A ParcelData from a different analysis that happens to carry 'set'
-        and 'lens' metadata keys must NOT be routed through the ntf naming
+        and 'lens' metadata keys must NOT be routed through the ntp naming
         scheme -- dispatch is by namespace, not by duck-typed metadata."""
         from lacuna.core.data_types import ParcelData
         from lacuna.io.bids import export_bids_derivatives
@@ -675,7 +675,7 @@ class TestExportDispatchAndSanitization:
         export_bids_derivatives(subject, output_dir, export_provenance=False)
 
         anat_files = list((output_dir / "sub-01" / "anat").iterdir())
-        assert not any("fingerprint" in f.name for f in anat_files)
+        assert not any("profile" in f.name for f in anat_files)
         assert not any("refmap-" in f.name for f in anat_files)
 
 
@@ -684,7 +684,7 @@ class TestEveryHelpPageRenders:
 
     argparse runs every help string through ``help % params``, so a literal
     percent sign is read as a conversion specifier. "16.8% of" became "% o",
-    an octal conversion, and `lacuna run ntf --help` died with
+    an octal conversion, and `lacuna run ntp --help` died with
     "TypeError: %o format: an integer is required, not dict". A "10% subsample"
     was worse in a way: "% s" does not raise, it silently formats the params
     dict into the help text.

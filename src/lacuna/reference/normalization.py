@@ -42,7 +42,7 @@ can be applied correctly at run time.
 
 Why the choice matters: the focal and structural lenses are plain means of
 map values, so a per-map affine change (which is all a change of
-normalization domain is) survives into the fingerprint and can reorder it.
+normalization domain is) survives into the profile and can reorder it.
 The functional lens is provably invariant -- stage-1 column-demeans the
 design and the stage-1 reference timeseries
 standardizes every reference timeseries to unit variance, so a per-target
@@ -179,7 +179,7 @@ def apply_normalization(
 
     # Visibility, not correction: the maps below treat non-finite voxels as
     # background, but a caller whose map is 30% NaN should learn it here
-    # rather than from a fingerprint axis that is quietly all background.
+    # rather than from a profile axis that is quietly all background.
     for target, data in arrays.items():
         n_bad = int(np.count_nonzero(~np.isfinite(data)))
         if n_bad:

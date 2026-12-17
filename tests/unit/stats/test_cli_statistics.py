@@ -84,12 +84,12 @@ class TestArgumentValidation:
         assert "--atlas" in err
         assert "atlasA" in err and "atlasB" in err
 
-    def test_atlas_rejected_for_ntf(self, synth_derivatives, design_tsv, contrasts_txt, tmp_path):
+    def test_atlas_rejected_for_ntp(self, synth_derivatives, design_tsv, contrasts_txt, tmp_path):
         exit_code = main(
             [
                 "statistics",
                 str(synth_derivatives),
-                "ntf",
+                "ntp",
                 "functional",
                 str(tmp_path / "out"),
                 "--design",
@@ -105,13 +105,13 @@ class TestArgumentValidation:
     def test_refmap_flag_no_longer_exists(
         self, synth_derivatives, design_tsv, contrasts_txt, tmp_path
     ):
-        # ntf runs against one reference-map set, so there is nothing to select
+        # ntp runs against one reference-map set, so there is nothing to select
         with pytest.raises(SystemExit):
             main(
                 [
                     "statistics",
                     str(synth_derivatives),
-                    "ntf",
+                    "ntp",
                     "focal",
                     str(tmp_path / "out"),
                     "--design",

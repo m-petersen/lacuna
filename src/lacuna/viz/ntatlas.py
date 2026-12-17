@@ -4,7 +4,7 @@ One row per target showing the NT map, the functional network map, and the
 structural network map side by side, grouped by NT system (alphabetical,
 with targets alphabetical within each system; targets outside the bundled
 collection's systems land in a trailing "Other" group). Written by
-``lacuna prepare ntf`` into the atlas directory and served by
+``lacuna prepare ntp`` into the atlas directory and served by
 ``lacuna view <ntatlas-dir>``.
 
 The report is fully self-contained (images embedded as base64 PNGs): it can
@@ -48,13 +48,13 @@ _PANELS = (
     (
         "Functional network map (mean voxel correlation)",
         "target-{target}_lens-functional_networkmap.nii.gz",
-        "lacuna prepare ntf --func-connectome-path ...",
+        "lacuna prepare ntp --func-connectome-path ...",
         False,
     ),
     (
         "Structural network map (weighted track density; raw endpoint products)",
         "target-{target}_lens-structural_networkmap.nii.gz",
-        "lacuna prepare ntf --struct-connectome-path ... (needs MRtrix3)",
+        "lacuna prepare ntp --struct-connectome-path ... (needs MRtrix3)",
         False,
     ),
 )
@@ -159,7 +159,7 @@ def _gm_mask_for(img):
 def _diversity_section(atlas_dir: Path) -> list[str]:
     """The diversity map, rendered once at the END of the report.
 
-    Written by ``lacuna prepare ntf --func-connectome-path`` but absent from
+    Written by ``lacuna prepare ntp --func-connectome-path`` but absent from
     ``_PANELS``, which is a per-target grid -- so before this it existed on
     disk and nowhere else a reader would look. It closes the report rather
     than opening it: the per-target maps are what the atlas IS, this is a
@@ -316,7 +316,7 @@ def build_ntatlas_report(atlas_dir: str | Path, output_path: str | Path | None =
 
 
 # ----------------------------------------------------------------------
-# Fingerprint radar (used by `lacuna report` for run-ntf outputs)
+# Profiling radar (used by `lacuna report` for run-ntp outputs)
 # ----------------------------------------------------------------------
 
 #: One color per NT system (Okabe-Ito-derived, dark enough for text on
@@ -336,11 +336,11 @@ SYSTEM_COLORS = {
 }
 
 
-def fingerprint_axis_order(targets, strategy: str = "nt-system") -> list[str]:
+def profile_axis_order(targets, strategy: str = "nt-system") -> list[str]:
     """Targets ordered per the pipeline's axis strategy.
 
     ``"nt-system"`` groups by neurotransmitter system (alphabetical, 'Other'
-    last), then name -- this is ntf's ordering and the default, unchanged
+    last), then name -- this is ntp's ordering and the default, unchanged
     from before ``strategy`` existed. Any other value, including an unknown
     one, sorts plainly by name: a plot is not worth crashing a report over
     a bad strategy name, and gene-set targets (tf) have no NT system to
@@ -360,7 +360,7 @@ def fingerprint_axis_order(targets, strategy: str = "nt-system") -> list[str]:
 def _axis_colors(targets, strategy: str) -> dict[str, str]:
     """One display color per target, per axis strategy.
 
-    ``"nt-system"`` colors by neurotransmitter system (today's ntf
+    ``"nt-system"`` colors by neurotransmitter system (today's ntp
     behavior). Any other strategy has no grouping to communicate, so every
     target gets the same neutral color -- the same one ``"nt-system"``
     already uses for targets outside its systems.
@@ -374,13 +374,13 @@ def _axis_colors(targets, strategy: str) -> dict[str, str]:
     return dict.fromkeys(targets, SYSTEM_COLORS["Other"])
 
 
-def render_fingerprint_radar(
+def render_profile_radar(
     values, *, title: str, output_path: Path, strategy: str = "nt-system"
 ) -> Path:
-    """One fingerprint as a radar PNG: axes ordered and colored per
+    """One profile as a radar PNG: axes ordered and colored per
     ``strategy``, values as a filled outline with per-target markers.
 
-    ``strategy="nt-system"`` (ntf's, and the default) groups and colors
+    ``strategy="nt-system"`` (ntp's, and the default) groups and colors
     axes by neurotransmitter system, with a legend naming the systems
     present. Any other strategy (``"alphabetical"``, tf's) sorts by name
     and uses a single neutral color for every axis -- there is no grouping
@@ -399,7 +399,7 @@ def render_fingerprint_radar(
     import numpy as np
 
     systems = _target_systems()
-    targets = fingerprint_axis_order(values, strategy=strategy)
+    targets = profile_axis_order(values, strategy=strategy)
     colors = _axis_colors(targets, strategy)
     data = np.array([float(values[t]) for t in targets])
     n = len(targets)
@@ -582,7 +582,7 @@ def render_lesion_overlap_facet(
     design. Per lens, the maps are the ones that lens actually reads: the
     z-scored NT maps for focal, the functional network maps for
     functional, the structural network maps for structural. It answers
-    the question a fingerprint reader has first: WHICH of this lens's
+    the question a profile reader has first: WHICH of this lens's
     territories does the lesion actually sit in?
 
     ``n_slices`` > 1 renders a stack of facets sampling the lesion's
@@ -609,7 +609,7 @@ def render_lesion_overlap_facet(
     atlas_dir = Path(atlas_dir)
     refset = load_set(atlas_dir)
     systems = _target_systems()
-    targets = fingerprint_axis_order(refset.targets)
+    targets = profile_axis_order(refset.targets)
     del refset
 
     template, _title_maps = LENS_MAP_TEMPLATES[lens]
@@ -619,7 +619,7 @@ def render_lesion_overlap_facet(
         raise FileNotFoundError(
             f"{len(missing)} {lens} map(s) missing from {atlas_dir} "
             f"(e.g. {map_paths[missing[0]].name}); build them with "
-            "'lacuna prepare ntf'."
+            "'lacuna prepare ntp'."
         )
     map_imgs = {t: nib.load(mp) for t, mp in map_paths.items()}
 

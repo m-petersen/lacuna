@@ -1,11 +1,11 @@
-# ROI-native (no painting anywhere) vs voxel-native fingerprints
+# ROI-native (no painting anywhere) vs voxel-native profiles
 
 **Question.** If a user's reference data exists only as a `parcels x targets` table -- and
 we never reconstruct a voxel reference map at all, but instead bring the *lesion*, the
-*streamlines* and the *BOLD* to the parcel level -- how close is the resulting fingerprint
+*streamlines* and the *BOLD* to the parcel level -- how close is the resulting profile
 to the voxel-native one?
 
-Run 2026-08-15 on branch `013-fingerprint` at commit `1429074`. **Nothing in the repo was
+Run 2026-08-15 on branch `013-profile` at commit `1429074`. **Nothing in the repo was
 modified or committed.** Artefacts in `/tmp/roi_native_vs_voxel/`. The v1
 (`/tmp/roi_vs_voxel/`) and v2 (`/tmp/roi_vs_voxel_v2/`) caches were reused bit-for-bit:
 the same 23 lesions, the same 100-subject connectome subsample, the same 1,182,000-streamline
@@ -52,7 +52,7 @@ stage-1 fit runs on `(n_parcels x n_targets)` regressors against parcel-mean BOL
 fit under own-support z, but the functional lens is provably invariant to a per-target
 affine change; verified here numerically (§3).
 
-`sub-02` (cerebellar) has zero overlap with every parcellation, so its focal fingerprint is
+`sub-02` (cerebellar) has zero overlap with every parcellation, so its focal profile is
 all-NaN in every ROI arm. Focal n = 22, structural/functional n = 23. Unchanged from v1/v2.
 
 **Reproduction check.** The PAINTED columns below reproduce v2 §2.7's matched
@@ -92,7 +92,7 @@ Median Spearman across lesions against the VOXEL arm, and top-1 target agreement
 Pearson and top-3 overlap in `agreement_summary.tsv`; per lesion in
 `per_lesion_agreement.tsv`.
 
-### 2.4 Identification (does an ROI fingerprint match its own lesion's voxel fingerprint?)
+### 2.4 Identification (does an ROI profile match its own lesion's voxel profile?)
 
 hit@1 against the whole cohort; chance ~ 4%.
 
@@ -155,11 +155,11 @@ bit-identical (`0.00e+00`, all three parcellations). Confirmed as predicted; not
 investigate.
 
 The structural residual has a **second, smaller** source worth flagging:
-`Fingerprint._structural_result` does `prod.endpoint_values[ids].mean(axis=0)` on a
+`Profiling._structural_result` does `prod.endpoint_values[ids].mean(axis=0)` on a
 **float32** array. Recomputing that same mean in float64 from the same stored rows drops the
 disagreement from 6.8e-05 to 2.3e-08, and the as-stored residual grows with streamline count
 (`corr(diff, sqrt(n)) = 0.55-0.65`). At 43k intersecting streamlines the accumulated float32
-error reaches ~1e-4 in fingerprint units -- harmless for ranking, but a free fix
+error reaches ~1e-4 in profile units -- harmless for ranking, but a free fix
 (`.mean(axis=0, dtype=np.float64)`).
 
 The last three rows justify reusing v2's functional parcel arms under common-support
@@ -172,7 +172,7 @@ A median lesion's intersecting streamlines put **25% of their endpoints outside 
 parcellation entirely** (`structural_parcel_coverage.tsv`). The painted route scores those
 endpoints as **0**, which under common-support z-scoring is not "missing" but "exactly the
 common-support mean". True ROI-native has no value there and drops them. This is a real
-difference in raw units (max abs diff **0.83** in fingerprint units), yet it barely moves the
+difference in raw units (max abs diff **0.83** in profile units), yet it barely moves the
 metrics: 0.910 vs 0.916 (p400), 0.921 vs 0.922 (p1000), 0.916 vs 0.914 (p454ST).
 
 Reason: the fraction of dropped endpoints is (nearly) the same for every target, so
@@ -206,7 +206,7 @@ rank-preserving transformation. So the choice is safe, but it is a choice, and t
   much as the parcel the lesion sits in.
 - **structural**: **catastrophic.** Median Spearman drops 0.60-0.74 (from 0.91-0.92) and
   identification collapses from 78-91% to **22-30%** -- barely above the point where the
-  fingerprint stops being lesion-specific at all. The mechanism is visible in
+  profile stops being lesion-specific at all. The mechanism is visible in
   `structural_parcel_coverage.tsv`: a median lesion's streamlines touch **107 / 400**,
   **167 / 1000**, **113 / 454** distinct parcels. Taking the unweighted mean over that many
   parcels throws away the *distribution* of endpoints, which is the entire signal, and
@@ -218,7 +218,7 @@ rank-preserving transformation. So the choice is safe, but it is a choice, and t
 
 ## 5. Verdict
 
-### (1) How well does a no-painting ROI-native fingerprint reproduce the voxel-native one?
+### (1) How well does a no-painting ROI-native profile reproduce the voxel-native one?
 
 With normalization held fixed and voxel-count/streamline-count weighting:
 
@@ -310,7 +310,7 @@ Concrete rules:
    different domains in one run should hard-fail.
 6. Expect the residual bias to be a **blurring** bias, not a coverage bias: spatially
    high-frequency targets (`NMDA`, `5HT4`, `A4B2`) are the ones a piecewise-constant table
-   represents worst, and their fingerprint values move most.
+   represents worst, and their profile values move most.
 
 ---
 
@@ -321,7 +321,7 @@ Concrete rules:
 | `roi_native.py` | builds the ROI-native focal and structural arms (weighted / unweighted / zero-fill) |
 | `analyze.py` | all agreement, bias, identification and head-to-head metrics |
 | `precision_check.py` | the weighted ≡ painted verification and the parcel-coverage diagnostics |
-| `focal_roinative_raw.json`, `structural_roinative_raw.json` | raw 22-value fingerprints per lesion per arm |
+| `focal_roinative_raw.json`, `structural_roinative_raw.json` | raw 22-value profiles per lesion per arm |
 | `agreement_summary.tsv`, `per_lesion_agreement.tsv` | Spearman / Pearson / top-1 / top-3 |
 | `identification.tsv`, `weighted_vs_unweighted.tsv` | identification and the W-vs-U head-to-head |
 | `per_target_bias.tsv`, `bias_correlation.tsv` | raw and shape-centred per-target bias |

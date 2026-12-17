@@ -18,9 +18,9 @@ the measure.
   If such a file carries no ``desc`` entity at all, the atlas name is
   used as the measure token as a fallback, so the feature stays
   addressable from the CLI (see ``discover_features``).
-- fingerprint (ntf) features: ``*_fingerprint.tsv`` files with
+- profile (ntp) features: ``*_profile.tsv`` files with
   ``method-`` and ``lens-`` entities, also parcel-kind. Measure =
-  ``lens`` (e.g. ``focal``, ``functional``); no element space — ntf runs
+  ``lens`` (e.g. ``focal``, ``functional``); no element space — ntp runs
   against one reference-map set at a time, so nothing needs naming.
 """
 
@@ -41,10 +41,10 @@ class FeatureInfo:
     """One statistics-ready feature discovered in a derivatives tree."""
 
     analysis: str  # method entity: fd, fnm, snm, afnm, ...
-    token: str  # CLI <feature> token: the MEASURE (desc, or lens for ntf)
+    token: str  # CLI <feature> token: the MEASURE (desc, or lens for ntp)
     kind: str  # "voxel" or "parcel"
-    desc: str | None  # desc entity (lens for ntf); None if absent
-    atlas: str | None  # element space: the atlas; None for voxel and ntf
+    desc: str | None  # desc entity (lens for ntp); None if absent
+    atlas: str | None  # element space: the atlas; None for voxel and ntp
     files: SubjectFiles = field(default_factory=dict)
 
     @property
@@ -71,7 +71,7 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
       instead (the element space still holds the atlas). Such a feature
       is addressed as ``lacuna statistics <dir> <analysis> <atlas>`` —
       the same string as before this file gained a ``desc`` entity.
-    - ``*_fingerprint.tsv`` with ``method-`` and ``lens-`` (ntf outputs)
+    - ``*_profile.tsv`` with ``method-`` and ``lens-`` (ntp outputs)
       → parcel feature, measure = ``lens``, no element space.
 
     Files without the required entities (e.g. lesion masks) are ignored.
@@ -96,10 +96,10 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
             # name, so fall back to the atlas as the token. The key still
             # carries the atlas, so it stays unique per element space.
             key = (method, desc or atlas, desc, "parcel", atlas)
-        elif name.endswith("_fingerprint.tsv"):
-            # Fingerprint (ntf) outputs: a lens-<lens> entity instead of
+        elif name.endswith("_profile.tsv"):
+            # Profiling (ntp) outputs: a lens-<lens> entity instead of
             # atlas/desc. The lens is the measure (the CLI token); there
-            # is no element space, since one ntf run covers one
+            # is no element space, since one ntp run covers one
             # reference-map set.
             entities = _parse_bids_filename(name)
             method, lens, sub = (
@@ -140,11 +140,11 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
             f"No statistics-ready features found in {derivatives_dir}.\n"
             "Expected lacuna outputs like '*_method-fnm_desc-tmap_*.nii.gz', "
             "'*_method-fd_*parcelstats.tsv', or "
-            "'*_method-ntf_lens-*_fingerprint.tsv' under sub-*/ directories."
+            "'*_method-ntp_lens-*_profile.tsv' under sub-*/ directories."
         )
 
     # The variant column carries the desc entity when it names something the
-    # measure does not (ntf --score variants of one lens); a desc that IS the
+    # measure does not (ntp --score variants of one lens); a desc that IS the
     # measure (fd damagepct, fnm tmap) would just repeat the column.
     header = ["analysis", "measure", "variant", "atlas", "kind", "subjects"]
     rows = [
@@ -198,7 +198,7 @@ def feature_command(
     ]
     if len({f.atlas for f in same_token}) > 1 and feature.atlas:
         parts += ["--atlas", feature.atlas]
-    # several desc variants of one lens (ntf --structural-score both) are
+    # several desc variants of one lens (ntp --structural-score both) are
     # told apart by --score, not by the element-space flag
     if len({f.desc for f in same_token}) > 1 and feature.desc:
         parts += ["--score", feature.desc]

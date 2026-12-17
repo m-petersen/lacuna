@@ -28,11 +28,11 @@ def render_table(
     Default ranking: for "stat" semantics (signed values), rows rank by
     magnitude (``abs(value)``) so a large negative statistic outranks a
     small positive one; other semantics rank by raw value. ``rank="value"``
-    forces signed-value descending instead (a fingerprint reads top-coupled
+    forces signed-value descending instead (a profile reads top-coupled
     to bottom-coupled; a large negative belongs at the bottom). Non-finite
     values (NaN) sort last and render a zero-width bar instead of poisoning
     the peak computation. ``label_header`` names the label column ("region"
-    for parcel atlases, "target" for reference-map fingerprints).
+    for parcel atlases, "target" for reference-map profiles).
     """
 
     def sort_key(kv: tuple[str, float]) -> float:

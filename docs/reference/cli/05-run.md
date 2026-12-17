@@ -16,7 +16,7 @@ lacuna run <analysis> <bids_dir> <output_dir> [options]
 | `fnm` | `functionalnetworkmapping` | Voxel-level functional connectivity mapping |
 | `afnm` | `acceleratedfunctionalnetworkmapping` | Accelerated parcel-level functional network mapping (M @ C) |
 | `snm` | `structuralnetworkmapping` | White matter disconnection mapping |
-| `ntf` | `neurotransmitterfingerprinting` | Relate lesions to reference-map sets (focal/structural/functional lenses) |
+| `ntp` | `neurotransmitterprofiling` | Relate lesions to reference-map sets (focal/structural/functional lenses) |
 
 ## Shared Options
 
@@ -212,7 +212,7 @@ lacuna run snm /bids /output \
 
 ---
 
-## `lacuna run ntf` — Neurotransmitter Fingerprinting
+## `lacuna run ntp` — Neurotransmitter Profiling
 
 Relates a lesion to the neurotransmitter atlas prepared under `--ntatlas-dir` through up to
 three lenses: focal overlap, structural streamline endpoint-product weights, and the
@@ -220,7 +220,7 @@ per-target functional network maps built at prepare time. Every target is scored
 independently at every stage — no joint fit anywhere — following the univariate
 recommendation of Lawn et al. (2026, bioRxiv 10.64898/2026.06.10.731385). The set and
 its per-lens products must be prepared first with
-[`lacuna prepare ntf`](04-prepare.md#lacuna-prepare-ntf).
+[`lacuna prepare ntp`](04-prepare.md#lacuna-prepare-ntp).
 
 !!! note "One atlas per `--ntatlas-dir`"
     This command is the neurotransmitter target: the directory it points at IS the
@@ -231,29 +231,29 @@ its per-lens products must be prepared first with
     neurotransmitter atlas data.
 
 !!! warning "Cross-lens magnitude is not comparable"
-    The three lenses agree on fingerprint *shape* (which targets rank high/low for a
+    The three lenses agree on profile *shape* (which targets rank high/low for a
     given lesion) but their *magnitudes* are not comparable: each lens's scale is set
     by a different mechanism (in-lesion map values; per-streamline weights z-scored
     across the tractogram; Fisher-z correlations across connectome subjects).
-    Standardize each lens's fingerprint within lesion before combining lenses in
+    Standardize each lens's profile within lesion before combining lenses in
     downstream models. See
-    [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md#5-how-the-three-lenses-relate-and-the-magnitude-incomparability-warning)
+    [Validating the profile analysis](../../explanation/04-profiling-validation.md#5-how-the-three-lenses-relate-and-the-magnitude-incomparability-warning)
     for measurements of how the lenses relate (note those numbers were taken under the
     earlier joint-fit/endpoint-mean pipeline).
 
-### Fingerprint options
+### Profiling options
 
 | Option | Description |
 |--------|-------------|
-| `--ntatlas-dir PATH` | **(required)** A `lacuna prepare ntf` output directory: the prepared atlas itself. |
+| `--ntatlas-dir PATH` | **(required)** A `lacuna prepare ntp` output directory: the prepared atlas itself. |
 | `--lenses LENS [...]` | Lenses to compute (`focal`, `structural`, `functional`). Default: auto-select from the products available under `--ntatlas-dir`. |
 | `--structural-score {mean,share,both}` | Which structural aggregate(s) to emit. `mean` (the default): per-streamline mean weight over the interrupted streamlines — size-independent, *what kind* of streamlines were cut. `share`: disconnected-weight share — the fraction of the tractogram's total weight for the target carried by the interrupted streamlines (Koch's `Percent` analogue) — size-coupled, *how much* of the target's connectivity was cut. `both` writes one TSV per aggregate, distinguished by a `desc-` entity (`desc-mean`, `desc-share`). In each file the chosen aggregate is the primary `value` column (what `lacuna statistics` consumes), and both aggregates always appear as their own TSV columns. |
-| `--functional-score {mean,share,both}` | Aggregate the functional lens reports as the primary `value`. The lens reads the prepared per-target functional network maps under the lesion, so **no connectome is needed at run time**. `mean` (default): mean of the in-lesion network-map values — size-independent, the fingerprint shape. `share`: the fraction of that target's whole-map positive mass falling inside the lesion — comparable across targets and size-coupled. Note the denominator is the target's positive-coupling footprint under the connectome used at **prepare** time, not a receptor pool. `both` writes one `desc-mean` and one `desc-share` file; every file carries both aggregates plus `share_left`/`share_right` as TSV columns. |
-| `--focal-score {mean,share,both}` | Aggregate the focal lens reports as the primary `value`. `mean` (default): mean of the in-lesion **pattern** values — size-independent, the fingerprint shape. `share`: the fraction of the target's total **density** inside the lesion — size-coupled. Share is taken on the density because a sum needs a non-negative quantity with a real total, so on raw tracer maps this is literally *the fraction of that target's binding the lesion covers* — the receptor-pool statement the functional share cannot support. It therefore requires a set whose densities are recoverable; `mean` needs only the pattern. `both` writes one `desc-mean` and one `desc-share` file. |
+| `--functional-score {mean,share,both}` | Aggregate the functional lens reports as the primary `value`. The lens reads the prepared per-target functional network maps under the lesion, so **no connectome is needed at run time**. `mean` (default): mean of the in-lesion network-map values — size-independent, the profile shape. `share`: the fraction of that target's whole-map positive mass falling inside the lesion — comparable across targets and size-coupled. Note the denominator is the target's positive-coupling footprint under the connectome used at **prepare** time, not a receptor pool. `both` writes one `desc-mean` and one `desc-share` file; every file carries both aggregates plus `share_left`/`share_right` as TSV columns. |
+| `--focal-score {mean,share,both}` | Aggregate the focal lens reports as the primary `value`. `mean` (default): mean of the in-lesion **pattern** values — size-independent, the profile shape. `share`: the fraction of the target's total **density** inside the lesion — size-coupled. Share is taken on the density because a sum needs a non-negative quantity with a real total, so on raw tracer maps this is literally *the fraction of that target's binding the lesion covers* — the receptor-pool statement the functional share cannot support. It therefore requires a set whose densities are recoverable; `mean` needs only the pattern. `both` writes one `desc-mean` and one `desc-share` file. |
 
-All three lenses now share one vocabulary: `--focal-score`, `--functional-score` and `--structural-score` each take `{mean,share,both}`, and every fingerprint file is named `lens-<lens>_desc-<aggregate>`. `mean` is the size-independent profile shape; `share` is the size-coupled damage magnitude — the fraction of that target's total the lesion took.
+All three lenses now share one vocabulary: `--focal-score`, `--functional-score` and `--structural-score` each take `{mean,share,both}`, and every profile file is named `lens-<lens>_desc-<aggregate>`. `mean` is the size-independent profile shape; `share` is the size-coupled damage magnitude — the fraction of that target's total the lesion took.
 
-The functional lens also carries an `overlap` scalar in its sidecar JSON: the mean **effective number of co-present NT networks** under the lesion, read from `lens-functional_desc-overlap_map.nii.gz` (written by `lacuna prepare ntf --func-connectome-path`). It runs from 1 (one network dominates) to the target count (all equally present), and is a *placement* statistic rather than a fingerprint — the profile is normalized within lesion and cannot express it. Presence is the **positive** part of each target's mean voxel correlation; using `|r|` collapses the map's spread from sd 5.05 to 1.19. Because the targets are heavily collinear (23 pairs at |r| ≥ 0.70 in the bundled atlas), read it as a relative measure across lesions, not a literal count of independent systems. A missing overlap map omits the score with a warning rather than failing the run.
+The functional lens also carries an `overlap` scalar in its sidecar JSON: the mean **effective number of co-present NT networks** under the lesion, read from `lens-functional_desc-overlap_map.nii.gz` (written by `lacuna prepare ntp --func-connectome-path`). It runs from 1 (one network dominates) to the target count (all equally present), and is a *placement* statistic rather than a profile — the profile is normalized within lesion and cannot express it. Presence is the **positive** part of each target's mean voxel correlation; using `|r|` collapses the map's spread from sd 5.05 to 1.19. Because the targets are heavily collinear (23 pairs at |r| ≥ 0.70 in the bundled atlas), read it as a relative measure across lesions, not a literal count of independent systems. A missing overlap map omits the score with a warning rather than failing the run.
 | `--struct-connectome-path PATH` | Structural connectome tractogram (`.tck`) for the structural lens. Must be the same tractogram the structural product was built from. |
 
 ### Performance options
@@ -267,18 +267,18 @@ The functional lens also carries an `overlap` scalar in its sidecar JSON: the me
 
 ```bash
 # Score the prepared set with its auto-selected lenses
-lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt
+lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt
 
 # Focal lens only
-lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt --lenses focal
+lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt --lenses focal
 
 # Structural lens, explicit tractogram
-lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \
+lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt \
     --lenses structural --struct-connectome-path /path/to/tractogram.tck
 
 # All three lenses. Only the structural lens needs an input at run time --
-# the functional lens reads the network maps written by 'lacuna prepare ntf'.
-lacuna run ntf /bids /output --ntatlas-dir /data/ntatlas_nt \
+# the functional lens reads the network maps written by 'lacuna prepare ntp'.
+lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt \
     --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck \
     --lenses focal structural functional \
     --focal-score both --functional-score both --structural-score both

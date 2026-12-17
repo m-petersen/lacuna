@@ -1,13 +1,13 @@
-# Do PET and transcriptomic neurotransmitter fingerprints agree?
+# Do PET and transcriptomic neurotransmitter profiles agree?
 
 **Question.** `lacuna` now scores a lesion against neurotransmitter biology two ways.
-`ntf` uses PET/SPECT tracer maps; `tf` uses AHBA mRNA expression of the genes coding for
+`ntp` uses PET/SPECT tracer maps; `tf` uses AHBA mRNA expression of the genes coding for
 the same receptors and transporters. These are independent measurements of nominally the
-same quantity, made with different instruments on different brains. If the fingerprint
+same quantity, made with different instruments on different brains. If the profile
 machinery works, a lesion's PET profile should resemble its mRNA profile — and should do
 so *specifically*, more than it resembles some other lesion's mRNA profile.
 
-Experiment run 2026-08-21 on branch `013-fingerprint`, against the `tf` pipeline as of
+Experiment run 2026-08-21 on branch `013-profile`, against the `tf` pipeline as of
 commit `c48bc4d`. Nothing in the repo was modified by the experiment except a
 pipeline-neutral wording fix to one error message; all artefacts live outside the repo.
 
@@ -28,7 +28,7 @@ machinery, over the **same lesions**, on the **same grid**. Only the measurement
 The mRNA set was built **on the PET grid**: both NiSpace parcellations are distributed at
 1 mm, so each was nearest-neighbour-resampled to the PET 2 mm grid before painting. Nearest
 neighbour keeps the painted maps exactly parcel-constant, and all 432 labels survive the
-resample. Both fingerprints therefore score *the same lesion voxels*.
+resample. Both profiles therefore score *the same lesion voxels*.
 
 Six of the 22 `nt-genes` targets (`5HT1b`, `5HT6`, `5HTT`, `DAT`, `VAChT`, `NET`) are
 declared with an empty gene list and score `NaN` by design. **16 targets are usable** and
@@ -45,10 +45,10 @@ volumes: 73–3,731 voxels (median 780), i.e. 584–29,848 mm³.
 
 ### The comparison
 
-Fingerprints are z-scored **across targets within a lesion**, so the unit of analysis is
+Profiles are z-scored **across targets within a lesion**, so the unit of analysis is
 *profile shape*: which targets rank high and low for this lesion, not the overall level.
 
-**The confound.** Both fingerprints are lesion-weighted spatial averages over the same
+**The confound.** Both profiles are lesion-weighted spatial averages over the same
 voxels. Any two spatial maps that share large-scale brain organisation will produce
 correlated averages, so a positive matched correlation is expected *a priori* and proves
 nothing on its own. The test is therefore matched-versus-mismatched: correlate lesion *i*'s
@@ -57,11 +57,11 @@ diagonal beats a null built by permuting the pairings (10,000 permutations, one-
 
 ---
 
-![PET vs mRNA fingerprint agreement across both lenses](figures/pet-vs-mrna-lenses.png)
+![PET vs mRNA profile agreement across both lenses](figures/pet-vs-mrna-lenses.png)
 
 *Left: within-lesion PET-vs-mRNA profile correlation for 100 lesions, both lenses, against a
 permuted-pairings null at ~+0.03. Right: per-target agreement of the pipeline inputs (x)
-against agreement of the resulting fingerprints (y); points near the identity line mean the
+against agreement of the resulting profiles (y); points near the identity line mean the
 pipeline passed its inputs through faithfully.*
 
 ---
@@ -124,7 +124,7 @@ Two things follow.
 
 **The pipeline adds nothing and loses nothing.** Mean lesion-level agreement (+0.452) sits
 essentially at the mean map-level ceiling (+0.498), and across the 16 targets the two track
-each other at **r = +0.72**. Where the maps agree, the fingerprints agree; where they don't,
+each other at **r = +0.72**. Where the maps agree, the profiles agree; where they don't,
 they don't. That is the correct behaviour — `tf` is reproducing the biology in its inputs,
 not inventing structure.
 
@@ -159,7 +159,7 @@ quartile (584–2,448 mm³) averages +0.404 against a null of +0.035. The result
 large-lesion artifact.
 
 The effect is also **specific to the focal lens**. Repeating the test on the functional
-fingerprints gives ρ = **−0.04, p = 0.73** — no size dependence at all. That is the expected
+profiles gives ρ = **−0.04, p = 0.73** — no size dependence at all. That is the expected
 contrast: the focal lens is a spatial average, so it genuinely gets less noisy as the lesion
 grows, while the functional lens scores through connectivity and has no such mechanism.
 
@@ -207,7 +207,7 @@ stage-1 reference timeseries resembles its mRNA one — and those can be correla
 | 5HT2a | +0.561 | +0.210 | | **mean (16)** | **+0.492** | **+0.410** |
 | FDOPA | +0.513 | −0.090 | | | | |
 
-Input agreement predicts fingerprint agreement at **r = +0.904** across the 16 targets —
+Input agreement predicts profile agreement at **r = +0.904** across the 16 targets —
 tighter than the focal arm's +0.72, as it should be, since this ceiling is measured on
 exactly the quantity the lens consumes rather than on a spatial proxy for it.
 
@@ -223,7 +223,7 @@ problem — given a lesion's PET profile, how highly does its *own* mRNA profile
 **Established.** Both lenses recover a lesion-specific PET–mRNA correspondence far beyond
 chance (focal z = +14.0, functional z = +13.0, both p < 1e-4), and in both the agreement is
 inherited from the inputs rather than manufactured by the pipeline (r = +0.72 and +0.90
-between input agreement and fingerprint agreement). `tf` reproduces the biology it is given.
+between input agreement and profile agreement). `tf` reproduces the biology it is given.
 
 **`NMDA` is anti-correlated at the source, and this replicates.** Parcel-level map r = −0.298;
 stage-1 timeseries r = −0.300. Two independent routes through the data agree to three
@@ -295,7 +295,7 @@ correlation with anything else that scales with lesion size is not a finding.
 
 Every lens was compared against the agreement of the specific input it consumes:
 
-| lens | its input | mean input agreement | predicts fingerprint agreement at |
+| lens | its input | mean input agreement | predicts profile agreement at |
 |---|---|---|---|
 | focal | parcel-mean maps | +0.498 | r = **+0.72** |
 | temporal | stage-1 timeseries | +0.492 | r = **+0.90** |

@@ -6,14 +6,14 @@ prepare for (mirroring ``lacuna run``):
 
 - ``afnm`` reduces a whole-brain functional connectome to the parcel-level
   connectivity matrix used by accelerated functional network mapping.
-- ``ntf`` and ``tf`` add per-lens products to a prepared reference-map set
+- ``ntp`` and ``tf`` add per-lens products to a prepared reference-map set
   (neurotransmitter maps and gene sets, respectively) used by lesion
-  fingerprinting.
+  profiling.
 
 Commands:
     lacuna prepare afnm - Build the parcel-level connectivity matrix that
                           'lacuna run afnm' consumes via --matrix-path.
-    lacuna prepare ntf  - Build per-lens products that 'lacuna run ntf'
+    lacuna prepare ntp  - Build per-lens products that 'lacuna run ntp'
                           consumes.
     lacuna prepare tf   - Build per-lens products that 'lacuna run tf'
                           consumes.
@@ -58,14 +58,14 @@ def handle_prepare_command(args: argparse.Namespace) -> int:
 
         return run_parcellate_functional_cli(args)
 
-    if target in ("ntf", "tf"):
-        from lacuna.prepare.fingerprint import run_prepare_fingerprint_cli
+    if target in ("ntp", "tf"):
+        from lacuna.prepare.profiling import run_prepare_profiling_cli
 
-        return run_prepare_fingerprint_cli(args)
+        return run_prepare_profiling_cli(args)
 
     print(
         "Error: 'lacuna prepare' requires a target. Try 'lacuna prepare afnm --help', "
-        "'lacuna prepare ntf --help' or 'lacuna prepare tf --help'.",
+        "'lacuna prepare ntp --help' or 'lacuna prepare tf --help'.",
         file=sys.stderr,
     )
     return 1

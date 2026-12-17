@@ -1,4 +1,4 @@
-"""Tests for the shared progress helper and its use in the ntf passes.
+"""Tests for the shared progress helper and its use in the ntp passes.
 
 The helper's contract is what the tests pin down: bars are TTY-gated (so a
 redirected run, a log file, or a pytest capture buffer never sees bar bytes),
@@ -131,7 +131,7 @@ class TestFormatDuration:
 
 
 class TestNtfPassesReportProgress:
-    """The two long ntf passes must actually route their loops through the
+    """The two long ntp passes must actually route their loops through the
     helper; monkeypatching it proves the wiring without needing a TTY."""
 
     def test_prepare_reports_a_line_per_product_with_elapsed_time(
@@ -140,9 +140,9 @@ class TestNtfPassesReportProgress:
         import nibabel as nib
         import numpy as np
 
-        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.prepare.profiling as fp_mod
         from lacuna.cli.parser import build_parser
-        from lacuna.prepare.fingerprint import run_prepare_fingerprint_cli
+        from lacuna.prepare.profiling import run_prepare_profiling_cli
         from lacuna.reference.store import build_reference_set, save_set
 
         maps_dir = tmp_path / "maps"
@@ -163,14 +163,14 @@ class TestNtfPassesReportProgress:
         args = parser.parse_args(
             [
                 "prepare",
-                "ntf",
+                "ntp",
                 "--ntatlas-dir",
                 str(atlas),
                 "--func-connectome-path",
                 str(tmp_path / "conn"),
             ]
         )
-        assert run_prepare_fingerprint_cli(args) == 0
+        assert run_prepare_profiling_cli(args) == 0
         out = capsys.readouterr().out
         assert "built functional product" in out
         assert " in " in out  # elapsed time on the line

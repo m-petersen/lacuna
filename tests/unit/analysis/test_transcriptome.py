@@ -1,9 +1,9 @@
-"""The transcriptomic fingerprinting analysis.
+"""The transcriptomic profiling analysis.
 
-Fixture pattern mirrors ``tests/unit/reference/test_fingerprint_analysis.py``
+Fixture pattern mirrors ``tests/unit/reference/test_profiling_analysis.py``
 (a tiny synthetic reference-map set) and ``tests/unit/reference/mrna/test_build.py``
 (a gene set carries both a pattern map and a non-negative density map). The
-export assertion follows ``tests/unit/reference/test_cli_run_ntf.py``'s
+export assertion follows ``tests/unit/reference/test_cli_run_ntp.py``'s
 ``TestEndToEndExport``, which checks the real written filename rather than
 inferring it.
 """
@@ -14,7 +14,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 
-from lacuna.analysis.fingerprint import Fingerprint
+from lacuna.analysis.profiling import Profiling
 from lacuna.analysis.transcriptome import Transcriptome
 from lacuna.core.subject_data import SubjectData
 from lacuna.reference.pipelines import get_pipeline
@@ -73,20 +73,20 @@ class TestRegistration:
     def test_tf_is_a_registered_pipeline(self):
         pipeline = get_pipeline("tf")
         assert pipeline.method == "tf"
-        assert pipeline.display_name == "Transcriptomic fingerprinting"
+        assert pipeline.display_name == "Transcriptomic profiling"
         assert pipeline.analysis_class == "Transcriptome"
         assert pipeline.dir_flag == "--mrna-dir"
         assert pipeline.fetch_command == "lacuna fetch mrna"
         assert pipeline.prepare_command == "lacuna prepare tf"
 
-    def test_it_reuses_the_fingerprint_lenses(self):
-        assert issubclass(Transcriptome, Fingerprint)
+    def test_it_reuses_the_profile_lenses(self):
+        assert issubclass(Transcriptome, Profiling)
         assert Transcriptome.pipeline_method == "tf"
 
     def test_its_vocabulary_follows_its_own_pipeline(self):
         """The inherited descriptor must resolve on the SUBCLASS."""
-        assert Transcriptome.display_name == "Transcriptomic fingerprinting"
-        assert Fingerprint.display_name == "Neurotransmitter fingerprinting"
+        assert Transcriptome.display_name == "Transcriptomic profiling"
+        assert Profiling.display_name == "Neurotransmitter profiling"
 
     def test_its_errors_name_its_own_commands(self, tmp_path):
         from lacuna.reference.errors import ReferenceSetError
@@ -101,13 +101,13 @@ class TestRegistration:
 
 class TestMethodEntity:
     def test_outputs_are_written_as_method_tf(self, gene_set_dir, tmp_path):
-        """NOT method-ntf, and following ntf's own fingerprint naming
+        """NOT method-ntp, and following ntp's own profile naming
         convention exactly: a lens-<lens> entity and a dedicated
-        'fingerprint' suffix (see TestEndToEndExport in
-        test_cli_run_ntf.py), not the generic atlas/parcelstats naming a
-        non-fingerprint ParcelData gets. METHOD_ABBREVIATIONS falls back to
-        'ntf', so this also is the assertion that catches tf outputs being
-        filed as ntf."""
+        'profile' suffix (see TestEndToEndExport in
+        test_cli_run_ntp.py), not the generic atlas/parcelstats naming a
+        non-profile ParcelData gets. METHOD_ABBREVIATIONS falls back to
+        'ntp', so this also is the assertion that catches tf outputs being
+        filed as ntp."""
         from lacuna.io.bids import export_bids_derivatives
 
         analysis = Transcriptome(refset_dir=gene_set_dir, lenses=["focal"])
@@ -120,7 +120,7 @@ class TestMethodEntity:
             output_dir
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_fingerprint.tsv"
+            / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_profile.tsv"
         )
         assert expected.exists(), sorted(p.name for p in output_dir.rglob("*"))
-        assert "method-ntf" not in expected.name
+        assert "method-ntp" not in expected.name

@@ -1,6 +1,6 @@
 """Reference-set engine: ingestion, normalization, caching, and scoring.
 
-Shared by every fingerprint pipeline. A reference set holds one map per
+Shared by every profile pipeline. A reference set holds one map per
 target and answers two questions about each: its spatial PATTERN (z-scored,
 used by the focal and functional lenses) and its DENSITY (non-negative, used
 by the structural lens' endpoint products).

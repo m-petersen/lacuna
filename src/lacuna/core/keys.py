@@ -288,15 +288,15 @@ METHOD_ABBREVIATIONS: dict[str, str] = {
     "FocalDamage": "fd",
     "ParcelAggregation": "pa",
     "AcceleratedFunctionalNetworkMapping": "afnm",
-    # Fingerprint is the generic reference-map-fingerprinting engine (it
-    # ingests any set of reference maps, not only neurotransmitters); "ntf"
+    # Profiling is the generic reference-map-profiling engine (it
+    # ingests any set of reference maps, not only neurotransmitters); "ntp"
     # is only the user-facing CLI/BIDS name for the bundled neurotransmitter
     # use case.
-    "Fingerprint": "ntf",
-    # Transcriptome is a Fingerprint subclass scoring gene-set expression
-    # (lacuna fetch mrna); it must NOT fall through to the "ntf" default
+    "Profiling": "ntp",
+    # Transcriptome is a Profiling subclass scoring gene-set expression
+    # (lacuna fetch mrna); it must NOT fall through to the "ntp" default
     # below, or its outputs would be filed indistinguishably from
-    # neurotransmitter fingerprints.
+    # neurotransmitter profiles.
     "Transcriptome": "tf",
 }
 
@@ -321,7 +321,7 @@ class BidsFilename:
 
     Entity ordering: method > space > atlas > lens > desc > suffix.
     None fields are omitted from the string representation. ``lens`` is
-    used by the Fingerprint (``ntf``) analysis to name the lens instead of
+    used by the Profiling (``ntp``) analysis to name the lens instead of
     the ``atlas`` entity.
     """
 

@@ -2,7 +2,7 @@
 per-streamline endpoint values.
 
 These are the two expensive-to-compute per-lens inputs that ``lacuna prepare
-ntf`` precomputes once so ``lacuna run ntf`` never has to touch the raw
+ntp`` precomputes once so ``lacuna run ntp`` never has to touch the raw
 connectome or tractogram at analysis time:
 
 - :class:`FunctionalProduct` -- for each connectome subject, a stage-1
@@ -20,7 +20,7 @@ connectome or tractogram at analysis time:
   combination rule. See :class:`StructuralProduct` for why raw values,
   rather than one combined number, are what gets stored.
 
-Investigation findings (Task 4, ``docs/superpowers/plans/2026-08-15-fingerprint.md``)
+Investigation findings (Task 4, ``docs/superpowers/plans/2026-08-15-profile.md``)
 --------------------------------------------------------------------------------------
 
 **scikit-learn.** The ``010-nt-mapping`` port source's ``ace_stage1`` fits
@@ -718,7 +718,7 @@ def _refset_matrix_on_grid(
 #: Report target pairs above this absolute spatial correlation. Purely
 #: interpretive: under a univariate model nothing is inverted, so correlated
 #: targets do not destabilise any estimate -- they simply produce correlated
-#: fingerprint entries, which is what a reader needs to know before treating a
+#: profile entries, which is what a reader needs to know before treating a
 #: single target's value as a claim about that target specifically.
 _TARGET_CORR_REPORT_THRESHOLD = 0.7
 
@@ -734,7 +734,7 @@ def _log_target_correlations(
     diagnostics no longer describe anything the pipeline does.
 
     What remains true, and worth surfacing, is that spatially overlapping maps
-    yield overlapping fingerprints. Lawn et al. (2026) put the consequence
+    yield overlapping profiles. Lawn et al. (2026) put the consequence
     plainly: receptor selectivity cannot be established at the subject level
     and must emerge from the pattern of results across systems at the group
     level.
@@ -758,7 +758,7 @@ def _log_target_correlations(
     shown = ", ".join(f"{a} vs {b} (r={r:+.3f})" for _, a, b, r in strong[:5])
     logger.info(
         "Set '%s': %d target pair(s) with |r| >= %.2f over the stage-1 mask: %s%s. "
-        "Their fingerprint entries will co-vary; read a single target's value as "
+        "Their profile entries will co-vary; read a single target's value as "
         "part of a profile, not as evidence about that target alone.",
         set_name,
         len(strong),
@@ -773,7 +773,7 @@ def subject_key(batch_file: str | Path, index: int) -> str:
 
     Single source of truth for the ``subject_keys`` contract documented in
     the module docstring, shared by :func:`build_functional_product` and
-    (at run time) the functional fingerprint lens -- both must derive the
+    (at run time) the functional profile lens -- both must derive the
     same key for the same connectome position, so this is the one place
     that format string lives.
     """
@@ -816,7 +816,7 @@ def iter_batch_subject_timeseries(path: Path):
     """Yield ``(n_subjects, subject_timeseries)`` per subject of one batch file.
 
     Streaming counterpart of :func:`read_batch_timeseries` for the run-time
-    functional fingerprint lens: batch files are chunked one subject per
+    functional profile lens: batch files are chunked one subject per
     HDF5 chunk, so per-subject slices read sequentially at full speed while
     peak memory stays at one ``(n_timepoints, n_voxels)`` slice (~110 MB for
     gsp1000) instead of the whole batch (~5.5 GB). Yields tuples of the
@@ -1099,7 +1099,7 @@ def _stream_endpoints(
     read lazily. Loading it eagerly materializes every point of every
     streamline: for the full dTOR-985 tractogram that is ~12.5 GB resident to
     produce two ``(n, 3)`` arrays totalling well under a gigabyte, and it
-    dominated ``lacuna prepare ntf``'s peak memory. Lazy iteration costs
+    dominated ``lacuna prepare ntp``'s peak memory. Lazy iteration costs
     nothing in time (~40 s for 11.8M streamlines, comparable to the eager bulk
     read) and bounds memory by the output rather than by the tractogram.
 
@@ -1179,7 +1179,7 @@ def build_structural_product(
     ----------
     refset : ReferenceMapSet
         The atlas's reference-map set. Must carry ``normalize_params`` in
-        its metadata (every atlas built by ``lacuna prepare ntf`` does),
+        its metadata (every atlas built by ``lacuna prepare ntp`` does),
         unless it was never normalized.
     tractogram_path : str or Path
         Path to a ``.tck`` (or other nibabel-readable) tractogram.
@@ -1326,7 +1326,7 @@ def _write_structural_networkmaps(
         unit="target",
         total=len(refset.targets),
     )
-    with tempfile.TemporaryDirectory(prefix="lacuna_ntf_weights_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="lacuna_ntp_weights_") as tmp:
         for j, target in target_iter:
             weights_path = Path(tmp) / f"{target}.txt"
             # One target at a time: a whole-brain tractogram has millions of
@@ -1409,7 +1409,7 @@ def load_structural_product(output_dir: str | Path) -> StructuralProduct:
                 "endpoints plus the set's normalization parameters, so any endpoint "
                 "combination rule can be applied at run time; an older product kept "
                 "only their combined, already-normalized mean and cannot be migrated. "
-                "Rebuild it with: lacuna prepare ntf "
+                "Rebuild it with: lacuna prepare ntp "
                 f"--ntatlas-dir {Path(output_dir)} --struct-connectome-path <tractogram.tck> "
                 "--overwrite"
             )

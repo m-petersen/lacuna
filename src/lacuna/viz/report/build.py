@@ -32,7 +32,7 @@ import jinja2
 
 import lacuna.viz.renderers  # noqa: F401  (triggers renderer registration)
 from lacuna.core.data_types import ParcelData, VoxelMap
-from lacuna.reference.pipelines import is_fingerprint
+from lacuna.reference.pipelines import is_profiling
 from lacuna.utils.progress import progress_bar
 from lacuna.viz.errors import RendererUnavailable
 from lacuna.viz.registry import render
@@ -46,7 +46,7 @@ _ASSETS = Path(__file__).parent / "assets"
 _PVALUE_ALPHA = 0.05
 
 # canonical analysis order on subject pages (lesion section always
-# first). Registered fingerprint pipelines (ntf, tf, ...) sort as a group
+# first). Registered profile pipelines (ntp, tf, ...) sort as a group
 # right after the fixed analyses, alphabetically among themselves, so a
 # new pipeline needs no edit here; anything else unrecognized sorts last.
 _ANALYSIS_ORDER = ("fd", "fnm", "snm", "afnm")
@@ -56,7 +56,7 @@ def _analysis_sort_key(analysis: str) -> tuple:
     try:
         return (0, _ANALYSIS_ORDER.index(analysis), "")
     except ValueError:
-        if is_fingerprint(analysis):
+        if is_profiling(analysis):
             return (1, 0, analysis)
         return (2, 0, analysis)
 
@@ -81,7 +81,7 @@ def _feature_id(feature) -> str:
     ``damagepct``) can exist for several atlases, which would collide in
     asset filenames and render-slot labels, so the element space is
     folded in whenever there is one — and so is the desc when it names a
-    distinct variant of the measure (the ntf structural mean/share files
+    distinct variant of the measure (the ntp structural mean/share files
     would otherwise collide in radar paths).
     """
     if feature.atlas and feature.atlas != feature.token:
@@ -555,7 +555,7 @@ def _load_parcel_data(path: Path, name: str, token: str) -> ParcelData:
         raise ValueError(
             f"{path.name} has no {missing[0]!r} column (found: {found}). "
             "This file was written by an older lacuna; re-run the analysis "
-            "(e.g. 'lacuna run ntf') to regenerate it."
+            "(e.g. 'lacuna run ntp') to regenerate it."
         )
     data = dict(zip(df["element"], df["value"], strict=True))
     return ParcelData(name=name, data=data, parcel_names=[token], aggregation_method="percent")
@@ -734,7 +734,7 @@ def _feature_section(
     # the analysis name lives in the parent <h2>; the section heading is
     # the measure (feature.token), qualified by the element space it is
     # defined on. Several measures share one atlas / reference-map set
-    # (fd writes damagepct AND damagebin per atlas; ntf writes one row
+    # (fd writes damagepct AND damagebin per atlas; ntp writes one row
     # per lens per set), so both parts are needed or sibling sections
     # would read as identical, unlabeled headers — e.g.
     # "gsp1000 — functional", "schaefer2018parcels400networks17 — damagepct".
@@ -813,14 +813,14 @@ def _feature_section(
         )
         thumb = fig["src"] if fig["ok"] else None
     else:  # parcel: full table, folded into a collapsed <details>
-        # NOTE on the ntf functional lens's extra t/sd columns: _load_parcel_data
+        # NOTE on the ntp functional lens's extra t/sd columns: _load_parcel_data
         # only reads element/value (like every other parcel feature), so those
         # columns never reach this table. They are not lost — the "full data in
         # the TSV" link below points at the raw file, which has them — but they
         # are deliberately not rendered as extra table columns here: the
         # generic ParcelData "table" mark is element/value only, and every
         # other feature kind's per-subject table has that shape, so keeping
-        # ntf consistent was judged more valuable than one-off richness.
+        # ntp consistent was judged more valuable than one-off richness.
         load_result = _safe_render(
             warnings,
             f"{slot} load",
@@ -833,16 +833,16 @@ def _feature_section(
             return {"heading": heading, "body_html": _error_card(load_result["error"])}, None
         container = load_result["value"]
 
-        # any fingerprint pipeline's parcel feature gets a radar figure
+        # any profile pipeline's parcel feature gets a radar figure
         # above the folded table; the radar also serves as the section
         # thumbnail on the index. Axis grouping/coloring follows the
-        # pipeline's registered axis_strategy (nt-system for ntf,
+        # pipeline's registered axis_strategy (nt-system for ntp,
         # alphabetical for tf's gene sets) -- the registry names the
-        # strategy, render_fingerprint_radar resolves it.
+        # strategy, render_profile_radar resolves it.
         radar_html = ""
-        if is_fingerprint(feature.analysis):
+        if is_profiling(feature.analysis):
             from lacuna.reference.pipelines import get_pipeline
-            from lacuna.viz.ntatlas import render_fingerprint_radar
+            from lacuna.viz.ntatlas import render_profile_radar
 
             radar_path = (
                 image_root / subject_name / f"{feature.analysis}_{_feature_id(feature)}_radar.png"
@@ -850,9 +850,9 @@ def _feature_section(
             radar_result = _safe_render(
                 warnings,
                 f"{slot} radar",
-                render_fingerprint_radar,
+                render_profile_radar,
                 container.data,
-                title=f"{heading} fingerprint",
+                title=f"{heading} profile",
                 output_path=radar_path,
                 strategy=get_pipeline(feature.analysis).axis_strategy,
             )
@@ -861,17 +861,17 @@ def _feature_section(
                 radar_html = _img_html(fig, f"{feature.analysis} / {heading} radar")
                 thumb = fig["src"]
 
-        # any fingerprint pipeline's values are signed beta/t-like profiles
+        # any profile pipeline's values are signed beta/t-like profiles
         # (can be negative), so they get the diverging "stat" semantic like
         # SNM's non-load parcel features; every other analysis's parcel
         # table is magnitude/percentage-like ("load").
-        table_semantic = "stat" if is_fingerprint(feature.analysis) else "load"
-        # a fingerprint's rows are reference-map targets, not atlas
+        table_semantic = "stat" if is_profiling(feature.analysis) else "load"
+        # a profile's rows are reference-map targets, not atlas
         # regions, and it reads top-coupled to bottom-coupled: rank by
         # signed value so a strong negative sits at the bottom, not the
         # top.
         table_kwargs = (
-            {"label_header": "target", "rank": "value"} if is_fingerprint(feature.analysis) else {}
+            {"label_header": "target", "rank": "value"} if is_profiling(feature.analysis) else {}
         )
         table_result = _safe_render(
             warnings,
@@ -905,7 +905,7 @@ def _feature_section(
     return {"heading": heading, "body_html": body}, thumb
 
 
-def _ntf_recorded_refset_dirs(subject_name: str, parcel_features) -> set[str]:
+def _ntp_recorded_refset_dirs(subject_name: str, parcel_features) -> set[str]:
     """Every ``refset_dir`` the sidecars name, readable or not -- for error text."""
     found: set[str] = set()
     for feature in parcel_features:
@@ -924,8 +924,8 @@ def _ntf_recorded_refset_dirs(subject_name: str, parcel_features) -> set[str]:
     return found
 
 
-def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | None:
-    """The atlas location recorded in any ntf sidecar's ``refset_dir``."""
+def _ntp_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | None:
+    """The atlas location recorded in any ntp sidecar's ``refset_dir``."""
     for feature in parcel_features:
         if subject_name not in feature.files:
             continue
@@ -943,10 +943,10 @@ def _ntf_atlas_dir_from_sidecars(subject_name: str, parcel_features) -> Path | N
 
 # facet headings say what the reader is literally looking at, per lens.
 # "functional"/"structural" are domain-neutral and shared verbatim by any
-# fingerprint pipeline. "focal" names the target family literally, and that
-# family differs by pipeline (ntf's raw NT maps vs. tf's gene-set
+# profile pipeline. "focal" names the target family literally, and that
+# family differs by pipeline (ntp's raw NT maps vs. tf's gene-set
 # expression maps), so its wording comes from the registry's per-pipeline
-# map_noun rather than being hardcoded -- ntf keeps its exact existing
+# map_noun rather than being hardcoded -- ntp keeps its exact existing
 # text ("neurotransmitter maps") since that is also its map_noun.
 _FACET_HEADINGS = {
     "functional": "lesion mask on functional network maps",
@@ -964,7 +964,7 @@ def _facet_heading(lens: str, analysis: str) -> str:
     return _FACET_HEADINGS[lens]
 
 
-def _ntf_lesion_facet_sections(
+def _ntp_lesion_facet_sections(
     subject_name: str,
     parcel_features,
     lesion_mask,
@@ -975,7 +975,7 @@ def _ntf_lesion_facet_sections(
 ) -> dict[str, dict]:
     """One lens-specific lesion facet section per lens, rendered once.
 
-    Each lens's fingerprint group also shows the lesion outlined on the
+    Each lens's profile group also shows the lesion outlined on the
     maps THAT lens reads: the raw NT maps for focal, the functional
     network maps for functional, the structural network maps for
     structural (one shared facet even when the structural lens
@@ -992,22 +992,22 @@ def _ntf_lesion_facet_sections(
         warnings.append(
             f"{subject_name}: no lesion mask in the derivatives, so the lesion-overlap "
             "facets are omitted. They need the mask 'lacuna run' copies next to the "
-            "fingerprints; a run with --no-lesion-copy has none."
+            "profiles; a run with --no-lesion-copy has none."
         )
         return {}
-    atlas_dir = _ntf_atlas_dir_from_sidecars(subject_name, parcel_features)
+    atlas_dir = _ntp_atlas_dir_from_sidecars(subject_name, parcel_features)
     if atlas_dir is None:
-        recorded = _ntf_recorded_refset_dirs(subject_name, parcel_features)
+        recorded = _ntp_recorded_refset_dirs(subject_name, parcel_features)
         if recorded:
             warnings.append(
-                f"{subject_name}: the reference set recorded in the fingerprint sidecars "
+                f"{subject_name}: the reference set recorded in the profile sidecars "
                 f"is not readable, so the lesion-overlap facets are omitted. Tried: "
                 f"{', '.join(sorted(recorded))} (each must contain provenance.json). "
                 "Re-run 'lacuna run' if the atlas has moved."
             )
         else:
             warnings.append(
-                f"{subject_name}: no 'refset_dir' recorded in the fingerprint sidecars, so "
+                f"{subject_name}: no 'refset_dir' recorded in the profile sidecars, so "
                 "the lesion-overlap facets are omitted -- the report cannot tell which "
                 "reference set to draw. Re-run 'lacuna run' to write sidecars that carry it."
             )
@@ -1019,7 +1019,7 @@ def _ntf_lesion_facet_sections(
     sections: dict[str, dict] = {}
     for lens in dict.fromkeys(f.token for f in parcel_features if f.token in LENS_MAP_TEMPLATES):
         heading = _facet_heading(lens, analysis)
-        slot = f"{subject_name}: ntf {lens} lesion facet"
+        slot = f"{subject_name}: ntp {lens} lesion facet"
         out_path = image_root / subject_name / f"{analysis}_{lens}_lesion_facet.png"
         result = _safe_render(
             warnings,
@@ -1054,7 +1054,7 @@ def _facet_fold(heading: str, inner_html: str) -> str:
     """The facet, folded away behind its own caption.
 
     A lens's facet is a 20-plus-panel figure and the reader's SECOND
-    question (the fingerprint above it is the first), so it opens on
+    question (the profile above it is the first), so it opens on
     demand rather than pushing the next lens off the screen. Closed by
     default; the slice slider inside works unchanged once opened.
     """
@@ -1092,7 +1092,7 @@ def _facet_stack_html(stack, alt: str, reports_dir: Path, bundle: bool) -> str:
     return "".join(parts)
 
 
-def _ntf_desc_variants(parcel_features) -> dict[str, set]:
+def _ntp_desc_variants(parcel_features) -> dict[str, set]:
     """Distinct desc entities per lens token; a lens with more than one
     (structural under --structural-score both) gets desc-qualified
     headings and legend labels."""
@@ -1102,7 +1102,7 @@ def _ntf_desc_variants(parcel_features) -> dict[str, set]:
     return variants
 
 
-def _ntf_analysis_groups(
+def _ntp_analysis_groups(
     subject_name: str,
     parcel_features,
     parcel_sections: list[dict],
@@ -1112,9 +1112,9 @@ def _ntf_analysis_groups(
     reports_dir: Path,
     bundle: bool,
 ) -> list[dict]:
-    """ntf gets one <h2> group per lens variant (fingerprint + that lens's
-    folded lesion facet) instead of a single 'ntf' umbrella group."""
-    facets = _ntf_lesion_facet_sections(
+    """ntp gets one <h2> group per lens variant (profile + that lens's
+    folded lesion facet) instead of a single 'ntp' umbrella group."""
+    facets = _ntp_lesion_facet_sections(
         subject_name, parcel_features, lesion_mask, warnings, image_root, reports_dir, bundle
     )
 
@@ -1320,10 +1320,10 @@ def _render_subject_page(
                 )
             )
         # desc-variant grouping (a lens with several desc variants, e.g.
-        # ntf's --structural-score both, gets desc-qualified headings) is
-        # a property of the shared fingerprint shape (lens + desc), not
+        # ntp's --structural-score both, gets desc-qualified headings) is
+        # a property of the shared profile shape (lens + desc), not
         # of neurotransmitters specifically.
-        variants = _ntf_desc_variants(parcel_features) if is_fingerprint(analysis) else {}
+        variants = _ntp_desc_variants(parcel_features) if is_profiling(analysis) else {}
         parcel_sections: list[dict] = []
         for feature in parcel_features:
             qualifier = (
@@ -1343,16 +1343,16 @@ def _render_subject_page(
             )
             parcel_sections.append(section)
             thumb = thumb or sec_thumb
-        if is_fingerprint(analysis):
-            # a fingerprint pipeline renders as one <h2> group per lens
-            # variant (fingerprint + folded facet) -- the three-lens shape
-            # is shared by every registered fingerprint pipeline, not just
-            # ntf; any non-parcel sections (none today) keep the plain
+        if is_profiling(analysis):
+            # a profile pipeline renders as one <h2> group per lens
+            # variant (profile + folded facet) -- the three-lens shape
+            # is shared by every registered profile pipeline, not just
+            # ntp; any non-parcel sections (none today) keep the plain
             # umbrella group.
             if feature_sections:
                 analysis_groups.append({"heading": analysis, "sections": feature_sections})
             analysis_groups.extend(
-                _ntf_analysis_groups(
+                _ntp_analysis_groups(
                     subject_name,
                     parcel_features,
                     parcel_sections,

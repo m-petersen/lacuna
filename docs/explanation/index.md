@@ -22,11 +22,11 @@ Background concepts and design decisions behind Lacuna.
 
     Supported platforms, disk space for connectomes, and common questions.
 
--   [**Validating the fingerprint analysis**](04-fingerprint-validation.md)
+-   [**Validating the profile analysis**](04-profiling-validation.md)
 
     ---
 
-    The validation experiments behind the fingerprint analysis's design choices —
+    The validation experiments behind the profile analysis's design choices —
     why the model is univariate, reference-map collinearity, ROI vs. voxel data,
     normalization, and how the three lenses relate.
 

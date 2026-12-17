@@ -1,4 +1,4 @@
-"""Registry of fingerprint pipelines built on the shared reference core.
+"""Registry of profile pipelines built on the shared reference core.
 
 Every pipeline scores a lesion against a reference set through the same
 three lenses. What differs is the reference data, the BIDS ``method``
@@ -13,13 +13,13 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class FingerprintPipeline:
-    """One fingerprint pipeline's non-shared parts.
+class ProfilingPipeline:
+    """One profile pipeline's non-shared parts.
 
     Attributes
     ----------
     method : str
-        BIDS ``method-`` entity for this pipeline's outputs, e.g. ``"ntf"``.
+        BIDS ``method-`` entity for this pipeline's outputs, e.g. ``"ntp"``.
     display_name : str
         User-facing name in logs and report headings.
     analysis_class : str
@@ -45,13 +45,13 @@ class FingerprintPipeline:
         error messages when the reference-set directory is missing.
     prepare_command : str
         The ``lacuna prepare ...`` command that builds this pipeline's
-        reference-set directory, e.g. ``"lacuna prepare ntf"``. Named in
+        reference-set directory, e.g. ``"lacuna prepare ntp"``. Named in
         error messages when a lens's product (or its containing directory)
         needs to be (re)built.
     axis_strategy : str
         NAME of the radar-axis ordering/coloring strategy for this
-        pipeline's fingerprints, resolved by the viz layer
-        (``lacuna.viz.ntatlas.fingerprint_axis_order``). A name rather than
+        pipeline's profiles, resolved by the viz layer
+        (``lacuna.viz.ntatlas.profile_axis_order``). A name rather than
         a callable so this registry never has to import plotting code.
         ``"nt-system"`` groups and colors axes by neurotransmitter system;
         ``"alphabetical"`` sorts by target name with a single color -- the
@@ -76,21 +76,21 @@ class FingerprintPipeline:
     map_noun: str = ""
 
 
-FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
-    "ntf": FingerprintPipeline(
-        method="ntf",
-        display_name="Neurotransmitter fingerprinting",
-        analysis_class="Fingerprint",
+PROFILING_PIPELINES: dict[str, ProfilingPipeline] = {
+    "ntp": ProfilingPipeline(
+        method="ntp",
+        display_name="Neurotransmitter profiling",
+        analysis_class="Profiling",
         domain="neurotransmitter",
         dir_flag="--ntatlas-dir",
         fetch_command="lacuna fetch ntatlas",
-        prepare_command="lacuna prepare ntf",
+        prepare_command="lacuna prepare ntp",
         axis_strategy="nt-system",
         map_noun="neurotransmitter maps",
     ),
-    "tf": FingerprintPipeline(
+    "tf": ProfilingPipeline(
         method="tf",
-        display_name="Transcriptomic fingerprinting",
+        display_name="Transcriptomic profiling",
         analysis_class="Transcriptome",
         domain="transcriptomic",
         dir_flag="--mrna-dir",
@@ -102,32 +102,32 @@ FINGERPRINT_PIPELINES: dict[str, FingerprintPipeline] = {
 }
 
 
-def get_pipeline(method: str) -> FingerprintPipeline:
+def get_pipeline(method: str) -> ProfilingPipeline:
     """Look up a pipeline by its ``method`` entity."""
     try:
-        return FINGERPRINT_PIPELINES[method]
+        return PROFILING_PIPELINES[method]
     except KeyError:
-        known = ", ".join(sorted(FINGERPRINT_PIPELINES))
-        raise KeyError(f"Unknown fingerprint pipeline {method!r} (known: {known})") from None
+        known = ", ".join(sorted(PROFILING_PIPELINES))
+        raise KeyError(f"Unknown profile pipeline {method!r} (known: {known})") from None
 
 
-def is_fingerprint(method: str) -> bool:
-    """True when ``method`` names a fingerprint pipeline.
+def is_profiling(method: str) -> bool:
+    """True when ``method`` names a profile pipeline.
 
-    Intended to replace literal ``analysis == "ntf"`` tests in the report
+    Intended to replace literal ``analysis == "ntp"`` tests in the report
     builder, the statistics CLI and the check command when a second
     pipeline lands.
     """
-    return method in FINGERPRINT_PIPELINES
+    return method in PROFILING_PIPELINES
 
 
-def is_fingerprint_class(analysis_class: str) -> bool:
-    """True when ``analysis_class`` names a registered fingerprint pipeline's
+def is_profiling_class(analysis_class: str) -> bool:
+    """True when ``analysis_class`` names a registered profile pipeline's
     analysis class.
 
     Export naming dispatches on the analysis class that produced a result --
     not on duck-typed metadata -- so a result from an unrelated analysis can
-    never be misrouted into the fingerprint naming scheme. This makes that
+    never be misrouted into the profile naming scheme. This makes that
     dispatch cover every registered pipeline instead of one hardcoded class.
     """
-    return any(p.analysis_class == analysis_class for p in FINGERPRINT_PIPELINES.values())
+    return any(p.analysis_class == analysis_class for p in PROFILING_PIPELINES.values())

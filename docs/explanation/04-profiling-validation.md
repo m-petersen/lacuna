@@ -1,7 +1,7 @@
-# Validating the fingerprint analysis
+# Validating the profile analysis
 
-The [neurotransmitter fingerprint analysis](01-lesion-network-mapping.md) (`lacuna run
-ntf`) relates a lesion to a set of reference maps — typically the bundled 22-map
+The [neurotransmitter profile analysis](01-lesion-network-mapping.md) (`lacuna run
+ntp`) relates a lesion to a set of reference maps — typically the bundled 22-map
 neurotransmitter (NT) PET collection — through three lenses (focal, structural,
 functional), each of which involves a design choice that isn't obvious from first
 principles: fit the reference maps jointly or one at a time? how much does it matter
@@ -10,10 +10,10 @@ reference data enters as full-resolution volumes or as a table of per-parcel val
 which normalization convention should the reference maps use? and can the three lenses'
 outputs be combined?
 
-These aren't hypothetical concerns — the `Fingerprint` class docstring, the
-`_MIN_RELIABLE_STREAMLINES` threshold, and the `lacuna run ntf --help` text all state
+These aren't hypothetical concerns — the `Profiling` class docstring, the
+`_MIN_RELIABLE_STREAMLINES` threshold, and the `lacuna run ntp --help` text all state
 concrete numbers (correlation values, a minimum streamline count) that came from five
-validation experiments run against real data on branch `013-fingerprint`. This page is
+validation experiments run against real data on branch `013-profile`. This page is
 the provenance for those numbers: what was measured, what it means practically, and —
 where later evidence reversed a conclusion — the correction.
 
@@ -71,9 +71,9 @@ Unless stated otherwise, every experiment below shares:
     including what it shares with overlapping systems — so, in their words:
     *"Receptor selectivity cannot therefore be established at the subject level and
     must emerge from the pattern of results across systems at the group level."*
-    `lacuna prepare ntf` accordingly reports strongly correlated target pairs at
+    `lacuna prepare ntp` accordingly reports strongly correlated target pairs at
     prepare time (interpretive, not a model diagnostic), and the marginal-fit rows
-    in the table below are a fair picture of how a univariate fingerprint loads
+    in the table below are a fair picture of how a univariate profile loads
     collinear partners together.
 
 The original question: the functional lens used to regress the lesion's seed
@@ -89,7 +89,7 @@ top-5 correlated partners in the bundled set (FDOPA r=0.946, VAChT r=0.919, D1 r
 DAT r=0.768, H3 r=0.750). Two hundred simulated "connectome subjects" each got an
 independent noise draw; both a joint (all-22-target) and marginal (one-target-at-a-time)
 beta were fit per subject; group statistics were computed across subjects exactly the
-way `Fingerprint._group_stats` does it (one-sample t, `n=200`, two-sided).
+way `Profiling._group_stats` does it (one-sample t, `n=200`, two-sided).
 
 | target | true source? | joint group t | marginal group t |
 |---|---|---|---|
@@ -116,7 +116,7 @@ What rescues the pipeline's actual estimator is that it never uses a within-data
 it fits one point-estimate beta per connectome subject and only computes a t-statistic
 across ~100+ subjects afterward, which is a much better-behaved standard error.
 
-**Practical guidance (current pipeline).** Read a univariate fingerprint as a
+**Practical guidance (current pipeline).** Read a univariate profile as a
 *profile*, not as per-target claims: strongly correlated maps (the pair report at
 prepare time names them) will load together, by construction. Selectivity is a
 group-level, cross-system inference. The group aggregation itself remains the
@@ -131,9 +131,9 @@ within-dataset standard error is ever used).
     design matrix to condition and no coefficient whose variance can be inflated,
     so VIF and condition number no longer describe anything the pipeline does. They
     were deleted along with the joint fit. What replaced them is an **interpretive**
-    report at prepare time: `lacuna prepare ntf` logs every target pair whose
+    report at prepare time: `lacuna prepare ntp` logs every target pair whose
     spatial correlation over the stage-1 mask exceeds |r| = 0.7, as a reading aid —
-    those targets' fingerprint entries will co-vary, and a single one of them should
+    those targets' profile entries will co-vary, and a single one of them should
     not be read as evidence about that target specifically. The measurements below
     remain valid as a description of the bundled set's *geometry*, which is exactly
     what the pair report surfaces.
@@ -161,7 +161,7 @@ shared coarse spatial gradients rather than shared biology (`FDOPA`–`VAChT` r=
 
 **Reading the numbers today.** The dopamine cluster (`D23`, `FDOPA`, `D1`) and a few
 cross-system pairs share most of their spatial structure — under a univariate model
-their fingerprint entries will move together, which the prepare-time pair report
+their profile entries will move together, which the prepare-time pair report
 states directly (the full matrix is in
 [`validation-data/correlation_matrix.tsv`](validation-data/correlation_matrix.tsv)).
 This is a property of the reference data, not of any estimator, which is why the
@@ -171,7 +171,7 @@ two such maps "won" a beta could depend on a dataset's residual structure — an
 Lawn et al. it cannot be repaired by subsetting the reference set.
 
 One condition remains a hard failure: a target map that is **constant** over the
-stage-1 mask has no spatial pattern to correlate, so `lacuna prepare ntf` rejects the
+stage-1 mask has no spatial pattern to correlate, so `lacuna prepare ntp` rejects the
 set up front, naming the set and the offending target(s). Rank deficiency, by
 contrast, stopped being an error when the design matrix disappeared: a painted set
 with more targets than parcels — guaranteed rank-deficient, and rejected, under the
@@ -294,7 +294,7 @@ This is a bigger effect than painting onto a 1000-parcel atlas with normalizatio
 fixed (which costs only 0.948 Spearman and changes the top target 23% of the time, §3).
 Changing nothing but an internal, user-invisible normalization choice — determined
 purely by which PET tracer happened to have a smaller field of view — moves the focal
-fingerprint about as much as switching from voxel-native to a coarse ROI table does. The
+profile about as much as switching from voxel-native to a coarse ROI table does. The
 bias signature is the same **re-referencing** pattern found in §3: maps whose signal
 sits outside the shared intersection get inflated under own-support normalization,
 broad-support maps get suppressed.
@@ -309,17 +309,17 @@ standardization; under the correlation form it is an identity.)
 correlation already operates on, and it makes normalization an explicit, set-level
 property instead of an accident of each map's individual field of view — adding one
 new low-support map to a set no longer silently re-references every other map's
-fingerprint.
+profile.
 
 **Practical guidance.**
 
 - Use the default (`common-support`) unless you have a specific reason not to.
 - Never compare or combine two reference-map sets that were normalized over different
-  domains in one `Fingerprint` run — the focal and structural lenses will silently
+  domains in one `Profiling` run — the focal and structural lenses will silently
   mis-rank targets between them.
 - For an ROI table whose values are already derived from normalized maps (the typical
   case when parcel-summarizing an existing voxel set), pass `--normalize none` rather
-  than letting `lacuna prepare ntf` re-normalize over the parcellation's footprint —
+  than letting `lacuna prepare ntp` re-normalize over the parcellation's footprint —
   that reintroduces exactly the re-referencing bias described above.
 
 ## 5. How the three lenses relate, and the magnitude-incomparability warning
@@ -353,19 +353,19 @@ averages over overlapping tissue), but focal and functional agree best when aski
 whether lesions rank *consistently* on a given target across the cohort.
 
 **Shared vs. unique information.** A per-lesion PCA of the three lenses' z-scored
-fingerprints finds one dominant shared axis (PC1 = 81.4% of variance — the equal-weight
-consensus fingerprint) plus a second axis (PC2 = 15.3%) that is specifically "functional
+profiles finds one dominant shared axis (PC1 = 81.4% of variance — the equal-weight
+consensus profile) plus a second axis (PC2 = 15.3%) that is specifically "functional
 vs. the two anatomical lenses" (functional loads +0.77 on PC2; focal/structural load
 −0.35 to −0.40). Consistently, when each lens is regressed on the other two pooled
 across lesions, every lens keeps a substantial unique component: focal 48.3%,
 structural 47.9%, **functional 56.5%** unrecoverable from the other two. No lens is a
 redundant stand-in for the others.
 
-**The magnitude warning.** Fingerprint *shape* (the relative ranking of targets) agrees
-well across lenses, as above. Fingerprint *magnitude* (the fingerprint's L2 norm) does
+**The magnitude warning.** Profile *shape* (the relative ranking of targets) agrees
+well across lenses, as above. Profile *magnitude* (the profile's L2 norm) does
 not — it is actively **anti-correlated** between lenses:
 
-| pair | rho(‖fingerprint‖, ‖fingerprint‖) across lesions |
+| pair | rho(‖profile‖, ‖profile‖) across lesions |
 |---|---|
 | focal ~ structural | +0.38 |
 | structural ~ functional | −0.36 |
@@ -373,15 +373,15 @@ not — it is actively **anti-correlated** between lenses:
 
 This is mechanistic, not noise: the structural lens's per-streamline mean regresses
 toward the tractogram-wide average as the number of intersecting streamlines grows
-(larger, better-connected lesions get a *more muted* structural fingerprint — true of
+(larger, better-connected lesions get a *more muted* structural profile — true of
 the endpoint mean measured here and equally of the z-scored product weights, whose
 tractogram-wide mean is 0), while the functional lens's magnitude tracks the seed
 timecourse's signal-to-noise — driven by streamline/network connectivity, not by NT
-extremity. A lesion with an extreme focal or structural fingerprint therefore tends
+extremity. A lesion with an extreme focal or structural profile therefore tends
 to have a muted functional one, and vice versa.
 
 The structural lens also has a reliability floor worth restating here: a lesion with
-only 43 intersecting streamlines agreed with its own functional fingerprint at rho =
+only 43 intersecting streamlines agreed with its own functional profile at rho =
 0.02 — indistinguishable from noise, and not flagged as such in the output — versus a
 well-sampled lesion in the same cohort with 35,495 streamlines. This is the basis for
 `lacuna`'s `_MIN_RELIABLE_STREAMLINES = 100` floor: a conservative round number well
@@ -390,9 +390,9 @@ above the observed failure case, not a formally derived cutoff.
 **Practical guidance.**
 
 - Combining lenses adds real information — each carries 48–57% variance the others
-  don't — but **only compare or combine fingerprint *shape*, never raw magnitude**.
+  don't — but **only compare or combine profile *shape*, never raw magnitude**.
   Z-score each lens's target vector within lesion before concatenating
-  (`fingerprint_<set>_focal`, `_structural`, `_functional`) into a downstream feature
+  (`profile_<set>_focal`, `_structural`, `_functional`) into a downstream feature
   vector; summing or averaging raw magnitudes ranks lesions in opposite orders
   depending on which lens happens to dominate.
 - If only one lens can be run: functional carries the most unique information and is

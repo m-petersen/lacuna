@@ -1,6 +1,6 @@
 """The `lacuna run tf` and `lacuna prepare tf` CLI targets.
 
-Fixture pattern mirrors ``tests/unit/reference/test_cli_run_ntf.py`` (a
+Fixture pattern mirrors ``tests/unit/reference/test_cli_run_ntp.py`` (a
 synthetic BIDS root, a saved reference-map set) and
 ``tests/unit/analysis/test_transcriptome.py`` (a gene-set-like reference set
 carries both a pattern map and a non-negative density map). Only the focal
@@ -86,7 +86,7 @@ class TestParser:
         with pytest.raises(SystemExit):
             build_parser().parse_args(["run", "tf", "/bids", "/out"])
 
-    def test_run_tf_takes_the_same_lens_options_as_ntf(self):
+    def test_run_tf_takes_the_same_lens_options_as_ntp(self):
         args = build_parser().parse_args(
             [
                 "run",
@@ -158,7 +158,7 @@ class TestDispatch:
         assert config.analysis_options["lenses"] == ["focal"]
         assert "_connectome_path" not in config.analysis_options
 
-    def test_run_tf_writes_a_tf_fingerprint(self, tmp_path, bids_root, gene_set_dir):
+    def test_run_tf_writes_a_tf_profile(self, tmp_path, bids_root, gene_set_dir):
         """End to end through the CLI, not just the parser."""
         from lacuna.cli.main import main
 
@@ -182,7 +182,7 @@ class TestDispatch:
             / "out"
             / "sub-01"
             / "anat"
-            / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_fingerprint.tsv"
+            / "sub-01_label-lesion_method-tf_lens-focal_desc-mean_profile.tsv"
         )
         assert written.exists(), sorted(p.name for p in (tmp_path / "out").rglob("*"))
 

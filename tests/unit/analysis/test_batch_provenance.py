@@ -94,7 +94,7 @@ def fnm_empty_case(fnm_analysis):
 
 
 # ----------------------------------------------------------------------
-# Fingerprint case (batch_strategy = "vectorized")
+# Profiling case (batch_strategy = "vectorized")
 # ----------------------------------------------------------------------
 
 FP_SHAPE = (4, 4, 4)
@@ -103,9 +103,9 @@ FP_VOXELS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
 
 
 @pytest.fixture
-def fingerprint_case(tmp_path):
-    """A focal-lens Fingerprint over a tiny reference-map set."""
-    from lacuna.analysis import Fingerprint
+def profile_case(tmp_path):
+    """A focal-lens Profiling over a tiny reference-map set."""
+    from lacuna.analysis import Profiling
     from lacuna.reference.store import save_set
     from lacuna.reference.types import ReferenceMapSet
 
@@ -129,7 +129,7 @@ def fingerprint_case(tmp_path):
         resolution=2.0,
         metadata={"subject_id": "sub-01"},
     )
-    return Fingerprint(refset_dir=reference_dir, lenses=["focal"]), subject
+    return Profiling(refset_dir=reference_dir, lenses=["focal"]), subject
 
 
 # ----------------------------------------------------------------------
@@ -139,7 +139,7 @@ def fingerprint_case(tmp_path):
 #: Analysis class name -> fixture providing (analysis instance, subject).
 CASES = {
     "FunctionalNetworkMapping": ["fnm_case", "fnm_empty_case"],
-    "Fingerprint": ["fingerprint_case"],
+    "Profiling": ["profile_case"],
 }
 
 ALL_CASE_FIXTURES = [name for names in CASES.values() for name in names]

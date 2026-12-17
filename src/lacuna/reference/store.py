@@ -426,7 +426,7 @@ def load_set(cache_dir: Path) -> ReferenceMapSet:
         logger.warning(
             "Reference-map set at %s has no 'normalize' key in its provenance; "
             "treating it as %r (each map standardized over its own nonzero "
-            "support). Rebuild the set with 'lacuna prepare ntf --overwrite' to "
+            "support). Rebuild the set with 'lacuna prepare ntp --overwrite' to "
             "record its normalization domain explicitly.",
             cache_dir,
             LEGACY_NORMALIZE,

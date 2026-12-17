@@ -1,23 +1,23 @@
-"""End-to-end integration test for lesion fingerprinting (`lacuna prepare ntf`
-+ `lacuna run ntf`), driven entirely through the CLI (:func:`lacuna.cli.main.main`)
+"""End-to-end integration test for lesion profiling (`lacuna prepare ntp`
++ `lacuna run ntp`), driven entirely through the CLI (:func:`lacuna.cli.main.main`)
 over synthetic, offline data.
 
 Pipeline exercised
 -------------------
-``lacuna prepare ntf`` (builds the reference-map set plus its functional and
-structural products in one pass) -> ``lacuna run ntf`` (all three lenses) ->
+``lacuna prepare ntp`` (builds the reference-map set plus its functional and
+structural products in one pass) -> ``lacuna run ntp`` (all three lenses) ->
 ``lacuna statistics`` (feature discovery) -> ``lacuna report`` (per-subject
 HTML rendering).
 
 MRtrix investigation (Task 9 requirement)
 ------------------------------------------
-The structural lens (:meth:`Fingerprint._intersecting_streamline_ids` /
-:meth:`Fingerprint._structural_result` in ``lacuna.analysis.fingerprint``)
+The structural lens (:meth:`Profiling._intersecting_streamline_ids` /
+:meth:`Profiling._structural_result` in ``lacuna.analysis.profiling``)
 loads the tractogram with ``nibabel.streamlines`` and tests voxel membership
 with plain numpy -- it never shells out to ``tckedit`` or any other MRtrix
 binary (see that module's docstring, "Structural intersection" section).
 Nor does ``build_structural_product`` in ``lacuna.reference.products``. So,
-unlike Structural Network Mapping, NOTHING in the ntf pipeline needs MRtrix3;
+unlike Structural Network Mapping, NOTHING in the ntp pipeline needs MRtrix3;
 the whole test below (including the structural lens) runs unconditionally,
 with no ``requires_mrtrix`` marker anywhere.
 
@@ -25,7 +25,7 @@ Synthetic design ("planted association")
 ------------------------------------------
 A 4x4x4 grid at 2mm holds 8 "in-mask" voxels split into two groups of four:
 GROUP_A (x-index 0) and GROUP_B (x-index 1) -- the same corner-block pattern
-``tests/unit/reference/test_products.py`` and ``test_fingerprint_analysis.py``
+``tests/unit/reference/test_products.py`` and ``test_profiling_analysis.py``
 use. Three target maps (TA/TB/TC) are painted so TA is large on GROUP_A and
 small on GROUP_B, TB is the mirror image, and TC is a neutral, group-balanced
 checkerboard (balances the groups without biasing either).
@@ -73,7 +73,7 @@ MASK_AFFINE = np.diag([2.0, 2.0, 2.0, 1.0])
 RESOLUTION = 2.0
 
 # 8 in-mask voxels: a 2x2x2 corner block, split into two groups of 4 by the
-# x index (mirrors tests/unit/reference/test_products.py & test_fingerprint_analysis.py).
+# x index (mirrors tests/unit/reference/test_products.py & test_profiling_analysis.py).
 VOXEL_COORDS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
 GROUP_A_IDX = [0, 1, 2, 3]  # x == 0
 GROUP_B_IDX = [4, 5, 6, 7]  # x == 1
@@ -84,7 +84,7 @@ TARGETS = ("TA", "TB", "TC")
 # regression apply, exactly an affine function of any other pure two-level
 # step function -- so a perfectly mirrored TA/TB pair (e.g. [3]*4+[0.3]*4 vs
 # [0.3]*4+[3]*4) collapses to an exactly rank-deficient design (confirmed
-# empirically: matrix_rank drops from 3 to 2) and 'lacuna prepare ntf' hard-
+# empirically: matrix_rank drops from 3 to 2) and 'lacuna prepare ntp' hard-
 # fails. The jitter breaks that degeneracy while leaving the group means
 # (the quantity the focal lens and the functional lens's planted-association
 # both key off) essentially unchanged: TA averages 3.0/0.3 and TB averages
@@ -167,7 +167,7 @@ def _make_tiny_tractogram(path, rng: np.random.Generator, n_streamlines: int = 3
 
 def _make_bids_dataset(root) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    desc = {"Name": "ntf-e2e", "BIDSVersion": "1.6.0", "DatasetType": "raw"}
+    desc = {"Name": "ntp-e2e", "BIDSVersion": "1.6.0", "DatasetType": "raw"}
     (root / "dataset_description.json").write_text(json.dumps(desc))
 
     for sub, group in (("sub-01", GROUP_A_IDX), ("sub-02", GROUP_B_IDX)):
@@ -177,13 +177,13 @@ def _make_bids_dataset(root) -> None:
 
 
 # ----------------------------------------------------------------------
-# Module-scoped pipeline: build everything, run prepare+run ntf exactly once.
+# Module-scoped pipeline: build everything, run prepare+run ntp exactly once.
 # ----------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
-def ntf_pipeline(tmp_path_factory):
-    root = tmp_path_factory.mktemp("ntf_e2e")
+def ntp_pipeline(tmp_path_factory):
+    root = tmp_path_factory.mktemp("ntp_e2e")
 
     # 1. Reference-map source: a directory of 3 NIfTI maps, no 'space-'
     #    filename entity -> space passed explicitly to build_reference_set.
@@ -209,9 +209,9 @@ def ntf_pipeline(tmp_path_factory):
     bids_root = root / "bids"
     _make_bids_dataset(bids_root)
 
-    # 5. Build the atlas via the library (`prepare ntf` is products-only and
+    # 5. Build the atlas via the library (`prepare ntp` is products-only and
     #    NT-domain-gated; this synthetic atlas models the NT one), then
-    #    `lacuna prepare ntf` adds BOTH per-lens products.
+    #    `lacuna prepare ntp` adds BOTH per-lens products.
     from lacuna.reference.store import build_reference_set, save_set
 
     reference_dir = root / "ntatlas"
@@ -223,7 +223,7 @@ def ntf_pipeline(tmp_path_factory):
     result = main(
         [
             "prepare",
-            "ntf",
+            "ntp",
             "--ntatlas-dir",
             str(reference_dir),
             "--func-connectome-path",
@@ -232,14 +232,14 @@ def ntf_pipeline(tmp_path_factory):
             str(tractogram_path),
         ]
     )
-    assert result == 0, "lacuna prepare ntf failed"
+    assert result == 0, "lacuna prepare ntp failed"
 
-    # 6. `lacuna run ntf`: all three lenses.
+    # 6. `lacuna run ntp`: all three lenses.
     output_dir = root / "derivatives"
     result = main(
         [
             "run",
-            "ntf",
+            "ntp",
             str(bids_root),
             str(output_dir),
             "--ntatlas-dir",
@@ -260,7 +260,7 @@ def ntf_pipeline(tmp_path_factory):
             "all",
         ]
     )
-    assert result == 0, "lacuna run ntf failed"
+    assert result == 0, "lacuna run ntp failed"
 
     return {"output_dir": output_dir, "reference_dir": reference_dir, "bids_root": bids_root}
 
@@ -271,10 +271,7 @@ def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:
     # sibling sits beside it.
     suffix = "_desc-mean"
     return (
-        output_dir
-        / sub
-        / "anat"
-        / f"{sub}_label-lesion_method-ntf_lens-{lens}{suffix}_fingerprint.tsv"
+        output_dir / sub / "anat" / f"{sub}_label-lesion_method-ntp_lens-{lens}{suffix}_profile.tsv"
     )
 
 
@@ -286,10 +283,10 @@ def _tsv_path(output_dir: Path, sub: str, lens: str) -> Path:
 class TestOutputsExist:
     @pytest.mark.parametrize("sub", ["sub-01", "sub-02"])
     @pytest.mark.parametrize("lens", ["focal", "structural", "functional"])
-    def test_tsv_exists_with_all_targets_and_finite_values(self, ntf_pipeline, sub, lens):
-        path = _tsv_path(ntf_pipeline["output_dir"], sub, lens)
+    def test_tsv_exists_with_all_targets_and_finite_values(self, ntp_pipeline, sub, lens):
+        path = _tsv_path(ntp_pipeline["output_dir"], sub, lens)
         assert path.exists(), sorted(
-            p.name for p in (ntf_pipeline["output_dir"] / sub / "anat").iterdir()
+            p.name for p in (ntp_pipeline["output_dir"] / sub / "anat").iterdir()
         )
         df = pd.read_csv(path, sep="\t")
         assert set(df["element"]) == set(TARGETS)
@@ -321,14 +318,14 @@ class TestOutputsExist:
 
 
 class TestPlantedAssociation:
-    def test_focal_lens_recovers_target_a_association(self, ntf_pipeline):
-        output_dir = ntf_pipeline["output_dir"]
+    def test_focal_lens_recovers_target_a_association(self, ntp_pipeline):
+        output_dir = ntp_pipeline["output_dir"]
         a = pd.read_csv(_tsv_path(output_dir, "sub-01", "focal"), sep="\t").set_index("element")
         b = pd.read_csv(_tsv_path(output_dir, "sub-02", "focal"), sep="\t").set_index("element")
         assert a.loc["TA", "value"] > b.loc["TA", "value"]
 
-    def test_functional_lens_recovers_target_a_association(self, ntf_pipeline):
-        output_dir = ntf_pipeline["output_dir"]
+    def test_functional_lens_recovers_target_a_association(self, ntp_pipeline):
+        output_dir = ntp_pipeline["output_dir"]
         a = pd.read_csv(_tsv_path(output_dir, "sub-01", "functional"), sep="\t").set_index(
             "element"
         )
@@ -344,22 +341,22 @@ class TestPlantedAssociation:
 
 
 class TestStatisticsAndReport:
-    def test_statistics_overview_lists_fingerprint_features(self, ntf_pipeline, capsys):
-        result = main(["statistics", str(ntf_pipeline["output_dir"])])
+    def test_statistics_overview_lists_profile_features(self, ntp_pipeline, capsys):
+        result = main(["statistics", str(ntp_pipeline["output_dir"])])
         assert result == 0
         captured = capsys.readouterr()
-        assert "ntf" in captured.out
+        assert "ntp" in captured.out
         for lens in ("focal", "structural", "functional"):
             assert lens in captured.out
 
-    def test_report_renders_fingerprint_section(self, ntf_pipeline):
-        result = main(["report", str(ntf_pipeline["output_dir"])])
+    def test_report_renders_profile_section(self, ntp_pipeline):
+        result = main(["report", str(ntp_pipeline["output_dir"])])
         assert result == 0
-        html = (ntf_pipeline["output_dir"] / "reports" / "sub-01_report.html").read_text()
-        # one <h2> group per lens variant instead of an 'ntf' umbrella.
+        html = (ntp_pipeline["output_dir"] / "reports" / "sub-01_report.html").read_text()
+        # one <h2> group per lens variant instead of an 'ntp' umbrella.
         # This pipeline runs every lens with "both", so each lens has two desc
         # variants and every heading is desc-qualified.
-        assert "<h2>ntf</h2>" not in html
+        assert "<h2>ntp</h2>" not in html
         for lens in ("focal", "functional", "structural"):
             for aggregate in ("mean", "share"):
                 assert f"<h2>{lens} ({aggregate})</h2>" in html, (lens, aggregate)

@@ -174,7 +174,7 @@ class TestStoredDensity:
         assert loaded.density_values("A", IJK) == pytest.approx([0.0, 10.0, 70.0])
 
     def test_a_set_without_densities_round_trips_unchanged(self, tmp_path):
-        """The common case: ntf sets carry no stored densities."""
+        """The common case: ntp sets carry no stored densities."""
         from lacuna.reference.store import load_set, save_set
 
         refset = _set({"A": np.arange(8)}, metadata={"normalize": "none"})

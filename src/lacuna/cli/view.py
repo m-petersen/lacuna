@@ -101,7 +101,7 @@ def serve(directory: str | Path, port: int = 0, open_browser: bool = True) -> No
             url = base_url
             print(
                 "No reports found — generate them with: lacuna report <dir> "
-                "(derivatives) or lacuna prepare ntf (atlas)"
+                "(derivatives) or lacuna prepare ntp (atlas)"
             )
 
         if open_browser:

@@ -1,6 +1,6 @@
-"""Tests for `lacuna prepare ntf` (products-only) and `lacuna fetch ntatlas`.
+"""Tests for `lacuna prepare ntp` (products-only) and `lacuna fetch ntatlas`.
 
-`prepare ntf` is deliberately NT-specific: it takes a prepared atlas
+`prepare ntp` is deliberately NT-specific: it takes a prepared atlas
 directory (from `lacuna fetch ntatlas`, or a custom one saved via the
 Python API) and adds the per-lens products. There is no atlas-building
 mode on this CLI target -- custom atlases are a library concern
@@ -19,7 +19,7 @@ import pytest
 
 from lacuna.cli.parser import build_parser
 from lacuna.data.ntatlas import load_collection, parse_target
-from lacuna.prepare.fingerprint import run_prepare_fingerprint_cli
+from lacuna.prepare.profiling import run_prepare_profiling_cli
 from lacuna.reference.products import FUNCTIONAL_PRODUCT_FILENAME, STRUCTURAL_PRODUCT_FILENAME
 from lacuna.reference.store import PROVENANCE_FILENAME, build_reference_set, load_set, save_set
 
@@ -78,7 +78,7 @@ class TestParser:
         args = parser.parse_args(
             [
                 "prepare",
-                "ntf",
+                "ntp",
                 "--ntatlas-dir",
                 str(tmp_path / "atlas"),
                 "--func-connectome-path",
@@ -89,7 +89,7 @@ class TestParser:
                 "-v",
             ]
         )
-        assert args.prepare_target == "ntf"
+        assert args.prepare_target == "ntp"
         assert args.ntatlas_dir == tmp_path / "atlas"
         assert args.func_connectome_path == tmp_path / "conn"
         assert args.struct_connectome_path == tmp_path / "trk.tck"
@@ -99,7 +99,7 @@ class TestParser:
     def test_ntatlas_dir_required(self):
         parser = build_parser()
         with pytest.raises(SystemExit):
-            parser.parse_args(["prepare", "ntf", "--func-connectome-path", "/tmp/conn"])
+            parser.parse_args(["prepare", "ntp", "--func-connectome-path", "/tmp/conn"])
 
     def test_atlas_building_flags_are_gone(self, tmp_path):
         """No build mode on this CLI target: the old atlas-building flags
@@ -116,7 +116,7 @@ class TestParser:
                 parser.parse_args(
                     [
                         "prepare",
-                        "ntf",
+                        "ntp",
                         "--ntatlas-dir",
                         str(tmp_path / "atlas"),
                         flag,
@@ -132,7 +132,7 @@ class TestParser:
 
 class TestPrepareProducts:
     def test_func_connectome_builds_functional_product(self, atlas_dir, tmp_path, monkeypatch):
-        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.prepare.profiling as fp_mod
 
         recorded = []
 
@@ -142,7 +142,7 @@ class TestPrepareProducts:
         monkeypatch.setattr(fp_mod, "build_functional_product", fake_build_functional)
 
         conn = tmp_path / "connectome"
-        rc = run_prepare_fingerprint_cli(_args(ntatlas_dir=atlas_dir, func_connectome_path=conn))
+        rc = run_prepare_profiling_cli(_args(ntatlas_dir=atlas_dir, func_connectome_path=conn))
         assert rc == 0
         assert len(recorded) == 1
         refset, connectome_path, output_dir = recorded[0]
@@ -151,7 +151,7 @@ class TestPrepareProducts:
         assert output_dir == atlas_dir
 
     def test_struct_connectome_builds_structural_product(self, atlas_dir, tmp_path, monkeypatch):
-        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.prepare.profiling as fp_mod
 
         recorded = []
 
@@ -161,7 +161,7 @@ class TestPrepareProducts:
         monkeypatch.setattr(fp_mod, "build_structural_product", fake_build_structural)
 
         trk = tmp_path / "tracks.tck"
-        rc = run_prepare_fingerprint_cli(_args(ntatlas_dir=atlas_dir, struct_connectome_path=trk))
+        rc = run_prepare_profiling_cli(_args(ntatlas_dir=atlas_dir, struct_connectome_path=trk))
         assert rc == 0
         assert len(recorded) == 1
         refset, tractogram_path, output_dir = recorded[0]
@@ -170,14 +170,14 @@ class TestPrepareProducts:
         assert output_dir == atlas_dir
 
     def test_neither_path_is_an_actionable_error(self, atlas_dir, capsys):
-        rc = run_prepare_fingerprint_cli(_args(ntatlas_dir=atlas_dir))
+        rc = run_prepare_profiling_cli(_args(ntatlas_dir=atlas_dir))
         assert rc == 1
         err = capsys.readouterr().err
         assert "--func-connectome-path" in err
         assert "--struct-connectome-path" in err
 
     def test_non_nt_atlas_is_rejected(self, tmp_path, capsys):
-        """ntf is the neurotransmitter target: the engine underneath is
+        """ntp is the neurotransmitter target: the engine underneath is
         domain-agnostic, but this CLI target refuses other domains."""
         src = tmp_path / "genes"
         src.mkdir()
@@ -186,7 +186,7 @@ class TestPrepareProducts:
         out = tmp_path / "gene_atlas"
         save_set(build_reference_set(src, name="genes", domain="custom"), out)
 
-        rc = run_prepare_fingerprint_cli(
+        rc = run_prepare_profiling_cli(
             _args(ntatlas_dir=out, func_connectome_path=tmp_path / "conn")
         )
         assert rc == 1
@@ -196,7 +196,7 @@ class TestPrepareProducts:
 
     def test_missing_atlas_points_at_fetch(self, tmp_path, capsys):
         out = tmp_path / "nothing_here"
-        rc = run_prepare_fingerprint_cli(
+        rc = run_prepare_profiling_cli(
             _args(ntatlas_dir=out, func_connectome_path=tmp_path / "conn")
         )
         assert rc == 1
@@ -207,7 +207,7 @@ class TestPrepareProducts:
     def test_product_skipped_when_already_exists_without_overwrite(
         self, atlas_dir, tmp_path, monkeypatch
     ):
-        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.prepare.profiling as fp_mod
 
         (atlas_dir / FUNCTIONAL_PRODUCT_FILENAME).write_bytes(b"stub")
 
@@ -216,14 +216,14 @@ class TestPrepareProducts:
 
         monkeypatch.setattr(fp_mod, "build_functional_product", fail_if_called)
 
-        rc = run_prepare_fingerprint_cli(
+        rc = run_prepare_profiling_cli(
             _args(ntatlas_dir=atlas_dir, func_connectome_path=tmp_path / "connectome")
         )
         assert rc == 0
 
     def test_report_built_after_products(self, atlas_dir, tmp_path, monkeypatch):
-        """prepare ntf ends by writing the atlas report (report.html)."""
-        import lacuna.prepare.fingerprint as fp_mod
+        """prepare ntp ends by writing the atlas report (report.html)."""
+        import lacuna.prepare.profiling as fp_mod
         import lacuna.viz.ntatlas as viz_mod
 
         monkeypatch.setattr(fp_mod, "build_functional_product", lambda refset, **kw: None)
@@ -236,7 +236,7 @@ class TestPrepareProducts:
             return report
 
         monkeypatch.setattr(viz_mod, "build_ntatlas_report", fake_report)
-        rc = run_prepare_fingerprint_cli(
+        rc = run_prepare_profiling_cli(
             _args(ntatlas_dir=atlas_dir, func_connectome_path=tmp_path / "conn")
         )
         assert rc == 0
@@ -245,7 +245,7 @@ class TestPrepareProducts:
     def test_everything_present_computes_nothing(self, atlas_dir, tmp_path, monkeypatch, capsys):
         """Both products + report already on disk: the invocation is a
         cheap no-op that says so, per product and for the report."""
-        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.prepare.profiling as fp_mod
         import lacuna.viz.ntatlas as viz_mod
 
         (atlas_dir / FUNCTIONAL_PRODUCT_FILENAME).write_bytes(b"stub")
@@ -263,7 +263,7 @@ class TestPrepareProducts:
         monkeypatch.setattr(fp_mod, "write_diversity_map", fail_if_called)
         monkeypatch.setattr(viz_mod, "build_ntatlas_report", fail_if_called)
 
-        rc = run_prepare_fingerprint_cli(
+        rc = run_prepare_profiling_cli(
             _args(
                 ntatlas_dir=atlas_dir,
                 func_connectome_path=tmp_path / "conn",
@@ -277,7 +277,7 @@ class TestPrepareProducts:
     def test_report_built_when_missing_even_if_products_skipped(
         self, atlas_dir, tmp_path, monkeypatch
     ):
-        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.prepare.profiling as fp_mod
         import lacuna.viz.ntatlas as viz_mod
 
         (atlas_dir / FUNCTIONAL_PRODUCT_FILENAME).write_bytes(b"stub")
@@ -289,14 +289,14 @@ class TestPrepareProducts:
         calls = []
         monkeypatch.setattr(viz_mod, "build_ntatlas_report", lambda p, **kw: calls.append(Path(p)))
 
-        rc = run_prepare_fingerprint_cli(
+        rc = run_prepare_profiling_cli(
             _args(ntatlas_dir=atlas_dir, func_connectome_path=tmp_path / "conn")
         )
         assert rc == 0
         assert calls == [atlas_dir]
 
     def test_overwrite_rebuilds_existing_product(self, atlas_dir, tmp_path, monkeypatch):
-        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.prepare.profiling as fp_mod
 
         (atlas_dir / STRUCTURAL_PRODUCT_FILENAME).write_bytes(b"stub")
         calls = {"n": 0}
@@ -305,7 +305,7 @@ class TestPrepareProducts:
             calls["n"] += 1
 
         monkeypatch.setattr(fp_mod, "build_structural_product", counting_build)
-        rc = run_prepare_fingerprint_cli(
+        rc = run_prepare_profiling_cli(
             _args(
                 ntatlas_dir=atlas_dir,
                 struct_connectome_path=tmp_path / "trk.tck",
@@ -324,7 +324,7 @@ class TestPrepareProducts:
 
 class TestFetchNtatlas:
     def _monkeypatch_nt_download(self, monkeypatch, cache_dir):
-        import lacuna.prepare.fingerprint as fp_mod
+        import lacuna.prepare.profiling as fp_mod
 
         def fake_ensure(cache_dir_arg, **_kw):
             cache_dir_arg = Path(cache_dir_arg)

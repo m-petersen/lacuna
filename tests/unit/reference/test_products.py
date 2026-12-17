@@ -655,7 +655,7 @@ class TestFunctionalProduct:
         assert prod.metadata["method"] == "stage1_univariate_spatial_correlation"
 
     def test_correlated_targets_are_reported(self, fake_connectome, tmp_path, caplog):
-        """Interpretive only: correlated maps yield correlated fingerprints."""
+        """Interpretive only: correlated maps yield correlated profiles."""
         rng = np.random.default_rng(14)
         a = rng.standard_normal(len(VOXEL_COORDS))
         refset = _make_refset(
@@ -1202,7 +1202,7 @@ class TestStoredDensityCombineRule:
             prod.combined_values("mean")
 
     def test_mean_rule_still_works_for_affine_sets(self):
-        """The ntf case: densities come from inverting a recorded transform."""
+        """The ntp case: densities come from inverting a recorded transform."""
         prod = StructuralProduct(
             set_name="s",
             targets=["A"],

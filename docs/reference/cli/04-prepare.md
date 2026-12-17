@@ -7,7 +7,7 @@ given analysis consumes. Targets are named after the analysis they prepare for
 | Target | Produces | Consumed by |
 |--------|----------|-------------|
 | `afnm` | A parcel-level N×N connectivity matrix | `--matrix-path` in [`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping) |
-| `ntf` | A normalized neurotransmitter atlas and its per-lens products | `--ntatlas-dir` in [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) |
+| `ntp` | A normalized neurotransmitter atlas and its per-lens products | `--ntatlas-dir` in [`lacuna run ntp`](05-run.md#lacuna-run-ntp-neurotransmitter-profiling) |
 
 ## Synopsis
 
@@ -16,7 +16,7 @@ lacuna prepare afnm --connectome-path <PATH> \
                     (--parcel-atlases <ATLAS> [...] | --custom-parcellation ...) \
                     --output <DIR> [options]
 
-lacuna prepare ntf --ntatlas-dir <DIR> [options]
+lacuna prepare ntp --ntatlas-dir <DIR> [options]
 ```
 
 ## `lacuna prepare afnm`
@@ -66,21 +66,21 @@ The TSV uses parcel labels as both row index and column headers; the JSON sideca
 records the source connectome, atlas, and shape. `lacuna run afnm` consumes the
 `fcgroupz` matrix via `--matrix-path`.
 
-## `lacuna prepare ntf`
+## `lacuna prepare ntp`
 
-The **compute** step of the ntf pipeline: precomputes the per-lens products
-[`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) consumes,
+The **compute** step of the ntp pipeline: precomputes the per-lens products
+[`lacuna run ntp`](05-run.md#lacuna-run-ntp-neurotransmitter-profiling) consumes,
 into a prepared neurotransmitter atlas (from [`lacuna fetch ntatlas`](03-fetch.md), the
 **network** step): a functional stage-1 reference-timeseries product
 (`--func-connectome-path`) and a structural per-streamline endpoint-value product
 (`--struct-connectome-path`). The `--ntatlas-dir` directory **is** the atlas (flat
-layout); `lacuna run ntf` consumes the same directory via the same flag.
+layout); `lacuna run ntp` consumes the same directory via the same flag.
 
 This command only works with neurotransmitter atlas data: it has no atlas-building
 mode, and an atlas whose recorded domain is not `neurotransmitter` is refused (by
-`run ntf` too). The reference-map machinery underneath is domain-agnostic — e.g.
+`run ntp` too). The reference-map machinery underneath is domain-agnostic — e.g.
 transcriptomic ROI tables are supported at the library level — and other domains
-will surface as their own analysis targets, not through `ntf`.
+will surface as their own analysis targets, not through `ntp`.
 
 ### Required arguments
 
@@ -109,7 +109,7 @@ At least one is required — with neither, there is nothing to prepare.
 ```bash
 lacuna fetch ntatlas --output-dir /data/ntatlas/
 
-lacuna prepare ntf --ntatlas-dir /data/ntatlas/ \
+lacuna prepare ntp --ntatlas-dir /data/ntatlas/ \
     --func-connectome-path ~/.cache/lacuna/gsp1000/ \
     --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck
 ```
@@ -134,11 +134,11 @@ map side by side, grouped by NT system (targets alphabetical within each system)
 panels whose product is not built yet show a placeholder with the command that would
 build them. Open it with `lacuna view <ntatlas-dir>` or straight from disk.
 
-`lacuna prepare ntf` is **idempotent**: each product, and the report, is skipped with
+`lacuna prepare ntp` is **idempotent**: each product, and the report, is skipped with
 a note when it already exists (pass `--overwrite` to rebuild) — re-running a fully
 prepared atlas computes nothing.
 
-The **network maps** are prepare-only, interpretive volumes — `lacuna run ntf` never
+The **network maps** are prepare-only, interpretive volumes — `lacuna run ntp` never
 reads them. The functional one is each voxel's temporal correlation with the target's
 stage-1 reference timeseries, averaged across connectome subjects, on the connectome
 grid. The structural one is a weighted track-density map (`tckmap -tck_weights_in`)
@@ -158,11 +158,11 @@ time (multiplying two z-scores, for instance, would rank a streamline between tw
 receptor-poor regions like one between two rich regions). It is therefore about twice the
 size of a product storing one combined number per streamline.
 
-`lacuna run ntf` consumes the atlas directory via `--ntatlas-dir` (one atlas per
-directory, see [`lacuna run ntf`](05-run.md)).
+`lacuna run ntp` consumes the atlas directory via `--ntatlas-dir` (one atlas per
+directory, see [`lacuna run ntp`](05-run.md)).
 
 ## See also
 
 - [`lacuna run afnm`](05-run.md#lacuna-run-afnm-accelerated-functional-network-mapping) — consumes the matrix via `--matrix-path`
-- [`lacuna run ntf`](05-run.md#lacuna-run-ntf-neurotransmitter-fingerprinting) — consumes the atlas via `--ntatlas-dir`
-- [Validating the fingerprint analysis](../../explanation/04-fingerprint-validation.md) — the experiments behind the `ntf` defaults
+- [`lacuna run ntp`](05-run.md#lacuna-run-ntp-neurotransmitter-profiling) — consumes the atlas via `--ntatlas-dir`
+- [Validating the profile analysis](../../explanation/04-profiling-validation.md) — the experiments behind the `ntp` defaults

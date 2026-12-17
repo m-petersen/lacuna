@@ -32,7 +32,7 @@ def handle_statistics_command(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     from lacuna.cli.main import _setup_logging
-    from lacuna.reference.pipelines import is_fingerprint
+    from lacuna.reference.pipelines import is_profiling
     from lacuna.stats.design import load_contrasts, load_design
     from lacuna.stats.discovery import discover_features, format_overview
     from lacuna.stats.runner import run_scaffold
@@ -59,22 +59,22 @@ def _run(args: argparse.Namespace) -> int:
         print("Error: --design and --contrasts are required.", file=sys.stderr)
         return 1
 
-    # --atlas names the element space of a parcel feature. A fingerprint
-    # pipeline (ntf, tf, ...) has none (one run covers one reference-map
+    # --atlas names the element space of a parcel feature. A profile
+    # pipeline (ntp, tf, ...) has none (one run covers one reference-map
     # set), so pairing it with --atlas is an error rather than a silently
     # ignored argument.
-    is_fingerprint_analysis = is_fingerprint(args.analysis)
-    if args.atlas is not None and is_fingerprint_analysis:
+    is_profiling_analysis = is_profiling(args.analysis)
+    if args.atlas is not None and is_profiling_analysis:
         print(
             f"Error: --atlas does not apply to {args.analysis} features; a "
-            "fingerprint's elements are the reference-map targets of the "
+            "profile's elements are the reference-map targets of the "
             "set it was run against.",
             file=sys.stderr,
         )
         return 1
-    if args.score is not None and not is_fingerprint_analysis:
+    if args.score is not None and not is_profiling_analysis:
         print(
-            f"Error: --score applies to fingerprint (ntf, tf, ...) features "
+            f"Error: --score applies to profile (ntp, tf, ...) features "
             f"only, not '{args.analysis}'.",
             file=sys.stderr,
         )

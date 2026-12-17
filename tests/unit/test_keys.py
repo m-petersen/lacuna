@@ -228,16 +228,16 @@ class TestBidsFilenameStr:
         )
 
     def test_entity_ordering_lens(self):
-        """lens sits between atlas and desc (ntf's Fingerprint export); the
+        """lens sits between atlas and desc (ntp's Profiling export); the
         reference-map set is not a filename entity."""
         bf = BidsFilename(
-            method="ntf",
+            method="ntp",
             lens="functional",
             desc="temporal",
-            suffix="fingerprint",
+            suffix="profile",
         )
         result = str(bf)
-        assert result == "method-ntf_lens-functional_desc-temporal_fingerprint"
+        assert result == "method-ntp_lens-functional_desc-temporal_profile"
 
     def test_omit_none_fields(self):
         """None fields are omitted from output."""

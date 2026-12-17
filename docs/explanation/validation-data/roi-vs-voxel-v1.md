@@ -1,12 +1,12 @@
-# ROI-vs-voxel ingestion agreement for lacuna fingerprints
+# ROI-vs-voxel ingestion agreement for lacuna profiles
 
 **Question.** `lacuna` ingests reference maps two ways: as voxel-native NIfTIs, and as
 ROI tables painted onto a parcellation (every parcel filled with one constant value).
 Painting throws away all within-parcel structure. How much does that change the
-resulting fingerprints, and how does the damage depend on parcellation granularity?
+resulting profiles, and how does the damage depend on parcellation granularity?
 
-Experiment run 2026-08-15 on branch `013-fingerprint`, against the fingerprint pipeline as
-of commit `d9a525d` ("VIF-based collinearity diagnostics in prepare and fingerprint
+Experiment run 2026-08-15 on branch `013-profile`, against the profile pipeline as
+of commit `d9a525d` ("VIF-based collinearity diagnostics in prepare and profile
 metadata"). **Nothing in the repo was modified or committed by this experiment**; all
 artefacts live in `/tmp/roi_vs_voxel/`. (A later, unrelated commit `154996a` touching
 `lacuna.io.fetch` landed on the branch while this ran; it does not affect any code path
@@ -17,7 +17,7 @@ exercised here.)
 ## 1. Setup
 
 Both arms carry **the same biology** (the same 22 PET maps) through **the same
-pipeline** (`lacuna.reference` + `lacuna.analysis.fingerprint`) over **the same lesions**
+pipeline** (`lacuna.reference` + `lacuna.analysis.profiling`) over **the same lesions**
 and **the same connectome/tractogram**. The only thing that differs is whether the maps
 enter voxel-native or via a painted ROI table.
 
@@ -73,20 +73,20 @@ Three lesions was far too few for a stable estimate, hence the synthetic augment
 
 ### One deliberate deviation from a literal `lacuna run fp` invocation
 
-The focal and structural lenses were run through the real `Fingerprint` class, one lesion
+The focal and structural lenses were run through the real `Profiling` class, one lesion
 at a time. The functional lens is the pipeline's own computation with the loop nesting
 inverted (`for subject: for lesion:` instead of `for lesion: for subject:`), so the 9.6 GB
 connectome is read once for the whole cohort instead of 23 times. Every numerical step is
 the pipeline's own code - `extract_lesion_timeseries_batch`,
-`Fingerprint._lesion_voxel_indices`, `score_functional_temporal`,
-`Fingerprint._group_stats` - and subjects are independent, so the result is identical.
+`Profiling._lesion_voxel_indices`, `score_functional_temporal`,
+`Profiling._group_stats` - and subjects are independent, so the result is identical.
 
 ---
 
 ## 2. Results
-### 2.1 Agreement of the 22-target fingerprint (ROI arm vs voxel arm)
+### 2.1 Agreement of the 22-target profile (ROI arm vs voxel arm)
 
-Per lesion, the ROI arm's 22-value fingerprint is correlated against the voxel arm's.
+Per lesion, the ROI arm's 22-value profile is correlated against the voxel arm's.
 Median [IQR] across lesions. `top-1 match` = the two arms name the same strongest target.
 `top-3 overlap` = size of the intersection of the two top-3 sets (max 3).
 
@@ -106,7 +106,7 @@ Median [IQR] across lesions. `top-1 match` = the two arms name the same stronges
 | functional | `ntroi454ST` *(+subcortex)* | 454 | 23 | **0.828** [0.746-0.864] | **0.868** [0.812-0.905] | **48%** | **1.96** |
 
 `focal` has n = 22 rather than 23 because `sub-02` (cerebellar) has **zero** overlap with
-every parcellation, so its focal ROI fingerprint is all-NaN - see 2.5.
+every parcellation, so its focal ROI profile is all-NaN - see 2.5.
 
 ### 2.2 The granularity curve
 
@@ -139,7 +139,7 @@ Two numbers per target. The **raw** bias `mean(ROI - voxel)` is dominated by a g
 offset that affects all targets alike (the two arms z-score over different supports). The
 **shape** bias re-standardises each 22-vector per lesion before differencing, so what
 remains is the target-*specific* distortion - the part that actually reorders a
-fingerprint. Shape bias at `ntroi1000`, sorted by the target's mean voxel-arm z within the
+profile. Shape bias at `ntroi1000`, sorted by the target's mean voxel-arm z within the
 cortical ribbon (`mu`):
 
 | target | mu (ribbon) | eta2 @1000 | shape bias focal | structural | functional |
@@ -211,10 +211,10 @@ Which targets the ROI arm wrongly promotes to rank 1 (at `ntroi1000`, when it di
 The pattern matches the bias table: the promoted target is almost always one the ROI arm
 over-states (5HT4, D23, A4B2, GABAa), at the expense of a cortex-weighted one.
 
-### 2.4 Does the ROI fingerprint still identify the lesion?
+### 2.4 Does the ROI profile still identify the lesion?
 
 A weaker but more practically relevant question than "is it the same vector": is a lesion's
-ROI fingerprint still *closest to its own* voxel fingerprint, out of the whole cohort?
+ROI profile still *closest to its own* voxel profile, out of the whole cohort?
 
 | lens | arm | parcels | hit@1 | mean rank / n | median off-diagonal r (voxel arm) |
 |---|---|---|---|---|---|
@@ -231,9 +231,9 @@ ROI fingerprint still *closest to its own* voxel fingerprint, out of the whole c
 | functional | `ntroi1000` | 1000 | 78% | 2.17 / 23 | 0.138 |
 | functional | `ntroi454ST` | 454 | **91%** | 1.09 / 23 | 0.138 |
 
-Chance is 1/n ~ 4%. So a painted fingerprint is still strongly lesion-specific even at 100
+Chance is 1/n ~ 4%. So a painted profile is still strongly lesion-specific even at 100
 parcels - it is *biased*, not *uninformative*. Note the structural lens' high off-diagonal
-floor (0.409): structural fingerprints are intrinsically similar across lesions (they
+floor (0.409): structural profiles are intrinsically similar across lesions (they
 average over thousands of streamline endpoints spread all over the brain), which is why
 both its agreement and its identification are the weakest of the three.
 
@@ -244,14 +244,14 @@ the parcellations is **0 voxels** (Schaefer *and* Schaefer+Tian), and only 51 of
 voxels fall inside the NT maps' own support. Consequences:
 
 - **focal**: every ROI arm returns NaN for all 22 targets (`score_focal` excludes zeros,
-  and painted background is exactly zero). The voxel arm returns a fingerprint from those
+  and painted background is exactly zero). The voxel arm returns a profile from those
   51 voxels. The pipeline does not raise - it silently returns NaNs.
 - **structural** and **functional**: both return numbers, because they read out
   *connectivity* (streamline endpoints / stage-1 timeseries), which land in cortex even
   when the lesion does not.
 
 This is the sharpest practical failure mode of the ROI path: 1 of 3 real lesions in the
-bundled tutorial dataset gets no focal ROI fingerprint at all. The 20 synthetic lesions
+bundled tutorial dataset gets no focal ROI profile at all. The 20 synthetic lesions
 were deliberately seeded in the cortical ribbon, so they do not exhibit it - a
 lesion cohort drawn at random from real stroke or white-matter-disease distributions would
 hit it far more often.
@@ -290,18 +290,18 @@ product's metadata (`/tmp/roi_vs_voxel/collinearity.json`):
 
 ### (1) How lossy is ROI ingestion, per lens?
 
-Moderately-to-badly lossy, and the loss is a **systematic rotation of the fingerprint**,
-not random noise. Against the voxel-native fingerprint of the same lesion, a painted
+Moderately-to-badly lossy, and the loss is a **systematic rotation of the profile**,
+not random noise. Against the voxel-native profile of the same lesion, a painted
 cortex-only design at the best granularity tested (1000 parcels) gives:
 
 | lens | median Spearman | top-1 target agreement | plain reading |
 |---|---|---|---|
 | **focal** | 0.77 | 36% | The *ranking* is broadly preserved but the single strongest target is wrong ~2 times in 3. |
 | **functional** | 0.74 | 43% | Same picture; slightly better top-1 because stage-1 regression averages over the whole footprint. |
-| **structural** | 0.57 | 35% | The worst. Structural fingerprints are already near-degenerate across lesions (median between-lesion r = 0.41), and painting pushes them further together. |
+| **structural** | 0.57 | 35% | The worst. Structural profiles are already near-degenerate across lesions (median between-lesion r = 0.41), and painting pushes them further together. |
 
-Put bluntly: a shared ~40% of the fingerprint's rank information is destroyed. Fingerprints
-remain lesion-*specific* (a painted fingerprint still identifies its own lesion 77-91% of
+Put bluntly: a shared ~40% of the profile's rank information is destroyed. Profiles
+remain lesion-*specific* (a painted profile still identifies its own lesion 77-91% of
 the time, vs 4% chance), but they are not target-*accurate*. Any conclusion of the form
 "this lesion most strongly implicates system X" is unreliable from ROI-sourced maps.
 
@@ -368,9 +368,9 @@ and the least usable signal. Correlation between |bias| and `eta2` is -0.52 (str
 -0.41 (functional).
 
 **And a hard failure, not just a bias:** a lesion outside the parcellation's footprint has
-**no** focal ROI fingerprint at all. 1 of the 3 real tutorial lesions (`sub-02`,
+**no** focal ROI profile at all. 1 of the 3 real tutorial lesions (`sub-02`,
 cerebellar) returns 22 NaNs from every ROI arm - including the cortex+subcortex one -
-while the voxel arm still returns a fingerprint. The pipeline does not warn about this.
+while the voxel arm still returns a profile. The pipeline does not warn about this.
 
 ### Practical guidance to put in front of users
 
@@ -379,11 +379,11 @@ while the voxel arm still returns a fingerprint. The pipeline does not warn abou
 2. If you must use an ROI table, use >= 400 parcels (below that the functional lens'
    partial betas are collinearity-wrecked) and use a parcellation whose footprint covers
    your maps' support - cortex+subcortex beats finer cortex-only, decisively.
-3. Read ROI-sourced fingerprints as a *profile shape* (Spearman ~0.7-0.8 with truth), not
+3. Read ROI-sourced profiles as a *profile shape* (Spearman ~0.7-0.8 with truth), not
    as a ranking of individual targets (top-1 correct only 35-65% of the time).
 4. Expect subcortically-weighted targets (5HT4, 5HTT, DAT, D23, NET, VAChT, CB1) to be
    inflated and cortex-weighted ones (mGluR5, GABAa5, M1, KOR, NMDA) to be suppressed.
-5. Check that your lesions actually intersect the parcellation. A focal fingerprint of all
+5. Check that your lesions actually intersect the parcellation. A focal profile of all
    NaNs means the lesion missed the footprint entirely.
 
 ---
@@ -395,7 +395,7 @@ while the voxel arm still returns a fingerprint. The pipeline does not warn abou
 | `build_summary.json` | parcellation/coverage stats, target list |
 | `lesions.json` | the 23-lesion cohort (volumes, overlaps, sphere parameters) |
 | `collinearity.json` | full per-target VIF for all five arms |
-| `focal_raw.json`, `structural_raw.json`, `functional_raw.json` | raw 22-value fingerprints, per lesion per arm |
+| `focal_raw.json`, `structural_raw.json`, `functional_raw.json` | raw 22-value profiles, per lesion per arm |
 | `functional_stats.json` | per-target t / z / n across the 100 connectome subjects |
 | `per_lesion_agreement.tsv` | one row per (lens, arm, lesion): Spearman, Pearson, top-1, top-3 |
 | `agreement_summary.tsv` | the granularity curve in machine-readable form |

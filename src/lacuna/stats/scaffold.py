@@ -223,7 +223,7 @@ def build_scaffold(
         "analysis": feature.analysis,
         "feature": feature.token,  # the measure
         "desc": feature.desc,
-        "atlas": feature.atlas,  # element space: the atlas; None for voxel and ntf
+        "atlas": feature.atlas,  # element space: the atlas; None for voxel and ntp
         "kind": feature.kind,
         "tool": tool,
         "subjects": [s for s, _ in inputs],
@@ -322,7 +322,7 @@ def _write_vector_data(inputs: Inputs, output_dir: Path) -> list[str]:
 
     Writes ``data/<subject>.txt`` (one value per row — the vectorstats
     input format) and ``elements.tsv`` mapping vector index to element
-    name (a parcel for fd/afnm/snm, a reference-map target for ntf). All
+    name (a parcel for fd/afnm/snm, a reference-map target for ntp). All
     subjects must share identical element names and order. Returns the
     relative data file paths in input order.
     """

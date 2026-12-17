@@ -134,7 +134,7 @@ class TestViewBrowserBehavior:
     def test_derivatives_reports_take_precedence_over_atlas_report(
         self, tmp_path, monkeypatch, capsys
     ):
-        """A derivatives tree (run ntf / statistics ntf -> lacuna report ->
+        """A derivatives tree (run ntp / statistics ntp -> lacuna report ->
         reports/index.html) wins over an atlas-style report.html in the same
         directory: the subject/statistics index is the richer entry point."""
         from lacuna.cli import view as view_module

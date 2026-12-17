@@ -1,19 +1,19 @@
 # Parcel-space regression, re-referencing, and the normalisation domain
 
 **Follow-up to** `/tmp/roi_vs_voxel/RESULTS.md`. That experiment found that painting an ROI
-table onto a parcellation cost ~0.2-0.4 Spearman of fingerprint agreement against the
+table onto a parcellation cost ~0.2-0.4 Spearman of profile agreement against the
 voxel-native arm, and that the dominant error was a per-target bias correlating **r = -0.97**
 with the target's mean cortical z -- i.e. *re-referencing* (re-z-scoring over the
 parcellation footprint), not blurring.
 
 This run asks three things:
 
-1. Does doing the stage-1 regression in **parcel space** recover the voxel-native fingerprint?
+1. Does doing the stage-1 regression in **parcel space** recover the voxel-native profile?
 2. How much of the v1 loss was **re-referencing** versus genuine **resolution** loss?
 3. Does the **normalisation domain** -- which voxels a map is standardised over -- matter
    on its own, independent of any ROI/painting question?
 
-Run 2026-08-15 on branch `013-fingerprint` at commit `154996a`. **Nothing in the repo was
+Run 2026-08-15 on branch `013-profile` at commit `154996a`. **Nothing in the repo was
 modified or committed.** All artefacts live in `/tmp/roi_vs_voxel_v2/`; the v1 cache
 (`ntvox` set, the 23-lesion cohort, the 100-subject connectome subsample, the v1 painted
 sets and their functional/structural products) was reused bit-for-bit.
@@ -159,7 +159,7 @@ For the focal and structural lenses, that was **entirely a re-referencing artefa
 Checked directly: `schaefer2018tian2020parcels454networks17` *is* Schaefer-400 plus 54
 subcortical parcels -- all 400 region names are shared and **385/400 have a bit-identical
 voxel footprint** at 2 mm. Once re-referencing is removed, arm 3 at p454ST and p400 give
-literally the same focal fingerprint for every cortical lesion (0.916 both), and p1000 --
+literally the same focal profile for every cortical lesion (0.916 both), and p1000 --
 genuinely finer -- wins (0.948). What 454ST bought in v1 was a *better normalisation
 footprint*, not better coverage.
 
@@ -193,9 +193,9 @@ systematically suppressed -- was re-referencing and disappears with it (e.g. foc
 
 At the **stage-1** level, materially: the two parcel-space designs give different
 timeseries (Pearson r **0.950-0.972**, max abs diff up to 4.70 in raw beta units, i.e.
-20-33% of full scale). At the **fingerprint** level, essentially not:
+20-33% of full scale). At the **profile** level, essentially not:
 
-| parcellation | max abs diff in `beta_mean` (arm4 - arm5) | fingerprint scale | delta median Spearman vs truth | delta top-1 |
+| parcellation | max abs diff in `beta_mean` (arm4 - arm5) | profile scale | delta median Spearman vs truth | delta top-1 |
 |---|---|---|---|---|
 | p400 | 0.341 | ~1.36 | +0.016 | 0 pp |
 | p1000 | 0.354 | ~1.12 | -0.048 | 0 pp |
@@ -208,7 +208,7 @@ voxel-space estimator (§2.5), so it needs no separate justification.
 
 ### 2.5 Equivalence checks
 
-| parcellation | comparison | max abs diff | max rel diff | Pearson r | max abs diff (fingerprint) |
+| parcellation | comparison | max abs diff | max rel diff | Pearson r | max abs diff (profile) |
 |---|---|---|---|---|---|
 | p400 | **arm5 (parcel WLS) vs arm3 (voxel OLS)** | 2.67e-14 | **1.44e-15** | 1.000000 | 2.00e-15 |
 | p1000 | **arm5 (parcel WLS) vs arm3 (voxel OLS)** | 2.89e-14 | **1.91e-15** | 1.000000 | 1.89e-15 |
@@ -242,7 +242,7 @@ is standardised over: its own nonzero support (current lacuna) vs the intersecti
 
 **This is the largest single finding of the run.** Changing nothing but an internal
 normalisation choice -- one the user never sees, never sets, and which is determined by
-each PET tracer's field of view -- moves the focal fingerprint to Spearman 0.855 and
+each PET tracer's field of view -- moves the focal profile to Spearman 0.855 and
 changes the single strongest target **39% of the time**. For comparison, painting onto a
 1000-parcel atlas with normalisation held fixed (arm 3) costs *less*: 0.948 and 23%.
 
@@ -309,17 +309,17 @@ failure that no normalisation fix addresses.
 
 ## 3. Verdict
 
-### (a) Does parcel-space regression recover the voxel fingerprint better than painting?
+### (a) Does parcel-space regression recover the voxel profile better than painting?
 
 **No -- and it cannot, because it is the same computation.** Parcel-space WLS with
 voxel-count weights is *numerically identical* to voxel-space OLS on the painted maps
-(relative difference 1.4e-15 to 2.7e-15; fingerprint betas agree to 2.7e-15). This is an
+(relative difference 1.4e-15 to 2.7e-15; profile betas agree to 2.7e-15). This is an
 algebraic identity, not an empirical approximation. Parcel-space regression cannot recover
 anything painting destroyed, because "the regression sees voxels" was never where the
 information was lost -- it was lost when the parcel means were taken.
 
 The unweighted variant (arm 4) is a genuinely different estimator and does change the
-stage-1 timeseries (r ≈ 0.95-0.97), but its fingerprint lands in the same place: median
+stage-1 timeseries (r ≈ 0.95-0.97), but its profile lands in the same place: median
 Spearman vs truth moves by -0.048 to +0.014, top-1 is identical in all six comparisons,
 identification is 3-4 pp worse.
 
@@ -379,15 +379,15 @@ one**. Concretely:
   latter; the parameter name should stop implying a boolean choice between "normalised" and
   "not".
 - Hard-fail, or at minimum warn loudly, when sets with different normalisation domains are
-  compared in one `Fingerprint` run. Two sets normalised over different footprints are not
+  compared in one `Profiling` run. Two sets normalised over different footprints are not
   on a common scale, and the focal/structural lenses will silently mis-rank them.
 
 **2. Fix the normalisation domain of the voxel path too -- this matters more than the ROI
 question.** §2.6 is the headline: own-support vs common-mask z-scoring changes the focal
-fingerprint by more than 1000-parcel painting does (Spearman 0.855 vs 0.948; top-1 wrong
+profile by more than 1000-parcel painting does (Spearman 0.855 vs 0.948; top-1 wrong
 39% of the time vs 23%), with the same `corr(bias, mu) = -0.85` signature. Today that
 choice is invisible, unsettable, and determined by each PET tracer's field of view --
-adding one map with a small support silently re-references every *other* map's fingerprint
+adding one map with a small support silently re-references every *other* map's profile
 relative to it. Standardising over the set's **common support** (the intersection of
 nonzero supports, which is already what `_stage1_mask` computes and what stage-1 regresses
 over) makes the normalisation domain match the analysis domain and makes it a property of
@@ -423,7 +423,7 @@ a coverage bug, orthogonal to everything above, and still worth fixing.
 | `build_sets_v2.py` | arm-3 (PAINT-NORZ) sets + parcel design tables + voxel counts |
 | `build_sets_v2b.py` | arm-3b (PAINT-COMMONZ) and `voxcz` sets; verifies the raw maps are [0,1] and that `ntvox` is their own-support z-score |
 | `run_functional_v2.py` | one connectome pass: arm 3/4/5 stage-1 timeseries + lesion seeds |
-| `score_functional_v2.py` | scores every functional arm; stage-1 and fingerprint equivalence checks |
+| `score_functional_v2.py` | scores every functional arm; stage-1 and profile equivalence checks |
 | `run_focal_struct_v2.py`, `run_v2b.py` | focal + structural lenses; functional for the cz arms by exact affine transform |
 | `analyze_v2.py`, `addendum_v2.py`, `bench_v2.py` | metrics, matched comparison, parcel-identity check, timing |
 | `tables_v2.md`, `tables_v2_addendum.md` | all generated tables (source for §2) |

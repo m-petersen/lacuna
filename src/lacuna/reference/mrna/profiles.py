@@ -32,7 +32,7 @@ from lacuna.reference.errors import ReferenceSetError
 logger = logging.getLogger(__name__)
 
 
-#: Painting costs two volumes per set, and a fingerprint is something a
+#: Painting costs two volumes per set, and a profile is something a
 #: human reads off a radar -- past a few hundred axes it is a gene-set
 #: enrichment analysis, which wants different tooling. 300 admits every
 #: curated collection worth plotting (CorticalLayers 6, CellTypes 24,
@@ -110,8 +110,8 @@ def build_profiles(
         (``gene_weights == {}``) is kept as an all-NaN row -- an
         intentional placeholder axis, the shape a bundled collection uses
         to keep its axis set aligned with another pipeline's (``nt-genes``
-        carries six such targets so a transcriptomic fingerprint keeps all
-        22 of ntf's axes). A set that instead LISTS genes but retains none
+        carries six such targets so a transcriptomic profile keeps all
+        22 of ntp's axes). A set that instead LISTS genes but retains none
         of them in ``table`` is dropped (with a WARNING) -- that is an
         accident, not a design choice. ``parse_collection`` already drops
         declared-empty sets for NiSpace and user-supplied files, so a
@@ -138,7 +138,7 @@ def build_profiles(
             # axis. Bundled collections use this to keep an axis set aligned
             # with another pipeline's -- nt-genes carries six such targets,
             # whose genes are absent from the AHBA table, so that a
-            # transcriptomic fingerprint still has all 22 of ntf's axes and
+            # transcriptomic profile still has all 22 of ntp's axes and
             # the two can be overlaid. It scores NaN everywhere, which a
             # radar renders as a visible gap.
             pattern_rows[set_name] = np.full(len(parcels), np.nan)

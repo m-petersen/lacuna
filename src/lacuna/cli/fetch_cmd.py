@@ -76,11 +76,11 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
     """Download the bundled NT PET collection and build the maps-only atlas.
 
     After this, the focal lens works immediately
-    (``lacuna run ntf ... --ntatlas-dir <output-dir>``); the expensive
+    (``lacuna run ntp ... --ntatlas-dir <output-dir>``); the expensive
     connectome/tractogram products are added later with
-    ``lacuna prepare ntf --ntatlas-dir <output-dir> --func-connectome-path/--struct-connectome-path``.
+    ``lacuna prepare ntp --ntatlas-dir <output-dir> --func-connectome-path/--struct-connectome-path``.
     """
-    from lacuna.prepare.fingerprint import build_bundled_ntatlas
+    from lacuna.prepare.profiling import build_bundled_ntatlas
     from lacuna.reference.errors import ReferenceSetError
 
     output_dir = getattr(args, "output_dir", None)
@@ -118,7 +118,7 @@ def _handle_mrna(args: argparse.Namespace) -> int:
     ``build_mrna_set`` both paints the set and persists it into
     ``output_dir`` (one NIfTI per target plus ``provenance.json``, via
     :func:`~lacuna.reference.store.save_set`), so after this ``output_dir``
-    is a ready-to-use ``lacuna run ntf --ntatlas-dir`` input.
+    is a ready-to-use ``lacuna run ntp --ntatlas-dir`` input.
     """
     from pathlib import Path as _Path
 
@@ -203,7 +203,7 @@ def _handle_list() -> int:
     # remote connectome downloads, which the atlas is not).
     print("  ntatlas")
     print(
-        "    Bundled neurotransmitter PET atlas (22 maps, normalized, ready for 'lacuna run ntf')"
+        "    Bundled neurotransmitter PET atlas (22 maps, normalized, ready for 'lacuna run ntp')"
     )
     print("    Type: reference maps")
     print("    Size: <0.1 GB")

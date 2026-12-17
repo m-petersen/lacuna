@@ -1,12 +1,12 @@
-"""Phase-1 regression guard: ntf fingerprints must not move.
+"""Phase-1 regression guard: ntp profiles must not move.
 
 The reference-core extraction is a refactor. This test pins the numeric
-output of a full ntf run so any behavioural drift fails loudly rather than
+output of a full ntp run so any behavioural drift fails loudly rather than
 being discovered later against real data.
 
 Regenerate the expected values ONLY when a change is intended and reviewed:
 
-    LACUNA_WRITE_GOLDEN=1 pytest tests/integration/test_ntf_golden.py -q
+    LACUNA_WRITE_GOLDEN=1 pytest tests/integration/test_ntp_golden.py -q
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from .test_fingerprint_e2e import ntf_pipeline  # noqa: F401  (fixture used by name)
+from .test_profiling_e2e import ntp_pipeline  # noqa: F401  (fixture used by name)
 
-GOLDEN_PATH = Path(__file__).parent / "ntf_golden_values.json"
+GOLDEN_PATH = Path(__file__).parent / "ntp_golden_values.json"
 
 
 def _write_requested() -> bool:
@@ -43,10 +43,10 @@ def _collect(pipeline) -> dict[str, dict[str, dict[str, float]]]:
     """
     output_dir = pipeline["output_dir"]
     collected: dict[str, dict[str, dict[str, float]]] = {}
-    for path in sorted(output_dir.rglob("*_fingerprint.tsv")):
-        assert "method-ntf_" in path.name, f"unexpected fingerprint filename: {path.name}"
+    for path in sorted(output_dir.rglob("*_profile.tsv")):
+        assert "method-ntp_" in path.name, f"unexpected profile filename: {path.name}"
         frame = pd.read_csv(path, sep="\t")
-        key = path.name.split("_label-")[0] + "|" + path.name.split("method-ntf_")[1]
+        key = path.name.split("_label-")[0] + "|" + path.name.split("method-ntp_")[1]
         numeric = [
             column
             for column in frame.columns
@@ -59,16 +59,16 @@ def _collect(pipeline) -> dict[str, dict[str, dict[str, float]]]:
     return collected
 
 
-def test_ntf_fingerprints_match_golden(ntf_pipeline):  # noqa: F811 (redefines the imported fixture)
-    actual = _collect(ntf_pipeline)
-    assert actual, "the pipeline wrote no fingerprints"
+def test_ntp_profiles_match_golden(ntp_pipeline):  # noqa: F811 (redefines the imported fixture)
+    actual = _collect(ntp_pipeline)
+    assert actual, "the pipeline wrote no profiles"
 
     if _write_requested():
         GOLDEN_PATH.write_text(json.dumps(actual, indent=2, sort_keys=True) + "\n")
         pytest.skip(f"wrote {GOLDEN_PATH}")
 
     expected = json.loads(GOLDEN_PATH.read_text())
-    assert sorted(actual) == sorted(expected), "the set of written fingerprints changed"
+    assert sorted(actual) == sorted(expected), "the set of written profiles changed"
     for key in expected:
         for element, columns in expected[key].items():
             for column, value in columns.items():

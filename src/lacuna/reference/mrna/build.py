@@ -36,7 +36,7 @@ rather than discarded in a temp dir.
 already per-gene z-scores collapsed to a per-set mean, and re-standardizing
 them over the parcellation footprint (``build_set_from_roi_table``'s
 default) would re-reference every gene set to that footprint's mean/SD --
-see that function's docstring for why this measurably reorders fingerprints.
+see that function's docstring for why this measurably reorders profiles.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ def build_mrna_set(
     """Paint a gene-set collection into a whole-brain ``ReferenceMapSet``,
     saving it into ``output_dir``.
 
-    Like :func:`lacuna.prepare.fingerprint.build_bundled_ntatlas`, this both
+    Like :func:`lacuna.prepare.profiling.build_bundled_ntatlas`, this both
     builds and persists: ``output_dir`` is left as a complete reference-set
     directory, alongside the intermediates it was painted from.
 
@@ -107,7 +107,7 @@ def build_mrna_set(
         plus ``provenance.json``, via
         :func:`~lacuna.reference.store.save_set`) into. Created if
         missing. This is the directory a caller then points
-        ``lacuna run ntf --ntatlas-dir`` at.
+        ``lacuna run ntp --ntatlas-dir`` at.
     user_supplied : bool
         Whether ``inputs["collection"]`` is a user's own collection file
         rather than a curated NiSpace collection. Forwarded to
@@ -211,7 +211,7 @@ def build_mrna_set(
 
     # Persist the finished set into output_dir too, alongside the
     # intermediates written above: one NIfTI per target plus
-    # provenance.json, the format 'lacuna run ntf --ntatlas-dir' reads.
+    # provenance.json, the format 'lacuna run ntp --ntatlas-dir' reads.
     # A caller that only wants the in-memory set for further processing
     # (e.g. the round-trip test) is free to also call save_set(...) at a
     # different location; writing here as well does not conflict with that.

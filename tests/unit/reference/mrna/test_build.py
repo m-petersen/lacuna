@@ -138,9 +138,9 @@ def bundled_inputs(tmp_path):
 
 
 class TestBuildMrnaSetBundledCollection:
-    """``nt-genes`` maps lacuna's 22 ntf PET targets to genes, six of them
-    (on purpose) to an empty gene list -- so a transcriptomic fingerprint
-    and a PET fingerprint share one 22-axis set and can be overlaid on one
+    """``nt-genes`` maps lacuna's 22 ntp PET targets to genes, six of them
+    (on purpose) to an empty gene list -- so a transcriptomic profile
+    and a PET profile share one 22-axis set and can be overlaid on one
     radar, with the six gene-less axes scoring NaN.
 
     This fixture's expression table only carries two real gene symbols

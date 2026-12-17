@@ -90,7 +90,7 @@ variance, which is exactly the VIF story from a different angle.
 > **This is not a recommendation.** Individual receptors/transporters are the
 > actual pharmacological targets of interest (an SSRI hits 5-HTT/SERT, not
 > "serotonin" as an undifferentiated system), so collapsing to one
-> system-average regressor throws away the resolution the fingerprint is
+> system-average regressor throws away the resolution the profile is
 > supposed to report. This section exists purely to measure *how much of the
 > full-set collinearity is within-system vs across-system* — see §6 for the
 > curation-oriented alternative (fitting smaller target-level subsets).
@@ -210,18 +210,18 @@ even restricted to just 3 targets, D1 and D23 alone correlate at r=0.894
 (§2), which is enough to push D1's VIF to 5.7 — over the VIF>5
 caution threshold with only 3 predictors. **Small subset size does not
 guarantee good conditioning**; it depends on which targets are in it. A
-dopaminergic fingerprint that includes both D1 and D23 (a common
+dopaminergic profile that includes both D1 and D23 (a common
 pharmacological ask, since D1-like and D2/D3-like receptors have distinct
 drug profiles) inherits real collinearity risk even at k=3.
 
 ## 7. Supplementary simulation (within-dataset OLS t-statistic)
 
 **Caveat up front: this is not the pipeline's actual estimator.**
-`lacuna.analysis.fingerprint` never computes a within-dataset OLS
+`lacuna.analysis.profiling` never computes a within-dataset OLS
 t-statistic — `score_functional_temporal` returns a per-subject *point
 estimate* only (see `src/lacuna/reference/scoring.py`), and inference happens
-only at the group level via `FingerprintAnalysis._group_stats`
-(`src/lacuna/analysis/fingerprint.py:658`): a one-sample t across ~1000
+only at the group level via `ProfilingAnalysis._group_stats`
+(`src/lacuna/analysis/profiling.py:658`): a one-sample t across ~1000
 connectome subjects, `t = mean / (sd_ddof1 / sqrt(n))`. This section is kept
 as a supplementary sensitivity check on the underlying spatial design (X)
 itself; §8 below reruns the same design in the pipeline's actual group-level
@@ -294,7 +294,7 @@ This is the estimator `lacuna` actually uses. `score_functional_temporal`
 (`src/lacuna/reference/scoring.py`) returns one joint-fit point-estimate beta
 vector per connectome subject — no within-subject SE or t-stat is ever
 computed or used. Inference happens entirely at
-`FingerprintAnalysis._group_stats` (`src/lacuna/analysis/fingerprint.py:658`):
+`ProfilingAnalysis._group_stats` (`src/lacuna/analysis/profiling.py:658`):
 across subjects, `t = mean(β) / (sd_ddof1(β) / sqrt(n))`, two-sided p from
 `n-1` degrees of freedom. Reproduced exactly here, with `n_subjects=200`,
 `df=199`, two-sided critical value `|t| > 1.9720` (α=0.05).

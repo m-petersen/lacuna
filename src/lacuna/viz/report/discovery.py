@@ -13,11 +13,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lacuna.io.bids import _parse_bids_filename
-from lacuna.reference.pipelines import is_fingerprint
+from lacuna.reference.pipelines import is_profiling
 from lacuna.stats.discovery import FeatureInfo, discover_features
 from lacuna.viz.errors import VizError
 
-#: Fingerprint aggregates the report leaves out. ``diversity`` is a
+#: Profiling aggregates the report leaves out. ``diversity`` is a
 #: per-lesion SCALAR, not a profile -- one number has nothing to show on a
 #: page built around per-target radars, and it reads far better as a column
 #: of the group table ``lacuna collect`` writes. The lateralized shares are
@@ -25,7 +25,7 @@ from lacuna.viz.errors import VizError
 #: to a question the unsplit share already answers on the page. Both remain
 #: on disk and reach ``lacuna statistics``/``collect`` untouched -- this is
 #: a REPORT filter, not a pipeline one.
-_SKIPPED_FINGERPRINT_DESCS = frozenset({"diversity", "shareleft", "shareright"})
+_SKIPPED_PROFILING_DESCS = frozenset({"diversity", "shareleft", "shareright"})
 
 
 @dataclass
@@ -143,7 +143,7 @@ def discover_report_inputs(root: str | Path, bids_dir: str | Path | None = None)
         # are intermediate artifacts, not report material
         if feature.desc and feature.desc.startswith("warpedatlas"):
             continue
-        if is_fingerprint(feature.analysis) and feature.desc in _SKIPPED_FINGERPRINT_DESCS:
+        if is_profiling(feature.analysis) and feature.desc in _SKIPPED_PROFILING_DESCS:
             continue
         for subject in feature.files:
             subjects.setdefault(subject, SubjectInputs(subject=subject)).features.append(feature)

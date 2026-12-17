@@ -1,10 +1,10 @@
 {
-  "sub-01|lens-focal_desc-diversity_fingerprint.tsv": {
+  "sub-01|lens-focal_desc-diversity_profile.tsv": {
     "diversity": {
       "value": 1.483892560005188
     }
   },
-  "sub-01|lens-focal_desc-mean_fingerprint.tsv": {
+  "sub-01|lens-focal_desc-mean_profile.tsv": {
     "TA": {
       "value": 0.9965881556272508
     },
@@ -15,7 +15,7 @@
       "value": 0.0985328368842601
     }
   },
-  "sub-01|lens-focal_desc-share_fingerprint.tsv": {
+  "sub-01|lens-focal_desc-share_profile.tsv": {
     "TA": {
       "value": 0.9090908674345528
     },
@@ -26,7 +26,7 @@
       "value": 0.5121951195508996
     }
   },
-  "sub-01|lens-focal_desc-shareleft_fingerprint.tsv": {
+  "sub-01|lens-focal_desc-shareleft_profile.tsv": {
     "TA": {
       "value": NaN
     },
@@ -37,7 +37,7 @@
       "value": NaN
     }
   },
-  "sub-01|lens-focal_desc-shareright_fingerprint.tsv": {
+  "sub-01|lens-focal_desc-shareright_profile.tsv": {
     "TA": {
       "value": 0.0
     },
@@ -48,12 +48,12 @@
       "value": 0.0
     }
   },
-  "sub-01|lens-functional_desc-diversity_fingerprint.tsv": {
+  "sub-01|lens-functional_desc-diversity_profile.tsv": {
     "diversity": {
       "value": 1.9784260988235476
     }
   },
-  "sub-01|lens-functional_desc-mean_fingerprint.tsv": {
+  "sub-01|lens-functional_desc-mean_profile.tsv": {
     "TA": {
       "value": 0.4405524134635925
     },
@@ -64,7 +64,7 @@
       "value": 0.3872424960136413
     }
   },
-  "sub-01|lens-functional_desc-share_fingerprint.tsv": {
+  "sub-01|lens-functional_desc-share_profile.tsv": {
     "TA": {
       "value": 1.0
     },
@@ -75,7 +75,7 @@
       "value": 0.6366607546806335
     }
   },
-  "sub-01|lens-functional_desc-shareleft_fingerprint.tsv": {
+  "sub-01|lens-functional_desc-shareleft_profile.tsv": {
     "TA": {
       "value": NaN
     },
@@ -86,7 +86,7 @@
       "value": NaN
     }
   },
-  "sub-01|lens-functional_desc-shareright_fingerprint.tsv": {
+  "sub-01|lens-functional_desc-shareright_profile.tsv": {
     "TA": {
       "value": NaN
     },
@@ -97,12 +97,12 @@
       "value": 0.0
     }
   },
-  "sub-01|lens-structural_desc-diversity_fingerprint.tsv": {
+  "sub-01|lens-structural_desc-diversity_profile.tsv": {
     "diversity": {
       "value": 2.61743712425232
     }
   },
-  "sub-01|lens-structural_desc-mean_fingerprint.tsv": {
+  "sub-01|lens-structural_desc-mean_profile.tsv": {
     "TA": {
       "value": 0.52681405544281
     },
@@ -113,7 +113,7 @@
       "value": 0.3512432098388672
     }
   },
-  "sub-01|lens-structural_desc-share_fingerprint.tsv": {
+  "sub-01|lens-structural_desc-share_profile.tsv": {
     "TA": {
       "value": 0.9696969645193968
     },
@@ -124,7 +124,7 @@
       "value": 0.6913407751103283
     }
   },
-  "sub-01|lens-structural_desc-shareinter_fingerprint.tsv": {
+  "sub-01|lens-structural_desc-shareinter_profile.tsv": {
     "TA": {
       "value": 1.0
     },
@@ -135,7 +135,7 @@
       "value": 1.0
     }
   },
-  "sub-01|lens-structural_desc-shareleft_fingerprint.tsv": {
+  "sub-01|lens-structural_desc-shareleft_profile.tsv": {
     "TA": {
       "value": NaN
     },
@@ -146,7 +146,7 @@
       "value": NaN
     }
   },
-  "sub-01|lens-structural_desc-shareright_fingerprint.tsv": {
+  "sub-01|lens-structural_desc-shareright_profile.tsv": {
     "TA": {
       "value": 0.0
     },
@@ -157,12 +157,12 @@
       "value": 0.0
     }
   },
-  "sub-02|lens-focal_desc-diversity_fingerprint.tsv": {
+  "sub-02|lens-focal_desc-diversity_profile.tsv": {
     "diversity": {
       "value": 1.461904764175415
     }
   },
-  "sub-02|lens-focal_desc-mean_fingerprint.tsv": {
+  "sub-02|lens-focal_desc-mean_profile.tsv": {
     "TA": {
       "value": -0.9965880811214448
     },
@@ -173,7 +173,7 @@
       "value": -0.0985329747200012
     }
   },
-  "sub-02|lens-focal_desc-share_fingerprint.tsv": {
+  "sub-02|lens-focal_desc-share_profile.tsv": {
     "TA": {
       "value": 0.0909091325654471
     },
@@ -184,7 +184,7 @@
       "value": 0.4878048804491003
     }
   },
-  "sub-02|lens-focal_desc-shareleft_fingerprint.tsv": {
+  "sub-02|lens-focal_desc-shareleft_profile.tsv": {
     "TA": {
       "value": NaN
     },
@@ -195,7 +195,7 @@
       "value": NaN
     }
   },
-  "sub-02|lens-focal_desc-shareright_fingerprint.tsv": {
+  "sub-02|lens-focal_desc-shareright_profile.tsv": {
     "TA": {
       "value": 1.0
     },
@@ -206,12 +206,12 @@
       "value": 1.0
     }
   },
-  "sub-02|lens-functional_desc-diversity_fingerprint.tsv": {
+  "sub-02|lens-functional_desc-diversity_profile.tsv": {
     "diversity": {
       "value": 1.8210341930389404
     }
   },
-  "sub-02|lens-functional_desc-mean_fingerprint.tsv": {
+  "sub-02|lens-functional_desc-mean_profile.tsv": {
     "TA": {
       "value": -0.4941819906234741
     },
@@ -222,7 +222,7 @@
       "value": 0.2209974080324173
     }
   },
-  "sub-02|lens-functional_desc-share_fingerprint.tsv": {
+  "sub-02|lens-functional_desc-share_profile.tsv": {
     "TA": {
       "value": 0.0
     },
@@ -233,7 +233,7 @@
       "value": 0.3633391857147217
     }
   },
-  "sub-02|lens-functional_desc-shareleft_fingerprint.tsv": {
+  "sub-02|lens-functional_desc-shareleft_profile.tsv": {
     "TA": {
       "value": NaN
     },
@@ -244,7 +244,7 @@
       "value": NaN
     }
   },
-  "sub-02|lens-functional_desc-shareright_fingerprint.tsv": {
+  "sub-02|lens-functional_desc-shareright_profile.tsv": {
     "TA": {
       "value": NaN
     },
@@ -255,12 +255,12 @@
       "value": 1.0
     }
   },
-  "sub-02|lens-structural_desc-diversity_fingerprint.tsv": {
+  "sub-02|lens-structural_desc-diversity_profile.tsv": {
     "diversity": {
       "value": 2.311609268188477
     }
   },
-  "sub-02|lens-structural_desc-mean_fingerprint.tsv": {
+  "sub-02|lens-structural_desc-mean_profile.tsv": {
     "TA": {
       "value": 0.1003455415537411
     },
@@ -271,7 +271,7 @@
       "value": 0.1189219138839028
     }
   },
-  "sub-02|lens-structural_desc-share_fingerprint.tsv": {
+  "sub-02|lens-structural_desc-share_profile.tsv": {
     "TA": {
       "value": 1.0000000169208714
     },
@@ -282,7 +282,7 @@
       "value": 0.9999999726591984
     }
   },
-  "sub-02|lens-structural_desc-shareinter_fingerprint.tsv": {
+  "sub-02|lens-structural_desc-shareinter_profile.tsv": {
     "TA": {
       "value": 1.0
     },
@@ -293,7 +293,7 @@
       "value": 1.0
     }
   },
-  "sub-02|lens-structural_desc-shareleft_fingerprint.tsv": {
+  "sub-02|lens-structural_desc-shareleft_profile.tsv": {
     "TA": {
       "value": NaN
     },
@@ -304,7 +304,7 @@
       "value": NaN
     }
   },
-  "sub-02|lens-structural_desc-shareright_fingerprint.tsv": {
+  "sub-02|lens-structural_desc-shareright_profile.tsv": {
     "TA": {
       "value": 1.0
     },

@@ -1,4 +1,4 @@
-"""Tests for the Fingerprint analysis (focal / structural / functional lenses).
+"""Tests for the Profiling analysis (focal / structural / functional lenses).
 
 Fixtures mirror ``tests/unit/reference/test_products.py``: a tiny 4x4x4 grid at
 2 mm with 8 in-mask voxels, fake connectome batch HDF5 files mimicking the
@@ -168,34 +168,34 @@ def tiny_tck(tmp_path):
 class TestRegistration:
     def test_discovered_by_registry(self):
         from lacuna.analysis import get_analysis
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        assert get_analysis("Fingerprint") is Fingerprint
+        assert get_analysis("Profiling") is Profiling
 
     def test_exported_from_analysis_package(self):
-        from lacuna.analysis import Fingerprint  # noqa: F401
+        from lacuna.analysis import Profiling  # noqa: F401
 
     def test_display_name_is_human_readable(self):
-        """The class name 'Fingerprint' is a results-key/registry contract;
+        """The class name 'Profiling' is a results-key/registry contract;
         user-facing logs get a proper name via the display_name attribute."""
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        assert Fingerprint.display_name == "Neurotransmitter fingerprinting"
+        assert Profiling.display_name == "Neurotransmitter profiling"
 
 
 class TestPipelineVocabulary:
     def test_the_display_name_comes_from_the_registry(self):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
         from lacuna.reference.pipelines import get_pipeline
 
-        assert Fingerprint.display_name == get_pipeline("ntf").display_name
+        assert Profiling.display_name == get_pipeline("ntp").display_name
 
     def test_a_missing_directory_names_the_right_fetch_command(self, tmp_path):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
         from lacuna.reference.errors import ReferenceSetError
 
         with pytest.raises(ReferenceSetError) as excinfo:
-            Fingerprint(refset_dir=tmp_path / "absent")
+            Profiling(refset_dir=tmp_path / "absent")
         message = str(excinfo.value)
         assert "lacuna fetch ntatlas" in message
         assert "--ntatlas-dir" in message
@@ -235,14 +235,14 @@ class TestSharedSeedExtraction:
 
 class TestFocalLens:
     def test_focal_scores_match_lesion_means(self, reference_dir, small_refset):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(refset_dir=reference_dir, lenses=["focal"])
+        analysis = Profiling(refset_dir=reference_dir, lenses=["focal"])
         result = analysis.run(_lesion_subject())
 
-        results = result.results["Fingerprint"]
-        assert "fingerprint_small_focal_mean" in results
-        parcel = results["fingerprint_small_focal_mean"]
+        results = result.results["Profiling"]
+        assert "profile_small_focal_mean" in results
+        parcel = results["profile_small_focal_mean"]
         assert set(parcel.data) == set(small_refset.targets)
 
         for target in small_refset.targets:
@@ -264,7 +264,7 @@ class TestFocalLens:
         cortex-only painted set: every target scores NaN, which used to
         happen silently.
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         # A lesion in the far corner of the grid: no in-mask voxel, so no
         # voxel where any target map is nonzero.
@@ -277,11 +277,11 @@ class TestFocalLens:
             metadata={"subject_id": "sub-outside"},
         )
 
-        analysis = Fingerprint(refset_dir=reference_dir, lenses=["focal"])
-        with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
+        analysis = Profiling(refset_dir=reference_dir, lenses=["focal"])
+        with caplog.at_level("WARNING", logger="lacuna.analysis.profiling"):
             result = analysis.run(subject)
 
-        parcel = result.results["Fingerprint"]["fingerprint_small_focal_mean"]
+        parcel = result.results["Profiling"]["profile_small_focal_mean"]
         assert all(np.isnan(v) for v in parcel.data.values())
         assert parcel.metadata["n_voxels"] == 0
 
@@ -306,16 +306,16 @@ def _expected_intersecting_ids(tck_path, lesion_coords):
 
 class TestStructuralLens:
     def test_structural_scores_aggregate_product_rows(self, reference_dir, small_refset, tiny_tck):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
         prod = load_structural_product(reference_dir)
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
+        parcel = result.results["Profiling"]["profile_small_structural_mean"]
 
         ids = _expected_intersecting_ids(tiny_tck, LESION_COORDS)
         assert len(ids) > 0  # fixture sanity: the lesion must catch streamlines
@@ -335,7 +335,7 @@ class TestStructuralLens:
         the disconnected streamlines (Koch's Percent analogue; grows with
         lesion size). ``share`` must equal the direct raw-weight computation.
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         rng = np.random.default_rng(31)
         refset = _make_refset("pos", {"P1": rng.uniform(1.0, 5.0, len(VOXEL_COORDS))})
@@ -364,16 +364,16 @@ class TestStructuralLens:
         build_structural_product(refset, tractogram_path=tck, output_dir=atlas)
         prod = load_structural_product(atlas)
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=atlas,
             lenses=["structural"],
             tractogram_path=tck,
             structural_score="all",
         )
         result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_pos_structural_mean"]
+        parcel = result.results["Profiling"]["profile_pos_structural_mean"]
 
-        share_parcel = result.results["Fingerprint"]["fingerprint_pos_structural_share"]
+        share_parcel = result.results["Profiling"]["profile_pos_structural_share"]
         share = share_parcel.data
         assert set(share) == set(prod.targets)
         n_disc = parcel.metadata["n_streamlines"]
@@ -392,16 +392,16 @@ class TestStructuralLens:
 
     def test_default_emits_only_the_mean(self, reference_dir, small_refset, tiny_tck):
         """structural_score='mean' (the default) produces a single result."""
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
-        results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        assert "fingerprint_small_structural_mean" in results
-        assert "fingerprint_small_structural_share" not in results
+        results = analysis.run(_lesion_subject()).results["Profiling"]
+        assert "profile_small_structural_mean" in results
+        assert "profile_small_structural_share" not in results
 
     def test_score_both_emits_both_structural_aggregates(
         self, reference_dir, small_refset, tiny_tck
@@ -409,23 +409,23 @@ class TestStructuralLens:
         """structural_score='both' produces one result per aggregate:
         ..._structural_mean (value = per-streamline mean) and
         ..._structural_share (value = disconnected-weight share)."""
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
         prod = load_structural_product(reference_dir)
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=reference_dir,
             lenses=["structural"],
             tractogram_path=tiny_tck,
             structural_score="all",
         )
-        results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        assert "fingerprint_small_structural_mean" in results
-        assert "fingerprint_small_structural_share" in results
+        results = analysis.run(_lesion_subject()).results["Profiling"]
+        assert "profile_small_structural_mean" in results
+        assert "profile_small_structural_share" in results
 
-        mean_parcel = results["fingerprint_small_structural_mean"]
-        share_parcel = results["fingerprint_small_structural_share"]
+        mean_parcel = results["profile_small_structural_mean"]
+        share_parcel = results["profile_small_structural_share"]
         ids = _expected_intersecting_ids(tiny_tck, LESION_COORDS)
         for j, target in enumerate(prod.targets):
             assert mean_parcel.data[target] == pytest.approx(
@@ -442,7 +442,7 @@ class TestStructuralLens:
         One file per quantity: an aggregate is never duplicated into another
         aggregate's file, so a reader cannot pick up the wrong number.
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         rng = np.random.default_rng(37)
         refset = _make_refset("pos2", {"P1": rng.uniform(1.0, 5.0, len(VOXEL_COORDS))})
@@ -464,15 +464,15 @@ class TestStructuralLens:
 
         results = {}
         for score in ("mean", "share"):
-            analysis = Fingerprint(
+            analysis = Profiling(
                 refset_dir=atlas,
                 lenses=["structural"],
                 tractogram_path=tck,
                 structural_score=score,
             )
-            run_results = analysis.run(_lesion_subject()).results["Fingerprint"]
+            run_results = analysis.run(_lesion_subject()).results["Profiling"]
             structural_keys = [k for k in run_results if "_structural_" in k]
-            assert structural_keys == [f"fingerprint_pos2_structural_{score}"]
+            assert structural_keys == [f"profile_pos2_structural_{score}"]
             parcel = run_results[structural_keys[0]]
             assert parcel.metadata["structural_score"] == score
             assert set(parcel.data) == {"P1"}
@@ -486,16 +486,16 @@ class TestStructuralLens:
             assert "share" not in parcel.metadata or score == "share"
 
     def test_invalid_structural_score_raises(self, reference_dir):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         with pytest.raises(ValueError, match="structural_score"):
-            Fingerprint(refset_dir=reference_dir, structural_score="median")
+            Profiling(refset_dir=reference_dir, structural_score="median")
 
     def test_structural_share_is_nan_when_nothing_intersects(self, reference_dir, small_refset):
         """Same NaN convention as value: no data is not a share of 0."""
         from nibabel.streamlines import Tractogram as _Tractogram
 
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         streams = [np.array([[0.1, 0.1, 0.1], [0.5, 0.5, 0.5]], dtype=np.float32) for _ in range(4)]
         tck = reference_dir / "far.tck"
@@ -510,19 +510,17 @@ class TestStructuralLens:
             resolution=2.0,
             metadata={"subject_id": "sub-02"},
         )
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=reference_dir,
             lenses=["structural"],
             tractogram_path=tck,
             structural_score="share",
         )
-        share_parcel = analysis.run(lesion).results["Fingerprint"][
-            "fingerprint_small_structural_share"
-        ]
+        share_parcel = analysis.run(lesion).results["Profiling"]["profile_small_structural_share"]
         assert all(np.isnan(v) for v in share_parcel.data.values())
 
     def test_no_intersecting_streamlines_scores_nan(self, reference_dir, small_refset, tmp_path):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         # Streamlines confined near the origin (x < 1.2 mm -> voxel x == 0/1
         # only after rounding stays at 0); lesion moved to voxel x == 3.
@@ -540,9 +538,9 @@ class TestStructuralLens:
             metadata={"subject_id": "sub-02"},
         )
 
-        analysis = Fingerprint(refset_dir=reference_dir, lenses=["structural"], tractogram_path=tck)
+        analysis = Profiling(refset_dir=reference_dir, lenses=["structural"], tractogram_path=tck)
         result = analysis.run(lesion)
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
+        parcel = result.results["Profiling"]["profile_small_structural_mean"]
         assert parcel.metadata["n_streamlines"] == 0
         # NaN, not 0.0: there is no data, and 0.0 would place the lesion at
         # the set's mean and rank it as an ordinary result -- the same
@@ -563,7 +561,7 @@ class TestStructuralLens:
         the z-scored weights over the intersecting half are known
         analytically, not just approximately.
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         known_values = [1.0, 3.0, 5.0, 7.0, 2.0, 4.0, 6.0, 8.0]
         refset = _make_refset("known", {"KNOWN": known_values})
@@ -579,9 +577,9 @@ class TestStructuralLens:
         nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
         build_structural_product(refset, tractogram_path=tck, output_dir=atlas)
 
-        analysis = Fingerprint(refset_dir=atlas, lenses=["structural"], tractogram_path=tck)
+        analysis = Profiling(refset_dir=atlas, lenses=["structural"], tractogram_path=tck)
         result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_known_structural_mean"]
+        parcel = result.results["Profiling"]["profile_known_structural_mean"]
 
         weights = np.repeat(np.array(known_values, dtype=np.float64) ** 2, 2)
         z_weights = (weights - weights.mean()) / weights.std()
@@ -596,17 +594,17 @@ class TestStructuralLens:
 
     def test_low_streamline_count_warns(self, reference_dir, small_refset, tiny_tck, caplog):
         """Below _MIN_RELIABLE_STREAMLINES, a warning names the subject and set."""
-        from lacuna.analysis.fingerprint import _MIN_RELIABLE_STREAMLINES, Fingerprint
+        from lacuna.analysis.profiling import _MIN_RELIABLE_STREAMLINES, Profiling
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
 
-        with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
+        with caplog.at_level("WARNING", logger="lacuna.analysis.profiling"):
             result = analysis.run(_lesion_subject())
 
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
+        parcel = result.results["Profiling"]["profile_small_structural_mean"]
         assert parcel.metadata["n_streamlines"] < _MIN_RELIABLE_STREAMLINES
 
         messages = [r.getMessage() for r in caplog.records]
@@ -616,7 +614,7 @@ class TestStructuralLens:
         self, reference_dir, small_refset, tmp_path, caplog
     ):
         """At or above _MIN_RELIABLE_STREAMLINES, no reliability warning fires."""
-        from lacuna.analysis.fingerprint import _MIN_RELIABLE_STREAMLINES, Fingerprint
+        from lacuna.analysis.profiling import _MIN_RELIABLE_STREAMLINES, Profiling
 
         rng = np.random.default_rng(7)
         streams = []
@@ -629,11 +627,11 @@ class TestStructuralLens:
         nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(tck))
         build_structural_product(small_refset, tractogram_path=tck, output_dir=reference_dir)
 
-        analysis = Fingerprint(refset_dir=reference_dir, lenses=["structural"], tractogram_path=tck)
-        with caplog.at_level("WARNING", logger="lacuna.analysis.fingerprint"):
+        analysis = Profiling(refset_dir=reference_dir, lenses=["structural"], tractogram_path=tck)
+        with caplog.at_level("WARNING", logger="lacuna.analysis.profiling"):
             result = analysis.run(_lesion_subject())
 
-        parcel = result.results["Fingerprint"]["fingerprint_small_structural_mean"]
+        parcel = result.results["Profiling"]["profile_small_structural_mean"]
         assert parcel.metadata["n_streamlines"] >= _MIN_RELIABLE_STREAMLINES
 
         messages = [r.getMessage() for r in caplog.records]
@@ -642,7 +640,7 @@ class TestStructuralLens:
     def test_streamline_count_mismatch_raises(
         self, reference_dir, small_refset, tiny_tck, tmp_path
     ):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
 
@@ -651,24 +649,24 @@ class TestStructuralLens:
         other_tck = tmp_path / "other.tck"
         nib.streamlines.save(Tractogram(streams, affine_to_rasmm=np.eye(4)), str(other_tck))
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=reference_dir, lenses=["structural"], tractogram_path=other_tck
         )
         with pytest.raises(ReferenceSetError, match="3.*20|20.*3"):
             analysis.run(_lesion_subject())
 
     def test_structural_without_product_names_prepare_invocation(self, reference_dir, tiny_tck):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        with pytest.raises(ReferenceSetError, match="lacuna prepare ntf"):
-            Fingerprint(refset_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck)
+        with pytest.raises(ReferenceSetError, match="lacuna prepare ntp"):
+            Profiling(refset_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck)
 
     def test_structural_without_tractogram_path_raises(self, reference_dir, small_refset, tiny_tck):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
         with pytest.raises(ReferenceSetError, match="tractogram"):
-            Fingerprint(refset_dir=reference_dir, lenses=["structural"])
+            Profiling(refset_dir=reference_dir, lenses=["structural"])
 
     def test_structural_float64_precision_with_many_streamlines(self, tmp_path, reference_dir):
         """Verify structural score accumulates means in float64 for precision.
@@ -681,7 +679,7 @@ class TestStructuralLens:
         known. The computed score must match the float64 reference to within
         1e-9 (it would fail at ~1e-5 with float32 accumulation).
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         # Construct a large tractogram with known endpoint values.
         n_streamlines = 200_000
@@ -736,13 +734,13 @@ class TestStructuralLens:
             )
 
         # Run the analysis and check the computed scores against the float64 reference.
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=atlas,
             lenses=["structural"],
             tractogram_path=tck_path,
         )
         result = analysis.run(_lesion_subject())
-        parcel = result.results["Fingerprint"]["fingerprint_precision_test_structural_mean"]
+        parcel = result.results["Profiling"]["profile_precision_test_structural_mean"]
 
         # The computed mean should match the float64 reference very closely
         # (within ~1e-9 due to final conversion to float), not ~1e-5 due to
@@ -823,28 +821,28 @@ class TestFunctionalSpatial:
         return root
 
     def test_spatial_reads_networkmaps_under_the_lesion(self, prepared_atlas):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=prepared_atlas,
             lenses=["functional"],
             functional_score="mean",
         )
-        results = analysis.run(_lesion_subject()).results["Fingerprint"]
+        results = analysis.run(_lesion_subject()).results["Profiling"]
         # default score: a single mean result, no share sibling
-        assert "fingerprint_small_functional_mean" in results
-        assert "fingerprint_small_functional_share" not in results
-        mean_parcel = results["fingerprint_small_functional_mean"]
+        assert "profile_small_functional_mean" in results
+        assert "profile_small_functional_share" not in results
+        mean_parcel = results["profile_small_functional_mean"]
         assert mean_parcel.metadata["method"] == "mean"
 
         # Each aggregate is its own file; ask for all of them and check both
         # against the network maps directly.
         every = (
-            Fingerprint(refset_dir=prepared_atlas, lenses=["functional"], functional_score="all")
+            Profiling(refset_dir=prepared_atlas, lenses=["functional"], functional_score="all")
             .run(_lesion_subject())
-            .results["Fingerprint"]
+            .results["Profiling"]
         )
-        share_parcel = every["fingerprint_small_functional_share"]
+        share_parcel = every["profile_small_functional_share"]
 
         lesion = np.zeros(MASK_SHAPE, dtype=bool)
         for x, y, z in LESION_COORDS:
@@ -863,17 +861,17 @@ class TestFunctionalSpatial:
     def test_spatial_score_share_promotes_the_share(self, prepared_atlas):
         """--spatial-score share: value = share of positive in-lesion
         network-map values; the mean rides along as a column."""
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=prepared_atlas,
             lenses=["functional"],
             functional_score="share",
         )
-        results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        assert "fingerprint_small_functional_share" in results
-        assert "fingerprint_small_functional_mean" not in results
-        parcel = results["fingerprint_small_functional_share"]
+        results = analysis.run(_lesion_subject()).results["Profiling"]
+        assert "profile_small_functional_share" in results
+        assert "profile_small_functional_mean" not in results
+        parcel = results["profile_small_functional_share"]
         assert parcel.metadata["method"] == "share"
         assert parcel.metadata["method"] == "share"
 
@@ -886,19 +884,19 @@ class TestFunctionalSpatial:
         do: it would report a different number per target for the same
         total damage, because each map carries its own scale.
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         whole = nib.Nifti1Image(np.ones(MASK_SHAPE, dtype=np.float32), MASK_AFFINE)
         subject = SubjectData(
             mask_img=whole, space=SPACE, resolution=2.0, metadata={"subject_id": "sub-01"}
         )
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=prepared_atlas,
             lenses=["functional"],
             functional_score="share",
         )
-        results = analysis.run(subject).results["Fingerprint"]
-        shares = results["fingerprint_small_functional_share"].data
+        results = analysis.run(subject).results["Profiling"]
+        shares = results["profile_small_functional_share"].data
         assert set(shares) == {"T1", "T2"}
         for target, value in shares.items():
             assert value == pytest.approx(1.0), f"{target} took {value}, not all of the mass"
@@ -910,9 +908,9 @@ class TestFunctionalSpatial:
         counting it in one would bias every left/right comparison in that
         direction.
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(refset_dir=reference_dir, lenses=["focal"])
+        analysis = Profiling(refset_dir=reference_dir, lenses=["focal"])
         affine = np.diag([2.0, 2.0, 2.0, 1.0])
         affine[0, 3] = -3.0  # world x over four voxels: -3, -1, +1, +3
         left, right = analysis._hemisphere_masks(affine, (4, 1, 1))
@@ -930,7 +928,7 @@ class TestFunctionalSpatial:
         target's left-hemisphere density (1.0) and none of its right (0.0 --
         a measurement, not NaN, so a unilateral lesion carries no null).
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         root, affine, shape = straddling_atlas
         lesion = np.zeros(shape, dtype=np.float32)
@@ -942,12 +940,12 @@ class TestFunctionalSpatial:
             metadata={"subject_id": "sub-01"},
         )
         results = (
-            Fingerprint(refset_dir=root, lenses=["focal"], focal_score="all")
+            Profiling(refset_dir=root, lenses=["focal"], focal_score="all")
             .run(subject)
-            .results["Fingerprint"]
+            .results["Profiling"]
         )
-        left = results["fingerprint_straddle_focal_shareleft"]
-        right = results["fingerprint_straddle_focal_shareright"]
+        left = results["profile_straddle_focal_shareleft"]
+        right = results["profile_straddle_focal_shareright"]
         for target in left.data:
             assert left.data[target] == pytest.approx(1.0), target
             assert right.data[target] == pytest.approx(0.0), target
@@ -960,7 +958,7 @@ class TestFunctionalSpatial:
         right-hemisphere mass (share_right == 0.0, a measurement -- NOT NaN,
         which would put a null on every unilateral lesion).
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         root, affine, shape = straddling_atlas
         lesion = np.zeros(shape, dtype=np.float32)
@@ -971,23 +969,23 @@ class TestFunctionalSpatial:
             resolution=2.0,
             metadata={"subject_id": "sub-01"},
         )
-        analysis = Fingerprint(refset_dir=root, lenses=["functional"], functional_score="all")
-        results = analysis.run(subject).results["Fingerprint"]
-        left_parcel = results["fingerprint_straddle_functional_shareleft"]
-        right_parcel = results["fingerprint_straddle_functional_shareright"]
+        analysis = Profiling(refset_dir=root, lenses=["functional"], functional_score="all")
+        results = analysis.run(subject).results["Profiling"]
+        left_parcel = results["profile_straddle_functional_shareleft"]
+        right_parcel = results["profile_straddle_functional_shareright"]
         for target in left_parcel.data:
             assert left_parcel.data[target] == pytest.approx(1.0), target
             assert right_parcel.data[target] == pytest.approx(0.0), target
 
     def test_diversity_is_its_own_single_row_table(self, prepared_atlas):
         """One scalar per lesion, bounded by [1, n_targets]."""
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=prepared_atlas, lenses=["functional"], functional_score="diversity"
         )
-        results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        parcel = results["fingerprint_small_functional_diversity"]
+        results = analysis.run(_lesion_subject()).results["Profiling"]
+        parcel = results["profile_small_functional_diversity"]
         # A one-row element/value table: a scalar, never a 23rd target row.
         assert list(parcel.data) == ["diversity"]
         assert parcel.metadata["scalar"] is True
@@ -995,79 +993,79 @@ class TestFunctionalSpatial:
         assert 1.0 - 1e-6 <= diversity <= 2.0 + 1e-6  # the fixture set has two targets
 
     def test_missing_diversity_map_omits_the_score_without_failing(self, prepared_atlas):
-        """An atlas prepared before the diversity map still scores its fingerprint.
+        """An atlas prepared before the diversity map still scores its profile.
 
-        The diversity score is an enrichment alongside the fingerprint, not the
+        The diversity score is an enrichment alongside the profile, not the
         requested output, so its absence must not take the run down with it.
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         (prepared_atlas / "lens-functional_desc-diversity_map.nii.gz").unlink()
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=prepared_atlas, lenses=["functional"], functional_score="all"
         )
-        results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        assert np.isnan(results["fingerprint_small_functional_diversity"].data["diversity"])
+        results = analysis.run(_lesion_subject()).results["Profiling"]
+        assert np.isnan(results["profile_small_functional_diversity"].data["diversity"])
         assert results[
-            "fingerprint_small_functional_mean"
-        ].data, "the fingerprint itself must still be scored"
+            "profile_small_functional_mean"
+        ].data, "the profile itself must still be scored"
 
     def test_spatial_score_both_emits_both_aggregates(self, prepared_atlas):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=prepared_atlas,
             lenses=["functional"],
             functional_score="all",
         )
-        results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        mean_parcel = results["fingerprint_small_functional_mean"]
-        sum_parcel = results["fingerprint_small_functional_share"]
+        results = analysis.run(_lesion_subject()).results["Profiling"]
+        mean_parcel = results["profile_small_functional_mean"]
+        sum_parcel = results["profile_small_functional_share"]
         # Each file holds only its own aggregate; they are genuinely different.
         assert mean_parcel.metadata["method"] == "mean"
         assert sum_parcel.metadata["method"] == "share"
         assert mean_parcel.data != pytest.approx(sum_parcel.data, nan_ok=True)
 
     def test_invalid_functional_score_value_raises(self, reference_dir):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         with pytest.raises(ValueError, match="functional_score"):
-            Fingerprint(refset_dir=reference_dir, functional_score="max")
+            Profiling(refset_dir=reference_dir, functional_score="max")
 
     def test_spatial_needs_no_connectome(self, prepared_atlas):
         """Explicitly requesting the functional lens with spatial scoring
         must NOT demand --func-connectome-path."""
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=prepared_atlas, lenses=["functional"], functional_score="mean"
         )
         assert analysis._lenses_by_set == {"small": ["functional"]}
 
     def test_both_emits_both_aggregates(self, prepared_atlas):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=prepared_atlas, lenses=["functional"], functional_score="all"
         )
-        results = analysis.run(_lesion_subject()).results["Fingerprint"]
-        assert "fingerprint_small_functional_mean" in results
-        assert "fingerprint_small_functional_share" in results
+        results = analysis.run(_lesion_subject()).results["Profiling"]
+        assert "profile_small_functional_mean" in results
+        assert "profile_small_functional_share" in results
 
     def test_spatial_without_networkmaps_errors_actionably(self, reference_dir):
         """A maps-only atlas (no prepare run) has no networkmaps: the error
         must say so and point at prepare, not crash on a missing file."""
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
         from lacuna.reference.errors import ReferenceSetError
 
         with pytest.raises(ReferenceSetError, match="network map"):
-            Fingerprint(refset_dir=reference_dir, lenses=["functional"], functional_score="mean")
+            Profiling(refset_dir=reference_dir, lenses=["functional"], functional_score="mean")
 
     def test_invalid_functional_score_raises(self, reference_dir):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         with pytest.raises(ValueError, match="functional_score"):
-            Fingerprint(refset_dir=reference_dir, functional_score="fancy")
+            Profiling(refset_dir=reference_dir, functional_score="fancy")
 
 
 def _cohort_subjects() -> list[SubjectData]:
@@ -1099,22 +1097,22 @@ class TestCohortProgressReporting:
     TTY-gated, so the wiring is asserted by spying on the shared helper."""
 
     def _spy(self, monkeypatch):
-        import lacuna.analysis.fingerprint as fingerprint_mod
+        import lacuna.analysis.profiling as profiling_mod
 
         seen: list[dict] = []
-        original = fingerprint_mod.progress_bar
+        original = profiling_mod.progress_bar
 
         def spy(iterable, **kwargs):
             seen.append(kwargs)
             return original(iterable, **kwargs)
 
-        monkeypatch.setattr(fingerprint_mod, "progress_bar", spy)
+        monkeypatch.setattr(profiling_mod, "progress_bar", spy)
         return seen
 
     def test_reports_over_lesions_without_a_connectome_bar(
         self, tmp_path, planted_connectome, monkeypatch
     ):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         conn_dir, refset = planted_connectome
         root = tmp_path / "reference"
@@ -1123,7 +1121,7 @@ class TestCohortProgressReporting:
 
         subjects = _cohort_subjects()
         seen = self._spy(monkeypatch)
-        analysis = Fingerprint(refset_dir=root, lenses=["functional"])
+        analysis = Profiling(refset_dir=root, lenses=["functional"])
         analysis.run_batch(subjects)
 
         # No connectome is streamed at run time any more -- the functional
@@ -1137,11 +1135,11 @@ class TestCohortProgressReporting:
     def test_reports_over_lesions_for_the_structural_lens(
         self, reference_dir, small_refset, tiny_tck, monkeypatch
     ):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
         seen = self._spy(monkeypatch)
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         analysis.run_batch([_lesion_subject()])
@@ -1152,49 +1150,49 @@ class TestCohortProgressReporting:
 
 class TestLensAutoSelection:
     def test_focal_only_without_products(self, reference_dir):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(refset_dir=reference_dir)
+        analysis = Profiling(refset_dir=reference_dir)
         result = analysis.run(_lesion_subject())
-        keys = set(result.results["Fingerprint"])
-        assert keys == {"fingerprint_small_focal_mean"}
+        keys = set(result.results["Profiling"])
+        assert keys == {"profile_small_focal_mean"}
 
     def test_functional_auto_selected_from_networkmaps(
         self, reference_dir, small_refset, fake_connectome
     ):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         build_functional_product(
             small_refset, connectome_path=fake_connectome, output_dir=reference_dir
         )
-        analysis = Fingerprint(refset_dir=reference_dir)
+        analysis = Profiling(refset_dir=reference_dir)
         result = analysis.run(_lesion_subject())
-        keys = set(result.results["Fingerprint"])
-        assert keys == {"fingerprint_small_focal_mean", "fingerprint_small_functional_mean"}
+        keys = set(result.results["Profiling"])
+        assert keys == {"profile_small_focal_mean", "profile_small_functional_mean"}
 
     def test_empty_ntatlas_dir_raises(self, tmp_path):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         with pytest.raises(ReferenceSetError, match="lacuna fetch ntatlas"):
-            Fingerprint(refset_dir=tmp_path / "empty")
+            Profiling(refset_dir=tmp_path / "empty")
 
     def test_missing_ntatlas_dir_fails_fast_naming_the_path(self, tmp_path):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         missing = tmp_path / "does_not_exist"
         with pytest.raises(
             ReferenceSetError, match=r"--ntatlas-dir does not exist.*does_not_exist"
         ):
-            Fingerprint(refset_dir=missing)
+            Profiling(refset_dir=missing)
 
     def test_missing_tractogram_path_fails_at_construction(self, reference_dir, tmp_path):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         missing = tmp_path / "no_such_tractogram.tck"
         with pytest.raises(
             ReferenceSetError, match=r"--tractogram-path does not exist.*no_such_tractogram"
         ):
-            Fingerprint(refset_dir=reference_dir, tractogram_path=missing)
+            Profiling(refset_dir=reference_dir, tractogram_path=missing)
 
 
 # ----------------------------------------------------------------------
@@ -1208,7 +1206,7 @@ class TestTractogramVoxelizationCache:
     ):
         import nibabel.streamlines as nib_streamlines
 
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         build_structural_product(small_refset, tractogram_path=tiny_tck, output_dir=reference_dir)
 
@@ -1221,7 +1219,7 @@ class TestTractogramVoxelizationCache:
 
         monkeypatch.setattr(nib_streamlines, "load", counting_load)
 
-        analysis = Fingerprint(
+        analysis = Profiling(
             refset_dir=reference_dir, lenses=["structural"], tractogram_path=tiny_tck
         )
         result_1 = analysis.run(_lesion_subject())
@@ -1241,8 +1239,8 @@ class TestTractogramVoxelizationCache:
         assert len(calls) == 1
         # Both subjects still got real (differing lesions -> potentially
         # differing) structural results.
-        p1 = result_1.results["Fingerprint"]["fingerprint_small_structural_mean"]
-        p2 = result_2.results["Fingerprint"]["fingerprint_small_structural_mean"]
+        p1 = result_1.results["Profiling"]["profile_small_structural_mean"]
+        p2 = result_2.results["Profiling"]["profile_small_structural_mean"]
         assert p1.metadata["n_streamlines"] > 0
         assert set(p1.data) == set(p2.data)
 
@@ -1268,11 +1266,11 @@ def wide_dir(tmp_path, wide_refset):
 
 
 def _focal(atlas_dir, **kwargs):
-    from lacuna.analysis.fingerprint import Fingerprint
+    from lacuna.analysis.profiling import Profiling
 
-    analysis = Fingerprint(refset_dir=atlas_dir, lenses=["focal"], **kwargs)
+    analysis = Profiling(refset_dir=atlas_dir, lenses=["focal"], **kwargs)
     result = analysis.run(_lesion_subject())
-    return result.results["Fingerprint"]["fingerprint_wide_focal_mean"]
+    return result.results["Profiling"]["profile_wide_focal_mean"]
 
 
 class TestNormalizeTargets:
@@ -1337,20 +1335,20 @@ class TestNormalizeTargets:
         no ``value`` copy to keep in step -- what must hold is that the data
         moves and the per-lesion counts do not.
         """
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         root = tmp_path / "atlas_functional"
         save_set(small_refset, root)
         build_functional_product(small_refset, connectome_path=fake_connectome, output_dir=root)
 
         def run(**kwargs):
-            analysis = Fingerprint(
+            analysis = Profiling(
                 refset_dir=root,
                 lenses=["functional"],
                 **kwargs,
             )
-            return analysis.run(_lesion_subject()).results["Fingerprint"][
-                "fingerprint_small_functional_mean"
+            return analysis.run(_lesion_subject()).results["Profiling"][
+                "profile_small_functional_mean"
             ]
 
         raw, scaled = run(), run(normalize_targets="zscore")
@@ -1362,13 +1360,13 @@ class TestNormalizeTargets:
         assert "share" not in scaled.metadata
 
     def test_invalid_mode_raises(self, wide_dir):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
         with pytest.raises(ValueError, match="normalize_targets must be one of"):
-            Fingerprint(refset_dir=wide_dir, lenses=["focal"], normalize_targets="standardize")
+            Profiling(refset_dir=wide_dir, lenses=["focal"], normalize_targets="standardize")
 
     def test_recorded_in_provenance(self, wide_dir):
-        from lacuna.analysis.fingerprint import Fingerprint
+        from lacuna.analysis.profiling import Profiling
 
-        analysis = Fingerprint(refset_dir=wide_dir, lenses=["focal"], normalize_targets="zscore")
+        analysis = Profiling(refset_dir=wide_dir, lenses=["focal"], normalize_targets="zscore")
         assert analysis._get_parameters()["normalize_targets"] == "zscore"

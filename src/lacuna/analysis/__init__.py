@@ -21,12 +21,12 @@ ParcelAggregation
     Aggregate voxel-wise results to parcels.
 FocalDamage
     Focal damage analysis.
-Fingerprint
-    Lesion fingerprinting against reference-map sets.
+Profiling
+    Lesion profiling against reference-map sets.
 StructuralNetworkMapping
     Structural lesion network mapping analysis.
 Transcriptome
-    Lesion fingerprinting against gene-set expression (a Fingerprint
+    Lesion profiling against gene-set expression (a Profiling
     subclass; same three lenses, transcriptomic reference data).
 
 Examples
@@ -47,10 +47,10 @@ from lacuna.analysis.accelerated_functional_network_mapping import (
     AcceleratedFunctionalNetworkMapping,
 )
 from lacuna.analysis.base import BaseAnalysis
-from lacuna.analysis.fingerprint import Fingerprint
 from lacuna.analysis.focal_damage import FocalDamage
 from lacuna.analysis.functional_network_mapping import FunctionalNetworkMapping
 from lacuna.analysis.parcel_aggregation import ParcelAggregation
+from lacuna.analysis.profiling import Profiling
 from lacuna.analysis.registry import get_analysis, list_analyses
 from lacuna.analysis.structural_network_mapping import StructuralNetworkMapping
 from lacuna.analysis.transcriptome import Transcriptome
@@ -64,7 +64,7 @@ __all__ = [
     "ParcelAggregation",
     "FunctionalNetworkMapping",
     "FocalDamage",
-    "Fingerprint",
+    "Profiling",
     "AcceleratedFunctionalNetworkMapping",
     "StructuralNetworkMapping",
     "Transcriptome",

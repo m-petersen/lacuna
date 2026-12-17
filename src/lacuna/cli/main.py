@@ -39,25 +39,25 @@ EXIT_IO_ERROR = 74
 EXIT_BIDS_ERROR = 64
 EXIT_ANALYSIS_ERROR = 65
 
-#: argparse subparser aliases for fingerprint pipelines that are not
+#: argparse subparser aliases for profile pipelines that are not
 #: themselves registry keys -- the dest stores whatever alias was typed
-#: (e.g. "neurotransmitterfingerprinting"), not the canonical "ntf". Only
-#: ntf has one today; tf has no alias.
-_FINGERPRINT_ANALYSIS_ALIASES = {"neurotransmitterfingerprinting": "ntf"}
+#: (e.g. "neurotransmitterprofiling"), not the canonical "ntp". Only
+#: ntp has one today; tf has no alias.
+_PROFILING_ANALYSIS_ALIASES = {"neurotransmitterprofiling": "ntp"}
 
 
-def _fingerprint_method(analysis: str) -> str | None:
-    """The ``FINGERPRINT_PIPELINES`` key *analysis* names, or ``None``.
+def _profiling_method(analysis: str) -> str | None:
+    """The ``PROFILING_PIPELINES`` key *analysis* names, or ``None``.
 
-    Resolves argparse aliases (see ``_FINGERPRINT_ANALYSIS_ALIASES``) to
+    Resolves argparse aliases (see ``_PROFILING_ANALYSIS_ALIASES``) to
     their canonical registry key first, so an aliased invocation (e.g.
-    ``lacuna run neurotransmitterfingerprinting``) is recognized exactly
+    ``lacuna run neurotransmitterprofiling``) is recognized exactly
     like its canonical spelling.
     """
-    from lacuna.reference.pipelines import is_fingerprint
+    from lacuna.reference.pipelines import is_profiling
 
-    canonical = _FINGERPRINT_ANALYSIS_ALIASES.get(analysis, analysis)
-    return canonical if is_fingerprint(canonical) else None
+    canonical = _PROFILING_ANALYSIS_ALIASES.get(analysis, analysis)
+    return canonical if is_profiling(canonical) else None
 
 
 @dataclass
@@ -116,15 +116,15 @@ class RunConfig:
         if hasattr(args, "keep_intermediate") and args.keep_intermediate:
             analysis_options["keep_intermediate"] = args.keep_intermediate
 
-        # FNM/SNM connectome path - always provided as path. Fingerprint
-        # pipelines (ntf, tf) take connectome_path/tractogram_path as direct
+        # FNM/SNM connectome path - always provided as path. Profiling
+        # pipelines (ntp, tf) take connectome_path/tractogram_path as direct
         # constructor kwargs (raw paths, not registry names) - handled in
-        # the fingerprint-specific block below, not via the
+        # the profile-specific block below, not via the
         # registry-registration path.
         if (
             hasattr(args, "connectome_path")
             and args.connectome_path
-            and _fingerprint_method(args.analysis) is None
+            and _profiling_method(args.analysis) is None
         ):
             analysis_options["_connectome_path"] = args.connectome_path
         if hasattr(args, "method") and args.method:
@@ -177,17 +177,17 @@ class RunConfig:
             if getattr(args, "lesion_weighting", None) is not None:
                 analysis_options["lesion_weighting"] = args.lesion_weighting
 
-        # Fingerprint pipeline (ntf, tf)-specific options. One reference set
+        # Profiling pipeline (ntp, tf)-specific options. One reference set
         # per directory: the pipeline's dir flag (--ntatlas-dir, --mrna-dir)
         # IS the prepared set (flat layout). Both flags feed the same
         # engine parameter; the attribute to read is derived from the
         # pipeline's own dir_flag rather than hardcoded per pipeline, so a
-        # third fingerprint pipeline needs no change here.
-        fingerprint_method = _fingerprint_method(args.analysis)
-        if fingerprint_method is not None:
+        # third profile pipeline needs no change here.
+        profiling_method = _profiling_method(args.analysis)
+        if profiling_method is not None:
             from lacuna.reference.pipelines import get_pipeline
 
-            pipeline = get_pipeline(fingerprint_method)
+            pipeline = get_pipeline(profiling_method)
             dir_attr = pipeline.dir_flag.lstrip("-").replace("-", "_")
             analysis_options["refset_dir"] = getattr(args, dir_attr)
             if getattr(args, "lenses", None):
@@ -267,15 +267,15 @@ class RunConfig:
                     "(or --custom-parcellation), together with --matrix-path."
                 )
 
-        # Each fingerprint pipeline (ntf, tf) is scoped to one domain: refuse
+        # Each profile pipeline (ntp, tf) is scoped to one domain: refuse
         # a reference set whose recorded domain is anything else. The
-        # Fingerprint engine itself is domain-agnostic; other domains are
+        # Profiling engine itself is domain-agnostic; other domains are
         # simply not exposed on a given CLI target.
-        fingerprint_method = _fingerprint_method(self.analysis)
-        if fingerprint_method is not None:
+        profiling_method = _profiling_method(self.analysis)
+        if profiling_method is not None:
             from lacuna.reference.pipelines import get_pipeline
 
-            pipeline = get_pipeline(fingerprint_method)
+            pipeline = get_pipeline(profiling_method)
             refset_dir = self.analysis_options.get("refset_dir")
             if refset_dir is not None:
                 provenance = Path(refset_dir) / "provenance.json"
@@ -431,17 +431,17 @@ def _handle_collect_command(args: Namespace) -> int:
     pattern = getattr(args, "pattern", None)
 
     # Build glob pattern(s) - if user provides a pattern, wrap it to match
-    # both parcelstats and Fingerprint (ntf) filenames.
+    # both parcelstats and Profiling (ntp) filenames.
     if pattern:
         # User provides a pattern fragment to match within output filenames
         # e.g., "*400*inputmask*" -> "*400*inputmask*_parcelstats.tsv"
-        if "_parcelstats.tsv" in pattern or "_fingerprint.tsv" in pattern:
+        if "_parcelstats.tsv" in pattern or "_profile.tsv" in pattern:
             glob_patterns = [pattern]
         else:
             frag = pattern.strip("*")
-            glob_patterns = [f"*{frag}*_parcelstats.tsv", f"*{frag}*_fingerprint.tsv"]
+            glob_patterns = [f"*{frag}*_parcelstats.tsv", f"*{frag}*_profile.tsv"]
     else:
-        glob_patterns = ["*_parcelstats.tsv", "*_fingerprint.tsv"]
+        glob_patterns = ["*_parcelstats.tsv", "*_profile.tsv"]
 
     logger.info("Running collect (group-level aggregation)")
     logger.info(f"Scanning derivatives directory: {derivatives_dir}")
@@ -1124,8 +1124,8 @@ _ANALYSIS_OUTPUT_GLOBS = {
     "structuralnetworkmapping": "method-snm*desc-disconnectionpct*.nii.gz",
     "afnm": "method-afnm*parcelstats.tsv",
     "acceleratedfunctionalnetworkmapping": "method-afnm*parcelstats.tsv",
-    "ntf": "method-ntf*fingerprint.tsv",
-    "neurotransmitterfingerprinting": "method-ntf*fingerprint.tsv",
+    "ntp": "method-ntp*profile.tsv",
+    "neurotransmitterprofiling": "method-ntp*profile.tsv",
 }
 
 
@@ -1631,8 +1631,8 @@ def _run_analysis_workflow(config: RunConfig) -> int:
         "structuralnetworkmapping": "StructuralNetworkMapping",
         "afnm": "AcceleratedFunctionalNetworkMapping",
         "acceleratedfunctionalnetworkmapping": "AcceleratedFunctionalNetworkMapping",
-        "ntf": "Fingerprint",
-        "neurotransmitterfingerprinting": "Fingerprint",
+        "ntp": "Profiling",
+        "neurotransmitterprofiling": "Profiling",
         "tf": "Transcriptome",
     }
 

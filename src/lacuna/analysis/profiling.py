@@ -1,7 +1,7 @@
-"""Lesion fingerprinting analysis: relate a lesion to named reference-map sets.
+"""Lesion profiling analysis: relate a lesion to named reference-map sets.
 
 For each prepared :class:`~lacuna.reference.types.ReferenceMapSet` (under a
-``lacuna prepare ntf`` output directory) the analysis reads out the lesion
+``lacuna prepare ntp`` output directory) the analysis reads out the lesion
 through up to three lenses:
 
 - **focal** -- mean reference value across in-lesion voxels
@@ -16,7 +16,7 @@ through up to three lenses:
   PREPARE time, so no connectome is touched at run time.
 
 Each set x lens yields one :class:`~lacuna.core.data_types.ParcelData` named
-``fingerprint_<set>_<lens>`` with ``{target: value}`` data.
+``profile_<set>_<lens>`` with ``{target: value}`` data.
 
 Design notes
 ------------
@@ -76,9 +76,9 @@ VALID_LENSES = ("focal", "structural", "functional")
 
 # Below this many intersecting streamlines, the structural lens's per-target
 # mean is an underpowered estimate rather than a reliable signal. A cross-lens
-# experiment comparing focal/structural/functional fingerprints across a
+# experiment comparing focal/structural/functional profiles across a
 # 23-lesion cohort found a lesion with 43 intersecting streamlines whose
-# structural fingerprint agreed with its functional fingerprint at rho = 0.02
+# structural profile agreed with its functional profile at rho = 0.02
 # (pure noise) -- indistinguishable in the output from a well-sampled lesion
 # with 35,495 streamlines in the same cohort. 100 is a conservative
 # round-number floor well above that observed failure case, not a formally
@@ -91,7 +91,7 @@ _MIN_RELIABLE_STREAMLINES = 100
 #: :class:`~lacuna.reference.products.StructuralProduct`). ``product`` is the
 #: Koch-style default: multiply the two raw endpoint densities, z-score the
 #: weights across the tractogram; ``mean`` remains available for comparison.
-_ENDPOINT_COMBINE = get_pipeline("ntf").endpoint_combine
+_ENDPOINT_COMBINE = get_pipeline("ntp").endpoint_combine
 
 
 class _ClassProperty:
@@ -102,7 +102,7 @@ class _ClassProperty:
     without instantiating), so a plain ``@property`` will not do -- those
     only resolve through an instance. This descriptor calls *fget* with
     whichever class the attribute was looked up on (``owner``), which for a
-    subclass is that subclass, not :class:`Fingerprint` -- so a future
+    subclass is that subclass, not :class:`Profiling` -- so a future
     pipeline subclass that only overrides ``pipeline_method`` picks up its
     own registry entry automatically.
     """
@@ -114,13 +114,13 @@ class _ClassProperty:
         return self.fget(owner)
 
 
-class Fingerprint(BaseAnalysis):
+class Profiling(BaseAnalysis):
     """Relate a lesion to reference-map sets through focal/structural/functional lenses.
 
     Parameters
     ----------
     refset_dir : str or Path
-        A prepared reference-set directory (e.g. a ``lacuna prepare ntf``
+        A prepared reference-set directory (e.g. a ``lacuna prepare ntp``
         output): provenance.json, one normalized NIfTI per target, and the
         optional per-lens products.
     lenses : list[str] or None
@@ -135,7 +135,7 @@ class Fingerprint(BaseAnalysis):
         streamline count).
     focal_score : {"mean", "share", "both"}, default "mean"
         Which focal aggregates to emit. ``mean`` (the default) is the mean of
-        the in-lesion PATTERN values (size-independent: the fingerprint
+        the in-lesion PATTERN values (size-independent: the profile
         shape); ``share`` is the fraction of the target's total DENSITY
         inside the lesion (size-coupled). Share is taken on the density
         because a sum needs a non-negative quantity with a real total -- on
@@ -152,13 +152,13 @@ class Fingerprint(BaseAnalysis):
         streamlines (size-coupled: how much of the target's connectivity
         was cut). ``both`` emits one result per aggregate
         (``..._structural_mean`` / ``..._structural_share``, exported as
-        ``desc-mean`` / ``desc-share`` fingerprint files). Each file always
+        ``desc-mean`` / ``desc-share`` profile files). Each file always
         carries both aggregates as ``mean``/``share`` TSV columns.
     functional_score : {"mean", "share", "both"}, default "mean"
         Which functional aggregates to emit. The lens reads the prepared
         per-target network maps under the lesion, so **no connectome is
         needed at run time**. ``mean`` (the default) is the in-lesion mean
-        of the network map (size-independent: the fingerprint shape);
+        of the network map (size-independent: the profile shape);
         ``share`` is the fraction of the target's whole-map positive mass
         inside the lesion (size-coupled). Read that denominator for what it
         is: the target's positive-coupling footprint under the connectome
@@ -167,10 +167,10 @@ class Fingerprint(BaseAnalysis):
         carries both aggregates plus ``share_left``/``share_right`` as TSV
         columns.
     normalize_targets : {"none", "demean", "zscore"}, default "none"
-        Normalize each subject's fingerprint ACROSS its targets before it is
+        Normalize each subject's profile ACROSS its targets before it is
         written. ``demean`` subtracts that subject's mean over targets;
         ``zscore`` also divides by their standard deviation. Both remove the
-        overall magnitude of the fingerprint -- which for most lenses tracks
+        overall magnitude of the profile -- which for most lenses tracks
         lesion size -- so what is left is its SHAPE: which targets stand out
         relative to the subject's own profile. ``zscore`` additionally removes
         how peaked the profile is. NaN targets stay NaN and are ignored by the
@@ -185,11 +185,11 @@ class Fingerprint(BaseAnalysis):
 
     Notes
     -----
-    **Cross-lens magnitudes are not comparable.** The three lenses' fingerprint
+    **Cross-lens magnitudes are not comparable.** The three lenses' profile
     *shapes* (the relative ranking of targets within one lesion) agree well --
     a cross-lens experiment across a 23-lesion cohort found within-lesion
     Spearman correlations of 0.56-0.79 between lens pairs. Their *magnitudes*
-    do not: the same experiment found the fingerprint L2 norm of the focal and
+    do not: the same experiment found the profile L2 norm of the focal and
     functional lenses anti-correlated at rho = -0.555 across lesions (and
     structural vs. functional at rho = -0.364; both measured under the
     earlier joint-fit/endpoint-mean pipeline -- the mechanism carries over).
@@ -198,11 +198,11 @@ class Fingerprint(BaseAnalysis):
     intersecting-streamline count grows (shrinking magnitude), while the
     functional lens's magnitude grows with seed signal-to-noise (largely
     streamline/network connectivity, not NT extremity). Concretely: a lesion
-    with an extreme focal or structural fingerprint tends to have a muted
+    with an extreme focal or structural profile tends to have a muted
     functional one, and vice versa.
     Combining lenses for downstream modelling (e.g. concatenating
-    ``fingerprint_<set>_focal``, ``_structural`` and ``_functional`` into one
-    feature vector) therefore requires standardizing each lens's fingerprint
+    ``profile_<set>_focal``, ``_structural`` and ``_functional`` into one
+    feature vector) therefore requires standardizing each lens's profile
     within lesion first (e.g. z-score each lens's target vector before
     concatenating) -- comparing or summing raw magnitudes across lenses will
     rank lesions in opposite orders depending on which lens dominates.
@@ -229,9 +229,9 @@ class Fingerprint(BaseAnalysis):
     #: subclass overrides it; everything else about the pipeline -- its
     #: display name, and the commands its errors tell a user to run -- is
     #: looked up in the registry rather than hardcoded here.
-    pipeline_method = "ntf"
+    pipeline_method = "ntp"
 
-    #: User-facing name; the class name 'Fingerprint' remains the results
+    #: User-facing name; the class name 'Profiling' remains the results
     #: key and registry identifier. Looked up in the pipeline registry by
     #: ``pipeline_method`` so it stays in sync with a single source of
     #: truth; resolves on the class itself (see ``_ClassProperty``) since
@@ -269,13 +269,13 @@ class Fingerprint(BaseAnalysis):
     #: covers ("share", size-coupled) -- the spatial counterpart of the
     #: structural lens's aggregate of the same name.
 
-    #: Per-subject normalization of a fingerprint ACROSS its targets, applied
+    #: Per-subject normalization of a profile ACROSS its targets, applied
     #: to every lens after scoring. "demean" subtracts the subject's mean over
     #: targets; "zscore" also divides by their standard deviation.
     NORMALIZATIONS = ("none", "demean", "zscore")
 
     #: Metadata entries normalized alongside ``value``: the alternative
-    #: aggregates of the same fingerprint. Statistics and counts (t, sd, se,
+    #: aggregates of the same profile. Statistics and counts (t, sd, se,
     #: n_subjects) are left in their own units -- rescaling them across
     #: targets would be meaningless.
     _NORMALIZED_METADATA = ("value", "mean", "share")
@@ -380,7 +380,7 @@ class Fingerprint(BaseAnalysis):
         """Load the atlas (one prepared reference-map set = one directory).
 
         Kept as a single-entry ``{name: set}`` dict: every downstream loop
-        (lens resolution, result naming ``fingerprint_<set>_<lens>``) keys
+        (lens resolution, result naming ``profile_<set>_<lens>``) keys
         on the set name recorded in the atlas's provenance.
         """
         if not (self.refset_dir / "provenance.json").exists():
@@ -453,7 +453,7 @@ class Fingerprint(BaseAnalysis):
     def _validate_inputs(self, mask_data: SubjectData) -> None:
         data = mask_data.mask_img.get_fdata()
         if not np.all(np.isin(np.unique(data), [0, 1])):
-            raise ValueError("Fingerprint requires a binary lesion mask (0 and 1 only).")
+            raise ValueError("Profiling requires a binary lesion mask (0 and 1 only).")
 
     @property
     def _needs_structural(self) -> bool:
@@ -498,7 +498,7 @@ class Fingerprint(BaseAnalysis):
         """Mean effective number of co-present networks under the lesion.
 
         One scalar per lesion, read off the prepared diversity map -- a
-        placement statistic, not a fingerprint: it says whether the lesion
+        placement statistic, not a profile: it says whether the lesion
         sits somewhere selective (few networks converge) or promiscuous
         (many do), which the 22-target profile cannot express because it is
         normalized within lesion.
@@ -510,7 +510,7 @@ class Fingerprint(BaseAnalysis):
         INDEPENDENT systems are present.
 
         Returns None when the atlas predates the diversity map, so an older
-        prepared atlas still scores its fingerprint instead of failing over an
+        prepared atlas still scores its profile instead of failing over an
         enrichment.
         """
         path = self._diversity_map_path(lens)
@@ -623,7 +623,7 @@ class Fingerprint(BaseAnalysis):
         if not prepared_list:
             warnings.warn(
                 f"All {len(mask_data_list)} subject(s) failed preparation; "
-                "no fingerprints computed.",
+                "no profiles computed.",
                 RuntimeWarning,
                 stacklevel=2,
             )
@@ -637,7 +637,7 @@ class Fingerprint(BaseAnalysis):
                 self._intersecting_streamline_ids(prepared.mask_img)
                 for prepared in progress_bar(
                     prepared_list,
-                    desc="ntf: streamline intersection",
+                    desc="ntp: streamline intersection",
                     unit="lesion",
                     total=len(prepared_list),
                 )
@@ -646,7 +646,7 @@ class Fingerprint(BaseAnalysis):
         results: list[SubjectData] = []
         assembly_iter = progress_bar(
             list(enumerate(prepared_list)),
-            desc="ntf: fingerprints",
+            desc="ntp: profiles",
             unit="lesion",
             total=len(prepared_list),
         )
@@ -686,7 +686,7 @@ class Fingerprint(BaseAnalysis):
     def _normalized(self, result: ParcelData) -> ParcelData:
         """Apply ``normalize_targets`` to one lens result, in place.
 
-        The mode is always recorded, so a fingerprint file states what was
+        The mode is always recorded, so a profile file states what was
         done to it even when nothing was.
         """
         result.metadata = {**(result.metadata or {}), "normalize_targets": self.normalize_targets}
@@ -700,7 +700,7 @@ class Fingerprint(BaseAnalysis):
         return result
 
     def _across_targets(self, values: dict[str, float], what: str) -> dict[str, float]:
-        """Center (and for zscore, scale) one fingerprint over its targets.
+        """Center (and for zscore, scale) one profile over its targets.
 
         NaN targets are ignored by the mean/SD and stay NaN. A profile that
         cannot be normalized -- no finite targets, or, for zscore, fewer than
@@ -715,7 +715,7 @@ class Fingerprint(BaseAnalysis):
             scale = float(finite.std(ddof=1)) if finite.size > 1 else 0.0
             if not scale > 0:
                 logger.warning(
-                    "Fingerprint: cannot z-score '%s' across targets (%d finite "
+                    "Profiling: cannot z-score '%s' across targets (%d finite "
                     "target(s), spread %.3g); all target scores are NaN.",
                     what,
                     int(finite.size),
@@ -755,7 +755,7 @@ class Fingerprint(BaseAnalysis):
         differ only in which column was copied into ``value``.
         """
         return ParcelData(
-            name=f"fingerprint_{set_name}_{lens}_{aggregate}",
+            name=f"profile_{set_name}_{lens}_{aggregate}",
             data=dict(values),
             region_labels=list(targets),
             aggregation_method=aggregate,
@@ -774,14 +774,14 @@ class Fingerprint(BaseAnalysis):
         """A per-lesion scalar as a ONE-ROW ``element``/``value`` table.
 
         A scalar is not a target, so it must not become a 23rd row of the
-        fingerprint: ``lacuna statistics`` builds its vector from every row
+        profile: ``lacuna statistics`` builds its vector from every row
         of ``value``, and a quantity on a different scale would join the
         same multiple-comparison family. Its own file keeps it out of that
         vector while still reaching a group table through the ordinary
         element/value path.
         """
         return ParcelData(
-            name=f"fingerprint_{set_name}_{lens}_{name}",
+            name=f"profile_{set_name}_{lens}_{name}",
             data={name: float("nan") if value is None else float(value)},
             region_labels=[name],
             aggregation_method=name,
@@ -825,7 +825,7 @@ class Fingerprint(BaseAnalysis):
         cerebellar lesion against a cortex-only ROI-painted set) scores NaN
         for every target. NaN is the honest value -- there is no data, and
         emitting 0.0 would put the lesion at the set's mean and rank it as
-        an ordinary result -- but a silent all-NaN fingerprint is not
+        an ordinary result -- but a silent all-NaN profile is not
         acceptable, so this warns naming the subject and set, and records
         ``n_voxels`` (0 in that case) in the result metadata so the count is
         visible in the sidecar.
@@ -907,7 +907,7 @@ class Fingerprint(BaseAnalysis):
         if n_voxels == 0:
             subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
             logger.warning(
-                "Fingerprint focal lens: lesion for '%s' has zero overlap with "
+                "Profiling focal lens: lesion for '%s' has zero overlap with "
                 "reference-map set '%s' (%d lesion voxel(s), none of them inside "
                 "the set's support). All %d target scores are NaN; the sidecar "
                 "records n_voxels=0. Check that the lesion and the set cover the "
@@ -1114,7 +1114,7 @@ class Fingerprint(BaseAnalysis):
         Two aggregates answer different questions; ``structural_score``
         selects which become results (``mean`` is the default; ``both``
         emits one result per aggregate — exported as ``desc-mean`` /
-        ``desc-share`` fingerprint files). Each result carries both aggregates as
+        ``desc-share`` profile files). Each result carries both aggregates as
         ``mean``/``share`` TSV columns, so either file is self-describing:
 
         ``mean`` -- the **per-streamline mean**: the mean weight per
@@ -1172,7 +1172,7 @@ class Fingerprint(BaseAnalysis):
         if n_intersecting == 0:
             subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
             logger.warning(
-                "Fingerprint structural lens: lesion for '%s' intersects NO "
+                "Profiling structural lens: lesion for '%s' intersects NO "
                 "streamline of %s for reference-map set '%s'. All %d target "
                 "scores are NaN; the sidecar records n_streamlines=0. Check "
                 "that the lesion and the tractogram cover the same territory "
@@ -1185,9 +1185,9 @@ class Fingerprint(BaseAnalysis):
         elif n_intersecting < _MIN_RELIABLE_STREAMLINES:
             subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
             logger.warning(
-                "Fingerprint structural lens: lesion for '%s' intersects only "
+                "Profiling structural lens: lesion for '%s' intersects only "
                 "%d streamline(s) in reference-map set '%s' (below the "
-                "reliability floor of %d). The structural fingerprint is "
+                "reliability floor of %d). The structural profile is "
                 "poorly sampled and should be interpreted alongside the "
                 "per-target standard error reported in the sidecar's 'se' "
                 "metadata.",
@@ -1352,7 +1352,7 @@ class Fingerprint(BaseAnalysis):
         """Read the prepared functional network maps under the lesion.
 
         Two aggregates per target -- ``mean``, the mean network-map value
-        across in-lesion voxels (size-independent, the fingerprint shape),
+        across in-lesion voxels (size-independent, the profile shape),
         and ``share``, the fraction of that target's whole-map positive
         mass that falls inside the lesion (a Boes-style network-damage
         magnitude that grows with lesion size).
@@ -1454,7 +1454,7 @@ class Fingerprint(BaseAnalysis):
         if not any(np.isfinite(v) for v in mean_vals.values()):
             subject_id = mask_data.metadata.get("subject_id", "sub-unknown")
             logger.warning(
-                "Fingerprint functional (spatial): lesion for '%s' has zero overlap "
+                "Profiling functional (spatial): lesion for '%s' has zero overlap "
                 "with the functional network maps of set '%s'; all target scores "
                 "are NaN.",
                 subject_id,

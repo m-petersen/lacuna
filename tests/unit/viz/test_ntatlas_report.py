@@ -109,20 +109,20 @@ class TestBuildNtatlasReport:
         assert 'src="target-' not in html
 
 
-class TestFingerprintRadar:
+class TestProfilingRadar:
     def test_axis_order_is_system_then_alphabet(self):
-        from lacuna.viz.ntatlas import fingerprint_axis_order
+        from lacuna.viz.ntatlas import profile_axis_order
 
         # Dopamine (D1, DAT) < Serotonin (5HT1a) alphabetically by system;
         # unknown targets trail in 'Other'.
-        ordered = fingerprint_axis_order(["5HT1a", "FOO", "DAT", "D1"])
+        ordered = profile_axis_order(["5HT1a", "FOO", "DAT", "D1"])
         assert ordered == ["D1", "DAT", "5HT1a", "FOO"]
 
     def test_radar_renders_png_with_nans(self, tmp_path):
-        from lacuna.viz.ntatlas import render_fingerprint_radar
+        from lacuna.viz.ntatlas import render_profile_radar
 
         values = {"D1": 0.4, "DAT": -0.2, "5HT1a": float("nan"), "FOO": 0.1}
-        out = render_fingerprint_radar(
+        out = render_profile_radar(
             values, title="functional lens", output_path=tmp_path / "radar.png"
         )
         assert out.exists()
@@ -131,7 +131,7 @@ class TestFingerprintRadar:
 
 class TestNtfTableRendering:
     def test_target_header_and_signed_value_ordering(self):
-        """ntf tables label the rows 'target' and rank by signed value
+        """ntp tables label the rows 'target' and rank by signed value
         descending -- a large negative must sort last, not first."""
         from lacuna.core.data_types import ParcelData
         from lacuna.viz.renderers.parcel_data import render_table
@@ -246,7 +246,7 @@ class TestLesionOverlapFacet:
 class TestDiversitySection:
     """The atlas-level diversity map must be rendered, once.
 
-    It is written by `prepare ntf` into the atlas directory but has no target
+    It is written by `prepare ntp` into the atlas directory but has no target
     axis, so it has no row in the per-target grid -- before this it existed on
     disk and appeared nowhere a reader would look.
     """

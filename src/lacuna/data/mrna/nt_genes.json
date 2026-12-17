@@ -1,5 +1,5 @@
 {
-  "_comment": "ntf's PET targets mapped to their canonical genes, so a neurotransmitter fingerprint and a transcriptomic one share one axis set and overlay on a single radar. Six targets have an empty gene list: HTR1B, HTR6, SLC6A4 (5HTT), SLC6A3 (DAT), SLC18A3 (VAChT) and SLC6A2 (NET) are absent from the AHBA table, having failed NiSpace's donor-to-donor stability filter (mean Spearman r > 0.2) -- the known weakness for monoamine transporters. They stay as axes so the two fingerprints remain comparable, and score NaN. D23 and A4B2 are partial: DRD3 and CHRNB2 are absent for the same reason.",
+  "_comment": "ntp's PET targets mapped to their canonical genes, so a neurotransmitter profile and a transcriptomic one share one axis set and overlay on a single radar. Six targets have an empty gene list: HTR1B, HTR6, SLC6A4 (5HTT), SLC6A3 (DAT), SLC18A3 (VAChT) and SLC6A2 (NET) are absent from the AHBA table, having failed NiSpace's donor-to-donor stability filter (mean Spearman r > 0.2) -- the known weakness for monoamine transporters. They stay as axes so the two profiles remain comparable, and score NaN. D23 and A4B2 are partial: DRD3 and CHRNB2 are absent for the same reason.",
   "sets": {
     "5HT1a": ["HTR1A"],
     "5HT1b": [],

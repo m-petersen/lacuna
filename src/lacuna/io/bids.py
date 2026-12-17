@@ -578,7 +578,7 @@ def export_parcel_data(
 
     # Create DataFrame. The label column is 'element', not 'region': the rows
     # of a ParcelData are atlas parcels for fd/afnm/snm but reference-map
-    # targets (a receptor, a gene, a microstructural measure) for ntf, and
+    # targets (a receptor, a gene, a microstructural measure) for ntp, and
     # 'element' is the name MRtrix's vectorstats -- the consumer of these
     # files in `lacuna statistics` -- gives a row of a value vector.
     df = pd.DataFrame([{"element": k, "value": v} for k, v in parcel_data.data.items()])
@@ -943,22 +943,22 @@ def export_bids_derivatives(
 
                 # ParcelData -> TSV (goes to anat/ for BIDS compliance)
                 elif isinstance(value, ParcelDataType) and export_parcel_data:
-                    from ..reference.pipelines import is_fingerprint_class
+                    from ..reference.pipelines import is_profiling_class
 
-                    if is_fingerprint_class(_namespace):
-                        # Fingerprint (ntf, tf, ...) results: a lens-<lens>
-                        # entity and a dedicated 'fingerprint' suffix instead
+                    if is_profiling_class(_namespace):
+                        # Profiling (ntp, tf, ...) results: a lens-<lens>
+                        # entity and a dedicated 'profile' suffix instead
                         # of atlas/parcelstats. Dispatched on the namespace
                         # (the analysis class that produced the result), not
-                        # on duck-typed metadata keys, so a non-fingerprint
+                        # on duck-typed metadata keys, so a non-profile
                         # ParcelData can never be misrouted here. This covers
-                        # every registered fingerprint pipeline's analysis
+                        # every registered profile pipeline's analysis
                         # class, not one hardcoded name. The reference-map set
                         # is not in the filename: each pipeline runs against
                         # one set at a time, so the entity would be constant
                         # noise. It stays in the JSON sidecar's metadata.
-                        ntf_metadata = value.metadata or {}
-                        lens = ntf_metadata.get("lens")
+                        ntp_metadata = value.metadata or {}
+                        lens = ntp_metadata.get("lens")
                         # Every lens now reports one of two aggregates
                         # ("mean"/"share"), recorded in a desc entity so both
                         # can coexist in one output directory. Focal is
@@ -966,24 +966,24 @@ def export_bids_derivatives(
                         # results, and without a desc they would collide on
                         # one filename and silently overwrite each other.
                         desc = (
-                            to_bids_label(str(ntf_metadata["method"]))
+                            to_bids_label(str(ntp_metadata["method"]))
                             if lens in ("focal", "functional", "structural")
-                            and ntf_metadata.get("method")
+                            and ntp_metadata.get("method")
                             else None
                         )
                         try:
                             method_entity = METHOD_ABBREVIATIONS[_namespace]
                         except KeyError:
-                            # is_fingerprint_class already confirmed _namespace
-                            # names a registered fingerprint pipeline's
+                            # is_profiling_class already confirmed _namespace
+                            # names a registered profile pipeline's
                             # analysis class, so a missing entry here is a
                             # registry inconsistency (a new pipeline added to
-                            # FINGERPRINT_PIPELINES without a matching
+                            # PROFILING_PIPELINES without a matching
                             # METHOD_ABBREVIATIONS entry), not a real "unknown
                             # class" case. Fail loudly instead of silently
-                            # mislabeling the outputs as ntf.
+                            # mislabeling the outputs as ntp.
                             raise BidsError(
-                                f"{_namespace!r} is registered as a fingerprint pipeline's "
+                                f"{_namespace!r} is registered as a profile pipeline's "
                                 "analysis class but has no METHOD_ABBREVIATIONS entry; add "
                                 "one so its outputs aren't mislabeled."
                             ) from None
@@ -991,7 +991,7 @@ def export_bids_derivatives(
                             method=method_entity,
                             lens=lens,
                             desc=desc,
-                            suffix="fingerprint",
+                            suffix="profile",
                         )
                     else:
                         bf = BidsFilename.from_result_key(key, "values", namespace=_namespace)
@@ -1349,7 +1349,7 @@ def validate_bids_derivatives(
 def aggregate_parcelstats(
     derivatives_dir: str | Path,
     output_dir: str | Path | None = None,
-    pattern: str | Sequence[str] = ("*_parcelstats.tsv", "*_fingerprint.tsv"),
+    pattern: str | Sequence[str] = ("*_parcelstats.tsv", "*_profile.tsv"),
     overwrite: bool = False,
     label_filter: str | None = None,
     analysis_filter: str | None = None,
@@ -1361,7 +1361,7 @@ def aggregate_parcelstats(
     Scans a BIDS derivatives directory for parcelstats TSV files and combines
     them into single TSV files per output type, with each row representing a
     subject and each column representing one element of the subject vector
-    (a brain region for fd/fnm/snm/afnm, a reference-map target for ntf).
+    (a brain region for fd/fnm/snm/afnm, a reference-map target for ntp).
 
     This is the "group" analysis level, similar to fMRIprep's group analysis.
 
@@ -1372,10 +1372,10 @@ def aggregate_parcelstats(
     output_dir : str or Path, optional
         Output directory for group-level TSV files. If None, uses
         derivatives_dir root.
-    pattern : str or sequence of str, default=("*_parcelstats.tsv", "*_fingerprint.tsv")
+    pattern : str or sequence of str, default=("*_parcelstats.tsv", "*_profile.tsv")
         Glob pattern(s) to match. A single pattern matches only that glob;
         the default matches both regular parcelstats outputs (fd, fnm,
-        snm, afnm) and Fingerprint (ntf) ``*_fingerprint.tsv`` outputs.
+        snm, afnm) and Profiling (ntp) ``*_profile.tsv`` outputs.
     overwrite : bool, default=False
         Overwrite existing group-level files.
     label_filter : str, optional
@@ -1435,7 +1435,7 @@ def aggregate_parcelstats(
 
     if not parcelstats_files:
         raise BidsError(
-            f"No element tables (*_parcelstats.tsv / *_fingerprint.tsv) found "
+            f"No element tables (*_parcelstats.tsv / *_profile.tsv) found "
             f"matching {patterns!r} in {derivatives_dir}"
         )
 
@@ -1471,15 +1471,15 @@ def aggregate_parcelstats(
                 ["afnm", "acceleratedfunctionalnetworkmapping"],
                 ["afnmstatistics", "lesionweights"],
             ),
-            "neurotransmitterfingerprinting": (
-                ["ntf", "neurotransmitterfingerprinting"],
+            "neurotransmitterprofiling": (
+                ["ntp", "neurotransmitterprofiling"],
                 [],
             ),
-            "ntf": (["ntf", "neurotransmitterfingerprinting"], []),
-            # The analysis class is named Fingerprint; accept that spelling too
+            "ntp": (["ntp", "neurotransmitterprofiling"], []),
+            # The analysis class is named Profiling; accept that spelling too
             # so a user filtering by the class name gets the same files as
             # filtering by the CLI target name.
-            "fingerprint": (["ntf", "neurotransmitterfingerprinting"], []),
+            "profile": (["ntp", "neurotransmitterprofiling"], []),
         }
         filter_lower = analysis_filter.lower()
         method_kw, desc_kw = _analysis_patterns.get(filter_lower, ([filter_lower], []))
@@ -1675,7 +1675,7 @@ def format_collect_overview(
     if not by_type:
         return (
             f"No collectable element tables found in {derivatives_dir}.\n"
-            "Expected '*_parcelstats.tsv' or '*_fingerprint.tsv' under sub-*/ directories."
+            "Expected '*_parcelstats.tsv' or '*_profile.tsv' under sub-*/ directories."
         )
 
     complete = set().union(*by_type.values())
