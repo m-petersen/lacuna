@@ -330,7 +330,7 @@ class Profiling(BaseAnalysis):
         #: :meth:`_hemisphere_masks`.
         self._hemi_cache: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
         #: Lazily-read diversity map and its one-time missing-file warning.
-        self._diversity_map_data: dict[tuple[str, str], np.ndarray] = {}
+        self._diversity_map_data: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
         self._diversity_missing_warned: set[tuple[str, str]] = set()
         if normalize_targets not in self.NORMALIZATIONS:
             raise ValueError(
@@ -564,17 +564,16 @@ class Profiling(BaseAnalysis):
 
         cached = self._diversity_map_data.get((set_name, lens))
         if cached is None:
-            cached = np.asarray(nib.load(path).dataobj)
+            img = nib.load(path)
+            cached = (np.asarray(img.dataobj), img.affine)
             self._diversity_map_data[(set_name, lens)] = cached
-        if lesion is None:
-            lesion = self._lesion_on_set_grid(self._refsets[set_name], mask_data.mask_img)
-        if cached.shape != lesion.shape:
-            raise ReferenceSetError(
-                f"Diversity map for set '{set_name}' is not on the atlas grid "
-                f"({cached.shape} vs {lesion.shape}); rebuild with "
-                f"{self._prepare_hint(set_name, '--func-connectome-path <connectome> --overwrite')}"
-            )
-        vals = cached[lesion]
+        data, affine = cached
+        # A lesion the caller already has is reused only when it is on this
+        # map's grid: the functional diversity map sits on the connectome's
+        # grid, the focal one on the set's.
+        if lesion is None or lesion.shape != data.shape:
+            lesion = self._lesion_on_grid(mask_data.mask_img, data.shape, affine)
+        vals = data[lesion]
         vals = vals[np.isfinite(vals)]
         return float(vals.mean()) if vals.size else float("nan")
 
@@ -1005,22 +1004,38 @@ class Profiling(BaseAnalysis):
     def _lesion_on_set_grid(refset: ReferenceMapSet, mask_img: nib.Nifti1Image) -> np.ndarray:
         """Return the lesion as a boolean array on the set's exact voxel grid."""
         reference_img = refset.get_map(refset.targets[0])  # grid template only
-        grids_match = mask_img.shape == reference_img.shape and np.allclose(
-            mask_img.affine, reference_img.affine, atol=1e-4
+        return Profiling._lesion_on_grid(mask_img, reference_img.shape[:3], reference_img.affine)
+
+    @staticmethod
+    def _lesion_on_grid(
+        mask_img: nib.Nifti1Image, shape: tuple[int, ...], affine: np.ndarray
+    ) -> np.ndarray:
+        """Return the lesion as a boolean array on the grid ``(shape, affine)``.
+
+        The lenses read maps on different grids: the target maps sit on the
+        set's grid, the functional network and diversity maps on the grid of
+        the connectome they were built from. A set whose maps are finer than
+        the connectome (the 1 mm mRNA maps against the 2 mm GSP1000) has
+        both, so each lens moves the lesion onto the grid it reads.
+        """
+        shape = tuple(shape)
+        grids_match = tuple(mask_img.shape[:3]) == shape and np.allclose(
+            mask_img.affine, affine, atol=1e-4
         )
         if grids_match:
             return np.asarray(mask_img.dataobj).astype(bool)
 
-        from nilearn.image import resample_to_img
+        from nilearn.image import resample_img
 
-        resampled = resample_to_img(
+        resampled = resample_img(
             mask_img,
-            reference_img,
+            target_affine=affine,
+            target_shape=shape,
             interpolation="nearest",
             force_resample=True,
             copy_header=True,
         )
-        return resampled.get_fdata().astype(bool)
+        return np.asarray(resampled.dataobj).astype(bool)
 
     # ------------------------------------------------------------------
     # Structural lens
@@ -1420,8 +1435,11 @@ class Profiling(BaseAnalysis):
         """
 
         refset = self._refsets[set_name]
-        lesion = self._lesion_on_set_grid(refset, mask_data.mask_img)
         self._check_networkmaps(set_name)
+        # The network maps live on the connectome's grid, which need not be
+        # the set's (1 mm mRNA maps, 2 mm GSP1000); read them on their own.
+        grid_data, _, grid_affine = self._networkmap_array(set_name, refset.targets[0])
+        lesion = self._lesion_on_grid(mask_data.mask_img, grid_data.shape, grid_affine)
 
         mean_vals: dict[str, float] = {}
         share: dict[str, float] = {}
@@ -1438,6 +1456,13 @@ class Profiling(BaseAnalysis):
         right_idx: np.ndarray | None = None
         for target in refset.targets:
             data, flat, affine = self._networkmap_array(set_name, target)
+            if data.shape != lesion.shape or not np.allclose(affine, grid_affine, atol=1e-4):
+                raise ReferenceSetError(
+                    f"Functional network map for target '{target}' is not on the "
+                    f"grid of the set's other network maps ({data.shape} vs "
+                    f"{lesion.shape}); rebuild with "
+                    f"{self._prepare_hint(set_name, '--func-connectome-path <connectome> --overwrite')}"
+                )
             if hemis is None:
                 hemis = self._hemisphere_masks(affine, data.shape)
                 flat_idx = np.flatnonzero(np.ascontiguousarray(lesion).reshape(-1))
@@ -1445,12 +1470,6 @@ class Profiling(BaseAnalysis):
                 right_flat = np.ascontiguousarray(hemis[1]).reshape(-1)[flat_idx]
                 left_idx = flat_idx[left_flat]
                 right_idx = flat_idx[right_flat]
-            if data.shape != lesion.shape:
-                raise ReferenceSetError(
-                    f"Functional network map for target '{target}' is not on the "
-                    f"atlas grid ({data.shape} vs {lesion.shape}); rebuild with "
-                    f"{self._prepare_hint(set_name, '--func-connectome-path <connectome> --overwrite')}"
-                )
             vals = flat[flat_idx]
             vals = vals[np.isfinite(vals)]
             mean_vals[target] = float(vals.mean()) if vals.size else float("nan")

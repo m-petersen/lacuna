@@ -858,6 +858,43 @@ class TestFunctionalSpatial:
                 float(vals[vals > 0].sum() / total), rel=1e-6
             )
 
+    def test_set_finer_than_the_connectome(self, tmp_path, small_refset, fake_connectome):
+        """A set on a finer grid than its network maps (the 1 mm mRNA maps
+        against the 2 mm GSP1000): the functional lens reads the lesion on
+        the network maps' grid. It used to index the 2 mm maps with 1 mm
+        voxel indices and fail with an IndexError."""
+        from lacuna.analysis.profiling import Profiling
+
+        fine_maps = {}
+        for target in small_refset.targets:
+            coarse = np.asarray(small_refset.get_map(target).dataobj)
+            fine = coarse.repeat(2, 0).repeat(2, 1).repeat(2, 2)
+            fine_maps[target] = nib.Nifti1Image(fine, np.diag([1.0, 1.0, 1.0, 1.0]))
+        fine_set = ReferenceMapSet(
+            name="small", maps=fine_maps, space=SPACE, resolution=1.0, domain="custom"
+        )
+        root = tmp_path / "fine"
+        save_set(fine_set, root)
+        build_functional_product(fine_set, connectome_path=fake_connectome, output_dir=root)
+        netmap0 = nib.load(root / "target-T1_lens-functional_networkmap.nii.gz")
+        assert netmap0.shape == MASK_SHAPE  # maps on the connectome grid
+
+        result = (
+            Profiling(refset_dir=root, lenses=["functional"], functional_score="mean")
+            .run(_lesion_subject())
+            .results["Profiling"]["profile_small_functional_mean"]
+        )
+        lesion = np.zeros(MASK_SHAPE, dtype=bool)
+        for x, y, z in LESION_COORDS:
+            lesion[x, y, z] = True
+        for target in ("T1", "T2"):
+            whole = np.asarray(
+                nib.load(root / f"target-{target}_lens-functional_networkmap.nii.gz").dataobj
+            )
+            vals = whole[lesion]
+            vals = vals[np.isfinite(vals)]
+            assert result.data[target] == pytest.approx(float(vals.mean()), rel=1e-6)
+
     def test_spatial_score_share_promotes_the_share(self, prepared_atlas):
         """--spatial-score share: value = share of positive in-lesion
         network-map values; the mean rides along as a column."""
