@@ -477,6 +477,55 @@ class TestEndToEndExport:
         assert sidecar_data["Metadata"]["lens"] == "focal"
 
     @pytest.mark.fast
+    def test_source_both_writes_one_profile_per_source(self, bids_root, tmp_path):
+        from lacuna.cli.main import main
+
+        atlas = tmp_path / "ntatlas"
+        save_set(_make_refset("pet"), atlas / "pet")
+        save_set(_make_refset("mrna"), atlas / "mrna")
+        output_dir = tmp_path / "output"
+        result = main(
+            [
+                "run",
+                "ntp",
+                str(bids_root),
+                str(output_dir),
+                "--ntatlas-dir",
+                str(atlas),
+                "--source",
+                "both",
+                "--mask-space",
+                SPACE,
+                "--lenses",
+                "focal",
+            ]
+        )
+        assert result == 0
+        anat = output_dir / "sub-01" / "anat"
+        for source in ("pet", "mrna"):
+            path = (
+                anat
+                / f"sub-01_label-lesion_method-ntp_source-{source}_lens-focal_desc-mean_profile.tsv"
+            )
+            assert path.exists(), sorted(p.name for p in anat.iterdir())
+            meta = json.loads(path.with_suffix(".json").read_text())["Metadata"]
+            assert meta["source"] == source
+            assert meta["refset_dir"] == str(atlas / source)
+
+    @pytest.mark.fast
+    def test_default_source_is_pet(self, bids_root, tmp_path):
+        from lacuna.cli.main import main
+
+        atlas = tmp_path / "ntatlas"
+        save_set(_make_refset("pet"), atlas / "pet")
+        save_set(_make_refset("mrna"), atlas / "mrna")
+        output_dir = tmp_path / "output"
+        args = ["run", "ntp", str(bids_root), str(output_dir), "--ntatlas-dir", str(atlas)]
+        assert main([*args, "--mask-space", SPACE, "--lenses", "focal"]) == 0
+        names = sorted(p.name for p in (output_dir / "sub-01" / "anat").glob("*_profile.tsv"))
+        assert names and all("source-pet" in n for n in names), names
+
+    @pytest.mark.fast
     def test_normalize_targets_zscores_the_written_values(self, bids_root, reference_dir, tmp_path):
         """--normalize-targets zscore rewrites 'value' as a per-subject
         z-score across targets, and the sidecar says so."""

@@ -79,6 +79,13 @@ def _run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    source = args.source
+    if source is not None and not is_profiling_analysis:
+        print(
+            f"Error: --source applies to profile (ntp) features only, not '{args.analysis}'.",
+            file=sys.stderr,
+        )
+        return 1
     qualifier = args.atlas
 
     matches = [f for f in features if f.analysis == args.analysis and f.token == args.feature]
@@ -98,6 +105,17 @@ def _run(args: argparse.Namespace) -> int:
             )
             return 1
         matches = scored
+    if source is not None:
+        sourced = [f for f in matches if f.source == source]
+        if matches and not sourced:
+            available = ", ".join(sorted({f.source or "-" for f in matches}))
+            print(
+                f"Error: --source '{source}' does not exist for "
+                f"'{args.analysis} {args.feature}'; available: {available}",
+                file=sys.stderr,
+            )
+            return 1
+        matches = sourced
     if qualifier is not None:
         if matches and all(f.kind == "voxel" for f in matches):
             print(
@@ -116,6 +134,16 @@ def _run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         print(format_overview(features, args.derivatives_dir))
+        return 1
+    if len(matches) > 1 and len({f.source for f in matches}) > 1:
+        # one lens profiled against several sources (run ntp --source both)
+        available = ", ".join(sorted({f.source or "-" for f in matches}))
+        print(
+            f"Error: measure '{args.feature}' is ambiguous for analysis "
+            f"'{args.analysis}' — it was exported for several reference-map "
+            f"sources; select one with --source ({available})",
+            file=sys.stderr,
+        )
         return 1
     if len(matches) > 1:
         atlases = {f.atlas for f in matches}

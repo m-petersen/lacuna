@@ -20,8 +20,9 @@ the measure.
   addressable from the CLI (see ``discover_features``).
 - profile (ntp) features: ``*_profile.tsv`` files with
   ``method-`` and ``lens-`` entities, also parcel-kind. Measure =
-  ``lens`` (e.g. ``focal``, ``functional``); no element space — ntp runs
-  against one reference-map set at a time, so nothing needs naming.
+  ``lens`` (e.g. ``focal``, ``functional``); no element space. A
+  ``source-`` entity (``pet``, ``mrna``) keeps the profiles of a
+  multi-source atlas apart.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ class FeatureInfo:
     kind: str  # "voxel" or "parcel"
     desc: str | None  # desc entity (lens for ntp); None if absent
     atlas: str | None  # element space: the atlas; None for voxel and ntp
+    source: str | None = None  # ntp reference-map source (pet, mrna); None if absent
     files: SubjectFiles = field(default_factory=dict)
 
     @property
@@ -72,7 +74,8 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
       is addressed as ``lacuna statistics <dir> <analysis> <atlas>`` —
       the same string as before this file gained a ``desc`` entity.
     - ``*_profile.tsv`` with ``method-`` and ``lens-`` (ntp outputs)
-      → parcel feature, measure = ``lens``, no element space.
+      → parcel feature, measure = ``lens``, no element space; the
+      ``source`` entity, when present, is part of the feature identity.
 
     Files without the required entities (e.g. lesion masks) are ignored.
     """
@@ -80,7 +83,7 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
     if not derivatives_dir.is_dir():
         raise StatisticsError(f"Derivatives directory not found: {derivatives_dir}")
 
-    groups: dict[tuple[str, str, str | None, str, str | None], SubjectFiles] = {}
+    groups: dict[tuple[str, str, str | None, str, str | None, str | None], SubjectFiles] = {}
 
     for path in sorted(derivatives_dir.glob("sub-*/**/*")):
         if not path.is_file():
@@ -95,12 +98,12 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
             # the measure is the desc; with no desc there is no measure
             # name, so fall back to the atlas as the token. The key still
             # carries the atlas, so it stays unique per element space.
-            key = (method, desc or atlas, desc, "parcel", atlas)
+            key = (method, desc or atlas, desc, "parcel", atlas, None)
         elif name.endswith("_profile.tsv"):
             # Profiling (ntp) outputs: a lens-<lens> entity instead of
             # atlas/desc. The lens is the measure (the CLI token); there
-            # is no element space, since one ntp run covers one
-            # reference-map set.
+            # is no element space; the source entity (pet/mrna) separates
+            # the sets of a multi-source atlas.
             entities = _parse_bids_filename(name)
             method, lens, sub = (
                 entities.get("method"),
@@ -113,23 +116,31 @@ def discover_features(derivatives_dir: str | Path) -> list[FeatureInfo]:
             # structural mean/share files) keeps variants of one lens
             # apart; collapsing them would leave subjects with several
             # candidate files per feature.
-            key = (method, lens, entities.get("desc"), "parcel", None)
+            key = (method, lens, entities.get("desc"), "parcel", None, entities.get("source"))
         elif name.endswith(".nii.gz"):
             entities = _parse_bids_filename(name)
             method, desc, sub = entities.get("method"), entities.get("desc"), entities.get("sub")
             if not (method and desc and sub):
                 continue
-            key = (method, desc, desc, "voxel", None)
+            key = (method, desc, desc, "voxel", None, None)
         else:
             continue
         subject = f"sub-{entities['sub']}"
         groups.setdefault(key, {}).setdefault(subject, []).append((path, entities))
 
     features = [
-        FeatureInfo(analysis=method, token=token, desc=desc, kind=kind, atlas=atlas, files=files)
-        for (method, token, desc, kind, atlas), files in groups.items()
+        FeatureInfo(
+            analysis=method,
+            token=token,
+            desc=desc,
+            kind=kind,
+            atlas=atlas,
+            source=source,
+            files=files,
+        )
+        for (method, token, desc, kind, atlas, source), files in groups.items()
     ]
-    features.sort(key=lambda f: (f.analysis, f.token, f.atlas or ""))
+    features.sort(key=lambda f: (f.analysis, f.token, f.atlas or "", f.source or ""))
     return features
 
 
@@ -146,9 +157,14 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
     # The variant column carries the desc entity when it names something the
     # measure does not (ntp --score variants of one lens); a desc that IS the
     # measure (fd damagepct, fnm tmap) would just repeat the column.
+    # the source column (ntp pet/mrna) only appears when a profile has one
+    show_source = any(f.source for f in features)
     header = ["analysis", "measure", "variant", "atlas", "kind", "subjects"]
-    rows = [
-        [
+    if show_source:
+        header.insert(3, "source")
+    rows = []
+    for f in features:
+        row = [
             f.analysis,
             f.token,
             f.desc if f.desc and f.desc != f.token else "-",
@@ -156,8 +172,9 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
             f.kind,
             str(f.n_subjects),
         ]
-        for f in features
-    ]
+        if show_source:
+            row.insert(3, f.source or "-")
+        rows.append(row)
     widths = [max(len(header[i]), *(len(r[i]) for r in rows)) for i in range(len(header))]
 
     def fmt(row: list[str]) -> str:
@@ -167,8 +184,8 @@ def format_overview(features: list[FeatureInfo], derivatives_dir: str | Path) ->
     lines += [fmt(r) for r in rows]
     lines += [
         "",
-        "The <measure> column is the CLI feature token; the atlas and variant only",
-        "have to be named when one measure exists in several. Ready-to-copy commands:",
+        "The <measure> column is the CLI feature token; the atlas, variant and source",
+        "only have to be named when one measure exists in several. Ready-to-copy commands:",
         "",
     ]
     lines += [f"  {feature_command(f, derivatives_dir, features)}" for f in features]
@@ -202,5 +219,7 @@ def feature_command(
     # told apart by --score, not by the element-space flag
     if len({f.desc for f in same_token}) > 1 and feature.desc:
         parts += ["--score", feature.desc]
+    if len({f.source for f in same_token}) > 1 and feature.source:
+        parts += ["--source", feature.source]
     parts += ["--design design.tsv --contrasts contrasts.txt"]
     return " ".join(parts)

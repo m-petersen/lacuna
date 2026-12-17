@@ -228,8 +228,8 @@ class TestBidsFilenameStr:
         )
 
     def test_entity_ordering_lens(self):
-        """lens sits between atlas and desc (ntp's Profiling export); the
-        reference-map set is not a filename entity."""
+        """lens sits between atlas and desc (ntp's Profiling export); a
+        flat reference set has no source entity."""
         bf = BidsFilename(
             method="ntp",
             lens="functional",
@@ -238,6 +238,17 @@ class TestBidsFilenameStr:
         )
         result = str(bf)
         assert result == "method-ntp_lens-functional_desc-temporal_profile"
+
+    def test_entity_ordering_source(self):
+        """source (pet/mrna of a multi-source atlas) sits before lens."""
+        bf = BidsFilename(
+            method="ntp",
+            source="mrna",
+            lens="functional",
+            desc="mean",
+            suffix="profile",
+        )
+        assert str(bf) == "method-ntp_source-mrna_lens-functional_desc-mean_profile"
 
     def test_omit_none_fields(self):
         """None fields are omitted from output."""

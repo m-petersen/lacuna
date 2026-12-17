@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import logging
 import warnings
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -120,9 +121,14 @@ class Profiling(BaseAnalysis):
     Parameters
     ----------
     refset_dir : str or Path
-        A prepared reference-set directory (e.g. a ``lacuna prepare ntp``
-        output): provenance.json, one normalized NIfTI per target, and the
-        optional per-lens products.
+        The atlas directory. Either one prepared reference set
+        (provenance.json, one normalized NIfTI per target, the optional
+        per-lens products), or -- the bundled ntp layout -- one such set per
+        source in a subdirectory (``pet/``, ``mrna/``).
+    sources : sequence of str or None
+        Which sources to score when *refset_dir* holds several (ntp: "pet",
+        "mrna"). None (default) scores the pipeline's default sources (ntp:
+        pet). Each scored set's results record their ``source``.
     lenses : list[str] or None
         Lenses to compute (``"focal"``, ``"structural"``, ``"functional"``).
         None (default) auto-selects per set: focal always; structural when a
@@ -284,6 +290,7 @@ class Profiling(BaseAnalysis):
         self,
         refset_dir: str | Path,
         lenses: list[str] | None = None,
+        sources: Sequence[str] | None = None,
         tractogram_path: str | Path | None = None,
         structural_score: str = "mean",
         functional_score: str = "mean",
@@ -323,8 +330,8 @@ class Profiling(BaseAnalysis):
         #: :meth:`_hemisphere_masks`.
         self._hemi_cache: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
         #: Lazily-read diversity map and its one-time missing-file warning.
-        self._diversity_map_data: dict[str, np.ndarray] = {}
-        self._diversity_missing_warned: set[str] = set()
+        self._diversity_map_data: dict[tuple[str, str], np.ndarray] = {}
+        self._diversity_missing_warned: set[tuple[str, str]] = set()
         if normalize_targets not in self.NORMALIZATIONS:
             raise ValueError(
                 f"normalize_targets must be one of {self.NORMALIZATIONS}, "
@@ -343,6 +350,10 @@ class Profiling(BaseAnalysis):
         if self.tractogram_path is not None and not self.tractogram_path.exists():
             raise ReferenceSetError(f"--tractogram-path does not exist: {self.tractogram_path}")
         self._requested_lenses = list(lenses) if lenses is not None else None
+        self._requested_sources = tuple(sources) if sources is not None else None
+        #: set name -> its directory / its source (None for a flat set).
+        self._set_dirs: dict[str, Path] = {}
+        self._set_sources: dict[str, str | None] = {}
 
         self._refsets: dict[str, ReferenceMapSet] = self._load_sets()
         self._structural_products: dict[str, StructuralProduct] = {}
@@ -377,27 +388,48 @@ class Profiling(BaseAnalysis):
         return f"{hint} {extra_flag}".rstrip()
 
     def _load_sets(self) -> dict[str, ReferenceMapSet]:
-        """Load the atlas (one prepared reference-map set = one directory).
+        """Load the reference set(s) to score, keyed by set name.
 
-        Kept as a single-entry ``{name: set}`` dict: every downstream loop
-        (lens resolution, result naming ``profile_<set>_<lens>``) keys
-        on the set name recorded in the atlas's provenance.
+        Every downstream loop (lens resolution, result naming
+        ``profile_<set>_<lens>``) keys on the set name recorded in each
+        set's provenance; the directory and source of each are kept beside
+        it, because products and network maps live in the set's OWN
+        directory.
         """
-        if not (self.refset_dir / "provenance.json").exists():
-            pipeline = self._pipeline
-            raise ReferenceSetError(
-                f"{self.refset_dir} is not a prepared reference-map set (no "
-                f"provenance.json). Fetch the bundled {pipeline.domain} set "
-                f"first: {pipeline.fetch_command} --output-dir {self.refset_dir}"
-            )
-        refset = load_set(self.refset_dir)
-        return {refset.name: refset}
+        from lacuna.reference.pipelines import resolve_set_dirs
+
+        pipeline = self._pipeline
+        requested = self._requested_sources
+        if requested is None:
+            requested = pipeline.default_sources or None
+        sets: dict[str, ReferenceMapSet] = {}
+        for source, set_dir in resolve_set_dirs(self.refset_dir, pipeline, requested).items():
+            refset = load_set(set_dir)
+            if refset.name in sets:
+                raise ReferenceSetError(
+                    f"Sources {self._set_sources[refset.name]} and {source} under "
+                    f"{self.refset_dir} are both named '{refset.name}'; set names must "
+                    "be unique, since results are named after them."
+                )
+            sets[refset.name] = refset
+            self._set_dirs[refset.name] = set_dir
+            self._set_sources[refset.name] = source
+        return sets
 
     def _try_load_structural(self, set_name: str) -> StructuralProduct | None:
         try:
-            return load_structural_product(self.refset_dir)
+            return load_structural_product(self._set_dirs[set_name])
         except ReferenceSetError:
             return None
+
+    def _set_metadata(self, set_name: str) -> dict[str, str]:
+        """Where a set's results came from: its directory (the report draws
+        the lesion facets from it) and, in a multi-source atlas, its source."""
+        meta = {"refset_dir": str(self._set_dirs[set_name])}
+        source = self._set_sources.get(set_name)
+        if source is not None:
+            meta["source"] = source
+        return meta
 
     def _resolve_lenses(self) -> dict[str, list[str]]:
         requested = self._requested_lenses
@@ -441,7 +473,9 @@ class Profiling(BaseAnalysis):
                     if prod is not None:
                         self._structural_products[name] = prod
                         selected.append("structural")
-                if all(self._networkmap_path(t).exists() for t in self._refsets[name].targets):
+                if all(
+                    self._networkmap_path(name, t).exists() for t in self._refsets[name].targets
+                ):
                     selected.append("functional")
             lenses_by_set[name] = selected
         return lenses_by_set
@@ -459,13 +493,13 @@ class Profiling(BaseAnalysis):
     def _needs_structural(self) -> bool:
         return any("structural" in lenses for lenses in self._lenses_by_set.values())
 
-    def _networkmap_path(self, target: str) -> Path:
-        return self.refset_dir / f"target-{target}_lens-functional_networkmap.nii.gz"
+    def _networkmap_path(self, set_name: str, target: str) -> Path:
+        return self._set_dirs[set_name] / f"target-{target}_lens-functional_networkmap.nii.gz"
 
-    def _diversity_map_path(self, lens: str = "functional") -> Path:
+    def _diversity_map_path(self, set_name: str, lens: str = "functional") -> Path:
         from lacuna.reference.products import diversity_map_path
 
-        return diversity_map_path(self.refset_dir, lens)
+        return diversity_map_path(self._set_dirs[set_name], lens)
 
     def _hemisphere_masks(self, affine: np.ndarray, shape: tuple[int, ...]):
         """Left/right voxel masks for a grid, from world x sign.
@@ -513,9 +547,9 @@ class Profiling(BaseAnalysis):
         prepared atlas still scores its profile instead of failing over an
         enrichment.
         """
-        path = self._diversity_map_path(lens)
+        path = self._diversity_map_path(set_name, lens)
         if not path.exists():
-            if lens not in self._diversity_missing_warned:
+            if (set_name, lens) not in self._diversity_missing_warned:
                 logger.warning(
                     "Set '%s': no diversity map at %s, so the functional diversity score is "
                     "omitted. It is written by %s.",
@@ -523,15 +557,15 @@ class Profiling(BaseAnalysis):
                     path.name,
                     self._prepare_hint(set_name, "--func-connectome-path <connectome> --overwrite"),
                 )
-                self._diversity_missing_warned.add(lens)
+                self._diversity_missing_warned.add((set_name, lens))
             return None
 
         import nibabel as nib
 
-        cached = self._diversity_map_data.get(lens)
+        cached = self._diversity_map_data.get((set_name, lens))
         if cached is None:
             cached = np.asarray(nib.load(path).dataobj)
-            self._diversity_map_data[lens] = cached
+            self._diversity_map_data[(set_name, lens)] = cached
         if lesion is None:
             lesion = self._lesion_on_set_grid(self._refsets[set_name], mask_data.mask_img)
         if cached.shape != lesion.shape:
@@ -546,13 +580,16 @@ class Profiling(BaseAnalysis):
 
     def _check_networkmaps(self, set_name: str) -> None:
         missing = [
-            t for t in self._refsets[set_name].targets if not self._networkmap_path(t).exists()
+            t
+            for t in self._refsets[set_name].targets
+            if not self._networkmap_path(set_name, t).exists()
         ]
         if missing:
             raise ReferenceSetError(
                 f"functional_score='{self.functional_score}' reads the functional "
                 f"network maps, but {len(missing)} of them are missing from "
-                f"{self.refset_dir} (e.g. {self._networkmap_path(missing[0]).name}). "
+                f"{self._set_dirs[set_name]} "
+                f"(e.g. {self._networkmap_path(set_name, missing[0]).name}). "
                 f"They are written alongside the functional product: "
                 f"{self._prepare_hint(set_name, '--func-connectome-path <connectome>')}"
             )
@@ -763,7 +800,7 @@ class Profiling(BaseAnalysis):
                 "set": set_name,
                 "lens": lens,
                 "method": aggregate,
-                "refset_dir": str(self.refset_dir),
+                **self._set_metadata(set_name),
                 **extra,
             },
         )
@@ -790,7 +827,7 @@ class Profiling(BaseAnalysis):
                 "lens": lens,
                 "method": name,
                 "scalar": True,
-                "refset_dir": str(self.refset_dir),
+                **self._set_metadata(set_name),
                 **extra,
             },
         )
@@ -1338,7 +1375,7 @@ class Profiling(BaseAnalysis):
         if cached is None:
             import nibabel as nib
 
-            img = nib.load(self._networkmap_path(target))
+            img = nib.load(self._networkmap_path(set_name, target))
             # Contiguous, and the flat view built ONCE. nibabel's array is not
             # C-contiguous, so `.reshape(-1)` copies the whole 3.6 MB volume --
             # and this is called per target per subject, which profiling put at
@@ -1497,6 +1534,7 @@ class Profiling(BaseAnalysis):
         params.update(
             {
                 "refset_dir": str(self.refset_dir),
+                "sources": [src for src in self._set_sources.values() if src is not None],
                 "focal_score": self.focal_score,
                 "functional_score": self.functional_score,
                 "sets": list(self._refsets),

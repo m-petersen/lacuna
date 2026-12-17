@@ -316,6 +316,63 @@ class TestPrepareProducts:
         assert calls["n"] == 1
 
 
+class TestPrepareSources:
+    """The bundled atlas holds one set per source (pet/, mrna/)."""
+
+    @pytest.fixture
+    def sourced_atlas(self, tmp_path):
+        out = tmp_path / "ntatlas"
+        for source in ("pet", "mrna"):
+            src = tmp_path / f"maps_{source}"
+            src.mkdir()
+            for mid in _dopamine_map_ids():
+                _write_nt_map(src, mid)
+            save_set(build_reference_set(src, name=source, domain="neurotransmitter"), out / source)
+        return out
+
+    def _record_functional(self, monkeypatch):
+        import lacuna.prepare.profiling as fp_mod
+        import lacuna.viz.ntatlas as viz_mod
+
+        built, reports = [], []
+        monkeypatch.setattr(
+            fp_mod,
+            "build_functional_product",
+            lambda refset, *, output_dir, **kw: built.append((refset.name, output_dir)),
+        )
+        monkeypatch.setattr(
+            viz_mod, "build_ntatlas_report", lambda p, **kw: reports.append(Path(p))
+        )
+        return built, reports
+
+    def test_every_source_present_is_prepared(self, sourced_atlas, tmp_path, monkeypatch):
+        built, reports = self._record_functional(monkeypatch)
+        rc = run_prepare_profiling_cli(
+            _args(ntatlas_dir=sourced_atlas, func_connectome_path=tmp_path / "conn", source=None)
+        )
+        assert rc == 0
+        assert built == [("pet", sourced_atlas / "pet"), ("mrna", sourced_atlas / "mrna")]
+        assert reports == [sourced_atlas / "pet", sourced_atlas / "mrna"]
+
+    def test_source_restricts_to_one(self, sourced_atlas, tmp_path, monkeypatch):
+        built, _reports = self._record_functional(monkeypatch)
+        rc = run_prepare_profiling_cli(
+            _args(ntatlas_dir=sourced_atlas, func_connectome_path=tmp_path / "conn", source="mrna")
+        )
+        assert rc == 0
+        assert built == [("mrna", sourced_atlas / "mrna")]
+
+    def test_missing_source_is_an_error(self, sourced_atlas, tmp_path, monkeypatch, capsys):
+        import shutil
+
+        shutil.rmtree(sourced_atlas / "mrna")
+        rc = run_prepare_profiling_cli(
+            _args(ntatlas_dir=sourced_atlas, func_connectome_path=tmp_path / "conn", source="mrna")
+        )
+        assert rc == 1
+        assert "fetch ntatlas" in capsys.readouterr().err
+
+
 # ---------------------------------------------------------------------------
 # `lacuna fetch ntatlas`: download the bundled collection and build the
 # maps-only atlas in one step.
@@ -324,7 +381,11 @@ class TestPrepareProducts:
 
 class TestFetchNtatlas:
     def _monkeypatch_nt_download(self, monkeypatch, cache_dir):
+        """Stand in for both downloads: the PET collection and the AHBA
+        tables the mRNA source is painted from."""
         import lacuna.prepare.profiling as fp_mod
+        from lacuna.reference.mrna import build as mrna_build
+        from lacuna.reference.mrna import fetch as mrna_fetch
 
         def fake_ensure(cache_dir_arg, **_kw):
             cache_dir_arg = Path(cache_dir_arg)
@@ -333,8 +394,36 @@ class TestFetchNtatlas:
                 _write_nt_map(cache_dir_arg, mid)
             return cache_dir_arg
 
+        self.mrna_calls = []
+
+        def fake_mrna_build(inputs, *, name, output_dir, bundled_collection, domain, **_kw):
+            self.mrna_calls.append((name, bundled_collection, domain))
+            src = Path(output_dir).parent / "_mrna_src"
+            src.mkdir(exist_ok=True)
+            for mid in _dopamine_map_ids():
+                _write_nt_map(src, mid)
+            refset = build_reference_set(src, name=name, domain=domain)
+            save_set(refset, output_dir)
+            return refset
+
         monkeypatch.setattr(fp_mod, "default_bundled_cache_dir", lambda name: cache_dir)
         monkeypatch.setattr(fp_mod, "ensure_nt_collection", fake_ensure)
+        monkeypatch.setattr(mrna_fetch, "ensure_mrna_inputs", lambda *a, **kw: {})
+        monkeypatch.setattr(mrna_build, "build_mrna_set", fake_mrna_build)
+
+    @staticmethod
+    def _fetch_args(out, **overrides):
+        defaults = {
+            "connectome": "ntatlas",
+            "output_dir": out,
+            "force": False,
+            "list": False,
+            "interactive": False,
+            "clean": False,
+            "clean_all": False,
+        }
+        defaults.update(overrides)
+        return Namespace(**defaults)
 
     def test_fetch_list_includes_ntatlas(self, capsys):
         from lacuna.cli.fetch_cmd import handle_fetch_command
@@ -351,46 +440,32 @@ class TestFetchNtatlas:
         assert args.connectome == "ntatlas"
         assert args.output_dir == tmp_path / "atlas"
 
-    def test_fetch_builds_flat_maps_only_atlas(self, tmp_path, monkeypatch, capsys):
+    def test_fetch_builds_a_pet_and_an_mrna_source(self, tmp_path, monkeypatch, capsys):
         from lacuna.cli.fetch_cmd import handle_fetch_command
 
         self._monkeypatch_nt_download(monkeypatch, tmp_path / "cache" / "nt")
         out = tmp_path / "atlas"
-        args = Namespace(
-            connectome="ntatlas",
-            output_dir=out,
-            force=False,
-            list=False,
-            interactive=False,
-            clean=False,
-            clean_all=False,
-        )
-        assert handle_fetch_command(args) == 0
-        assert (out / PROVENANCE_FILENAME).exists()
+        assert handle_fetch_command(self._fetch_args(out)) == 0
         assert "Next steps" not in capsys.readouterr().out
-        loaded = load_set(out)
-        assert loaded.name == "nt"
-        assert loaded.domain == "neurotransmitter"
-        # Maps only: no products were built.
-        assert not (out / FUNCTIONAL_PRODUCT_FILENAME).exists()
-        assert not (out / STRUCTURAL_PRODUCT_FILENAME).exists()
+        for source in ("pet", "mrna"):
+            loaded = load_set(out / source)
+            assert loaded.name == source
+            # Both sources are neurotransmitter data, so `run ntp` takes both.
+            assert loaded.domain == "neurotransmitter"
+            # Maps only: no products were built.
+            assert not (out / source / FUNCTIONAL_PRODUCT_FILENAME).exists()
+            assert not (out / source / STRUCTURAL_PRODUCT_FILENAME).exists()
+        assert not (out / PROVENANCE_FILENAME).exists()
+        assert self.mrna_calls == [("mrna", "nt-genes", "neurotransmitter")]
 
-    def test_fetch_skips_existing_atlas_without_force(self, tmp_path, monkeypatch, capsys):
+    def test_fetch_skips_existing_sources_without_force(self, tmp_path, monkeypatch, capsys):
         from lacuna.cli.fetch_cmd import handle_fetch_command
 
         self._monkeypatch_nt_download(monkeypatch, tmp_path / "cache" / "nt")
         out = tmp_path / "atlas"
-        base = Namespace(
-            connectome="ntatlas",
-            output_dir=out,
-            force=False,
-            list=False,
-            interactive=False,
-            clean=False,
-            clean_all=False,
-        )
-        assert handle_fetch_command(base) == 0
-        before = (out / PROVENANCE_FILENAME).stat().st_mtime_ns
-        assert handle_fetch_command(base) == 0
-        assert (out / PROVENANCE_FILENAME).stat().st_mtime_ns == before
+        assert handle_fetch_command(self._fetch_args(out)) == 0
+        before = {s: (out / s / PROVENANCE_FILENAME).stat().st_mtime_ns for s in ("pet", "mrna")}
+        assert handle_fetch_command(self._fetch_args(out)) == 0
+        after = {s: (out / s / PROVENANCE_FILENAME).stat().st_mtime_ns for s in ("pet", "mrna")}
+        assert after == before
         assert "--force" in capsys.readouterr().out

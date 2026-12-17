@@ -105,40 +105,82 @@ def _build_product_if_missing(
     return True
 
 
-def build_bundled_ntatlas(
-    output_dir: str | Path,
-    *,
-    normalize: str = DEFAULT_NORMALIZE,
-    overwrite: bool = False,
-    verbose: bool = False,
-) -> Path:
-    """Download the bundled NT collection and build the maps-only atlas.
+#: Every source the bundled atlas ships, in the order they are built.
+BUNDLED_NT_SOURCES = ("pet", "mrna")
 
-    The one-step path behind ``lacuna fetch ntatlas``: after it, the focal
-    lens works immediately (``lacuna run ntp ... --ntatlas-dir <output>``),
-    and ``lacuna prepare ntp --ntatlas-dir <output>`` adds the expensive
-    connectome/tractogram products later. Fetch = network, prepare =
-    compute.
-    """
-    output_dir = Path(output_dir)
-    if (output_dir / PROVENANCE_FILENAME).exists() and not overwrite:
-        print(
-            f"[fetch ntatlas] atlas already exists at {output_dir}; "
-            "skipping build (use --force to rebuild)."
-        )
-        return output_dir
+#: The bundled gene collection that maps each PET target to its genes, so
+#: the mRNA source has the same 22 targets as the PET one.
+NT_GENES_COLLECTION = "nt-genes"
 
+
+def _build_pet_source(output_dir: Path, *, normalize: str, verbose: bool) -> ReferenceMapSet:
+    """Download the bundled PET collection and save it as the ``pet`` set."""
     cache_dir = default_bundled_cache_dir("nt")
     if verbose:
-        print(f"[fetch ntatlas] ensuring the bundled collection is downloaded to {cache_dir} ...")
+        print(f"[fetch ntatlas] ensuring the PET collection is downloaded to {cache_dir} ...")
     ensure_nt_collection(cache_dir)
     # NT filenames carry a 'space-MNI152NLin6Asym' entity, so the space is
     # detected (and validated) by build_reference_set itself.
     refset = build_reference_set(
-        cache_dir, name="nt", domain="neurotransmitter", normalize=normalize
+        cache_dir, name="pet", domain="neurotransmitter", normalize=normalize
     )
     save_set(refset, output_dir)
-    print(f"[fetch ntatlas] built atlas 'nt' ({len(refset.targets)} targets) -> {output_dir}")
+    return refset
+
+
+def _build_mrna_source(output_dir: Path, *, overwrite: bool) -> ReferenceMapSet:
+    """Paint the NT genes from AHBA expression and save them as the ``mrna`` set."""
+    from lacuna.reference.mrna import build as mrna_build
+    from lacuna.reference.mrna import fetch as mrna_fetch
+
+    inputs = mrna_fetch.ensure_mrna_inputs(output_dir, collection=None, force=overwrite)
+    return mrna_build.build_mrna_set(
+        inputs,
+        name="mrna",
+        output_dir=output_dir,
+        bundled_collection=NT_GENES_COLLECTION,
+        domain="neurotransmitter",
+    )
+
+
+def build_bundled_ntatlas(
+    output_dir: str | Path,
+    *,
+    sources: tuple[str, ...] = BUNDLED_NT_SOURCES,
+    normalize: str = DEFAULT_NORMALIZE,
+    overwrite: bool = False,
+    verbose: bool = False,
+) -> Path:
+    """Build the maps-only neurotransmitter atlas, one subdirectory per source.
+
+    ``<output_dir>/pet`` holds the 22 PET tracer maps (common-support
+    z-scored), ``<output_dir>/mrna`` the same 22 targets painted from AHBA
+    gene expression (the bundled ``nt-genes`` collection; targets without
+    stable AHBA data are kept as empty, all-NaN maps so both sources share
+    one axis set). Each is a complete reference set. After this the focal
+    lens works immediately; ``lacuna prepare ntp --ntatlas-dir <output_dir>``
+    adds the connectome products to every source.
+    """
+    output_dir = Path(output_dir)
+    unknown = sorted(set(sources) - set(BUNDLED_NT_SOURCES))
+    if unknown:
+        raise ValueError(
+            f"Unknown source(s) {', '.join(unknown)}; the bundled atlas offers "
+            f"{', '.join(BUNDLED_NT_SOURCES)}."
+        )
+    for source in sources:
+        set_dir = output_dir / source
+        if (set_dir / PROVENANCE_FILENAME).exists() and not overwrite:
+            print(
+                f"[fetch ntatlas] {source} maps already exist at {set_dir}; "
+                "skipping (use --force to rebuild)."
+            )
+            continue
+        if source == "pet":
+            refset = _build_pet_source(set_dir, normalize=normalize, verbose=verbose)
+        else:
+            refset = _build_mrna_source(set_dir, overwrite=overwrite)
+        print(f"[fetch ntatlas] built {source} maps ({len(refset.targets)} targets) -> {set_dir}")
     return output_dir
 
 
@@ -183,7 +225,11 @@ def run_prepare_profiling_cli(args: argparse.Namespace) -> int:
     defaulting to ``"ntp"`` when absent (a bare ``Namespace`` built without
     it, as in direct/unit-level calls, prepares the original NT target).
     """
-    from lacuna.reference.pipelines import get_pipeline
+    from lacuna.reference.pipelines import (
+        expand_source_choice,
+        get_pipeline,
+        resolve_set_dirs,
+    )
 
     pipeline = get_pipeline(getattr(args, "prepare_target", None) or "ntp")
     dir_attr = pipeline.dir_flag.lstrip("-").replace("-", "_")
@@ -192,21 +238,9 @@ def run_prepare_profiling_cli(args: argparse.Namespace) -> int:
     verbose = getattr(args, "verbose_count", 0) > 0
     try:
         overwrite = getattr(args, "overwrite", False)
-        output_dir = Path(getattr(args, dir_attr))
-
-        if not (output_dir / PROVENANCE_FILENAME).exists():
-            raise ReferenceSetError(
-                f"{output_dir} is not a prepared atlas (no provenance.json). "
-                f"Fetch the {pipeline.display_name.lower()} data first: "
-                f"{pipeline.fetch_command} --output-dir {output_dir}"
-            )
-        refset = load_set(output_dir)
-        if refset.domain != pipeline.domain:
-            raise ReferenceSetError(
-                f"The atlas at {output_dir} has domain '{refset.domain}'; "
-                f"'{pipeline.prepare_command}' only works with {pipeline.domain} "
-                f"atlas data (from '{pipeline.fetch_command}')."
-            )
+        atlas_dir = Path(getattr(args, dir_attr))
+        sources = expand_source_choice(pipeline, getattr(args, "source", None))
+        set_dirs = resolve_set_dirs(atlas_dir, pipeline, sources)
 
         connectome_path = getattr(args, "func_connectome_path", None)
         tractogram_path = getattr(args, "struct_connectome_path", None)
@@ -216,82 +250,115 @@ def run_prepare_profiling_cli(args: argparse.Namespace) -> int:
                 "product) and/or --struct-connectome-path (structural product)."
             )
 
-        built_any = False
-        # The focal diversity map needs no connectome -- its family is the
-        # atlas's own target maps -- so any prepare run can write it. Cached
-        # like every other product: a rerun with nothing to do does nothing.
-        focal_path = diversity_map_path(output_dir, "focal")
-        if overwrite or not focal_path.exists():
-            written = write_diversity_map(refset.maps, "focal", output_dir)
-            if written is not None:
-                built_any = True
-                print(f"[{cli_label}] wrote {written.name}")
-        if connectome_path:
-            built_any |= _build_product_if_missing(
-                refset,
-                output_dir,
-                overwrite,
-                product_filename=FUNCTIONAL_PRODUCT_FILENAME,
-                build_fn=lambda rs: build_functional_product(
-                    rs,
-                    connectome_path=connectome_path,
-                    output_dir=output_dir,
-                    overwrite=overwrite,
-                    verbose=verbose,
-                ),
-                label="functional",
-                cli_label=cli_label,
+        for source, set_dir in set_dirs.items():
+            label = cli_label if source is None else f"{cli_label}: {source}"
+            _prepare_set(
+                set_dir,
+                pipeline,
+                connectome_path=connectome_path,
+                tractogram_path=tractogram_path,
+                overwrite=overwrite,
+                verbose=verbose,
+                cli_label=label,
             )
-
-        if tractogram_path:
-            built_any |= _build_product_if_missing(
-                refset,
-                output_dir,
-                overwrite,
-                product_filename=STRUCTURAL_PRODUCT_FILENAME,
-                build_fn=lambda rs: build_structural_product(
-                    rs,
-                    tractogram_path=tractogram_path,
-                    output_dir=output_dir,
-                    overwrite=overwrite,
-                ),
-                label="structural",
-                cli_label=cli_label,
-            )
-            # Its family exists only once the network maps do, and those need
-            # MRtrix -- absent it, the structural product is still built and
-            # this simply has nothing to summarize.
-            structural_path = diversity_map_path(output_dir, "structural")
-            if overwrite or not structural_path.exists():
-                structural_maps = _structural_networkmaps(refset, output_dir)
-                if structural_maps:
-                    written = write_diversity_map(structural_maps, "structural", output_dir)
-                    if written is not None:
-                        print(f"[{cli_label}] wrote {written.name}")
-
-        # Atlas report: NT map | functional network map | structural network
-        # map per target, grouped by NT system. NT-specific (not yet
-        # generalized to other profile pipelines); regenerated whenever
-        # a product changed (or the report is missing), a fully-cached
-        # rerun skips it like everything else.
-        if pipeline.method == "ntp":
-            report_path = output_dir / NTATLAS_REPORT_FILENAME
-            if built_any or overwrite or not report_path.exists():
-                from lacuna.viz.ntatlas import build_ntatlas_report
-
-                print(f"[{cli_label}] building atlas report ...")
-                started = time.perf_counter()
-                build_ntatlas_report(output_dir)
-                elapsed = format_duration(time.perf_counter() - started)
-                print(f"[{cli_label}] built atlas report -> {report_path} in {elapsed}.")
-                print(f"[{cli_label}] view it with: lacuna view {output_dir}")
-            else:
-                print(
-                    f"[{cli_label}] atlas report already exists at {report_path}; "
-                    "skipping (use --overwrite to rebuild)."
-                )
     except _CAUGHT_ERRORS as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
 
     return 0
+
+
+def _prepare_set(
+    output_dir: Path,
+    pipeline,
+    *,
+    connectome_path,
+    tractogram_path,
+    overwrite: bool,
+    verbose: bool,
+    cli_label: str,
+) -> None:
+    """Build the requested per-lens products (and the atlas report) into one
+    reference-set directory."""
+    refset = load_set(output_dir)
+    if refset.domain != pipeline.domain:
+        raise ReferenceSetError(
+            f"The atlas at {output_dir} has domain '{refset.domain}'; "
+            f"'{pipeline.prepare_command}' only works with {pipeline.domain} "
+            f"atlas data (from '{pipeline.fetch_command}')."
+        )
+
+    built_any = False
+    # The focal diversity map needs no connectome -- its family is the
+    # atlas's own target maps -- so any prepare run can write it. Cached
+    # like every other product: a rerun with nothing to do does nothing.
+    focal_path = diversity_map_path(output_dir, "focal")
+    if overwrite or not focal_path.exists():
+        written = write_diversity_map(refset.maps, "focal", output_dir)
+        if written is not None:
+            built_any = True
+            print(f"[{cli_label}] wrote {written.name}")
+    if connectome_path:
+        built_any |= _build_product_if_missing(
+            refset,
+            output_dir,
+            overwrite,
+            product_filename=FUNCTIONAL_PRODUCT_FILENAME,
+            build_fn=lambda rs: build_functional_product(
+                rs,
+                connectome_path=connectome_path,
+                output_dir=output_dir,
+                overwrite=overwrite,
+                verbose=verbose,
+            ),
+            label="functional",
+            cli_label=cli_label,
+        )
+
+    if tractogram_path:
+        built_any |= _build_product_if_missing(
+            refset,
+            output_dir,
+            overwrite,
+            product_filename=STRUCTURAL_PRODUCT_FILENAME,
+            build_fn=lambda rs: build_structural_product(
+                rs,
+                tractogram_path=tractogram_path,
+                output_dir=output_dir,
+                overwrite=overwrite,
+            ),
+            label="structural",
+            cli_label=cli_label,
+        )
+        # Its family exists only once the network maps do, and those need
+        # MRtrix -- absent it, the structural product is still built and
+        # this simply has nothing to summarize.
+        structural_path = diversity_map_path(output_dir, "structural")
+        if overwrite or not structural_path.exists():
+            structural_maps = _structural_networkmaps(refset, output_dir)
+            if structural_maps:
+                written = write_diversity_map(structural_maps, "structural", output_dir)
+                if written is not None:
+                    print(f"[{cli_label}] wrote {written.name}")
+
+    # Atlas report: NT map | functional network map | structural network
+    # map per target, grouped by NT system. NT-specific (not yet
+    # generalized to other profile pipelines); regenerated whenever
+    # a product changed (or the report is missing), a fully-cached
+    # rerun skips it like everything else.
+    if pipeline.method == "ntp":
+        report_path = output_dir / NTATLAS_REPORT_FILENAME
+        if built_any or overwrite or not report_path.exists():
+            from lacuna.viz.ntatlas import build_ntatlas_report
+
+            print(f"[{cli_label}] building atlas report ...")
+            started = time.perf_counter()
+            build_ntatlas_report(output_dir)
+            elapsed = format_duration(time.perf_counter() - started)
+            print(f"[{cli_label}] built atlas report -> {report_path} in {elapsed}.")
+            print(f"[{cli_label}] view it with: lacuna view {output_dir}")
+        else:
+            print(
+                f"[{cli_label}] atlas report already exists at {report_path}; "
+                "skipping (use --overwrite to rebuild)."
+            )

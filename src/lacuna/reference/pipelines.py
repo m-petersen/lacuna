@@ -9,7 +9,9 @@ instead of testing for one pipeline by name.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,12 @@ class ProfilingPipeline:
         prose, e.g. ``"neurotransmitter maps"`` / ``"gene-set expression
         maps"``. Used to phrase the focal-lens lesion facet caption in the
         pipeline's own vocabulary instead of a hardcoded NT-specific one.
+    sources : tuple of str
+        Alternative map families for the same targets, each a reference set
+        in its own subdirectory of the atlas directory (ntp: ``pet`` and
+        ``mrna``). Empty for a pipeline whose directory IS one set.
+    default_sources : tuple of str
+        The sources ``lacuna run`` scores when ``--source`` is not given.
     """
 
     method: str
@@ -74,6 +82,8 @@ class ProfilingPipeline:
     prepare_command: str = ""
     axis_strategy: str = "alphabetical"
     map_noun: str = ""
+    sources: tuple[str, ...] = ()
+    default_sources: tuple[str, ...] = ()
 
 
 PROFILING_PIPELINES: dict[str, ProfilingPipeline] = {
@@ -87,6 +97,8 @@ PROFILING_PIPELINES: dict[str, ProfilingPipeline] = {
         prepare_command="lacuna prepare ntp",
         axis_strategy="nt-system",
         map_noun="neurotransmitter maps",
+        sources=("pet", "mrna"),
+        default_sources=("pet",),
     ),
     "tf": ProfilingPipeline(
         method="tf",
@@ -131,3 +143,71 @@ def is_profiling_class(analysis_class: str) -> bool:
     dispatch cover every registered pipeline instead of one hardcoded class.
     """
     return any(p.analysis_class == analysis_class for p in PROFILING_PIPELINES.values())
+
+
+#: The ``--source`` value that selects every source a pipeline offers.
+ALL_SOURCES = "both"
+
+
+def expand_source_choice(pipeline: ProfilingPipeline, choice: str | None) -> tuple[str, ...] | None:
+    """Turn a ``--source`` value into the sources it selects.
+
+    ``None`` (flag not given) stays ``None`` so the caller can apply its own
+    default; ``"both"`` selects every source the pipeline offers.
+    """
+    if choice is None:
+        return None
+    if choice == ALL_SOURCES:
+        return pipeline.sources
+    if choice not in pipeline.sources:
+        offered = ", ".join(pipeline.sources) or "none"
+        raise ValueError(f"Unknown source {choice!r} for {pipeline.method} (offered: {offered}).")
+    return (choice,)
+
+
+def resolve_set_dirs(
+    atlas_dir: str | Path,
+    pipeline: ProfilingPipeline,
+    sources: Sequence[str] | None,
+) -> dict[str | None, Path]:
+    """Map each requested source to the reference-set directory holding it.
+
+    Two layouts are accepted. The bundled atlas keeps one set per source in
+    a subdirectory (``<atlas>/pet``, ``<atlas>/mrna``); a custom atlas saved
+    via the Python API is a single flat set (``provenance.json`` at the
+    top), returned as ``{None: atlas_dir}``. ``sources=None`` means every
+    source present.
+    """
+    from lacuna.reference.errors import ReferenceSetError
+
+    atlas_dir = Path(atlas_dir)
+    fetch_hint = f"{pipeline.fetch_command} --output-dir {atlas_dir}"
+    if (atlas_dir / "provenance.json").exists():
+        # A flat set has no sources to choose between. Asking for the
+        # pipeline's default is what `run` always does, so allow that.
+        if sources is not None and tuple(sources) not in ((), pipeline.default_sources):
+            raise ReferenceSetError(
+                f"{atlas_dir} holds a single reference set, so --source cannot select "
+                f"{', '.join(sources)}. Sources need the bundled atlas layout "
+                f"({', '.join(f'{s}/' for s in pipeline.sources)}) from: {fetch_hint}"
+            )
+        return {None: atlas_dir}
+
+    present = [s for s in pipeline.sources if (atlas_dir / s / "provenance.json").exists()]
+    if sources is None:
+        if not present:
+            raise ReferenceSetError(
+                f"{atlas_dir} is not a prepared atlas (no provenance.json, and none of "
+                f"the source subdirectories {', '.join(pipeline.sources) or '-'}). "
+                f"Fetch it first: {fetch_hint}"
+            )
+        return {s: atlas_dir / s for s in present}
+
+    missing = [s for s in sources if s not in present]
+    if missing:
+        raise ReferenceSetError(
+            f"No {', '.join(missing)} maps under {atlas_dir} (expected "
+            f"{', '.join(str(atlas_dir / s / 'provenance.json') for s in missing)}). "
+            f"Fetch the atlas, which includes every source: {fetch_hint}"
+        )
+    return {s: atlas_dir / s for s in sources}

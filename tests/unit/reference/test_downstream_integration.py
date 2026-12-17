@@ -650,6 +650,89 @@ class TestStatisticsScoreSelection:
         assert "--score" in captured.err
 
 
+@pytest.fixture
+def ntp_two_source_derivatives(tmp_path):
+    """1 subject profiled against both sources (``run ntp --source both``)."""
+    root = tmp_path / "derivatives"
+    anat = root / "sub-01" / "anat"
+    for i, source in enumerate(["pet", "mrna"]):
+        write_profile(
+            anat
+            / f"sub-01_label-lesion_method-ntp_source-{source}_lens-focal_desc-mean_profile.tsv",
+            seed=i,
+        )
+    return root
+
+
+class TestStatisticsSourceSelection:
+    """Profiles of one lens against several sources are separate features;
+    statistics needs --source to pick one."""
+
+    @pytest.fixture
+    def design_files(self, tmp_path):
+        design = tmp_path / "design.tsv"
+        design.write_text("participant_id\tgroup\nsub-01\t1\n")
+        contrasts = tmp_path / "contrasts.txt"
+        contrasts.write_text("1\n")
+        return design, contrasts
+
+    def _run(self, derivatives, design_files, out, *extra):
+        from lacuna.cli import main
+
+        design, contrasts = design_files
+        return main(
+            [
+                "statistics",
+                str(derivatives),
+                "ntp",
+                "focal",
+                str(out),
+                "--design",
+                str(design),
+                "--contrasts",
+                str(contrasts),
+                *extra,
+            ]
+        )
+
+    def test_sources_are_separate_features(self, ntp_two_source_derivatives):
+        from lacuna.stats.discovery import discover_features, feature_command
+
+        features = discover_features(ntp_two_source_derivatives)
+        assert {f.source for f in features} == {"pet", "mrna"}
+        mrna = next(f for f in features if f.source == "mrna")
+        assert "--source mrna" in feature_command(mrna, ntp_two_source_derivatives, features)
+
+    def test_two_sources_require_source_flag(
+        self, ntp_two_source_derivatives, design_files, tmp_path, capsys
+    ):
+        result = self._run(ntp_two_source_derivatives, design_files, tmp_path / "out")
+        err = capsys.readouterr().err
+        assert result == 1
+        assert "--source" in err and "pet" in err and "mrna" in err
+
+    def test_source_flag_selects_one(self, ntp_two_source_derivatives, design_files, tmp_path):
+        import json as _json
+
+        out = tmp_path / "out"
+        result = self._run(
+            ntp_two_source_derivatives, design_files, out, "--source", "mrna", "--prepare-only"
+        )
+        assert result == 0
+        provenance = _json.loads((out / "provenance.json").read_text())
+        assert provenance["source"] == "mrna"
+        assert "source-mrna" in provenance["source_files"]["sub-01"]
+
+    def test_unknown_source_is_rejected(
+        self, ntp_two_source_derivatives, design_files, tmp_path, capsys
+    ):
+        result = self._run(
+            ntp_two_source_derivatives, design_files, tmp_path / "out", "--source", "rna"
+        )
+        assert result == 1
+        assert "available: mrna, pet" in capsys.readouterr().err
+
+
 class TestCheckNtf:
     """lacuna check ntp must find subjects missing profile outputs."""
 
@@ -799,6 +882,53 @@ class TestReportWithTwoProfilingPipelines:
         images = sorted(p.name for p in (root / "reports").rglob("*_radar.png"))
         assert len(images) == len(set(images)), f"colliding image names: {images}"
         assert len(images) == 4, images  # two pipelines x two lenses
+
+
+class TestReportTwoSources:
+    """run ntp --source both: every heading names its source, and each
+    source's facet is drawn from that source's own set directory."""
+
+    def test_headings_and_facets_per_source(self, ntp_two_source_derivatives, tmp_path):
+        import json as _json
+        from pathlib import Path
+
+        from lacuna.reference.store import save_set
+        from lacuna.reference.types import ReferenceMapSet
+        from lacuna.viz.report.build import build_reports
+
+        def img(seed):
+            rng = np.random.default_rng(seed)
+            return nib.Nifti1Image(rng.standard_normal((5, 5, 5)).astype("float32"), AFFINE)
+
+        anat = ntp_two_source_derivatives / "sub-01" / "anat"
+        for source in ("pet", "mrna"):
+            set_dir = tmp_path / "ntatlas" / source
+            save_set(
+                ReferenceMapSet(
+                    name=source,
+                    maps={r: img(i) for i, r in enumerate(REGIONS)},
+                    space="MNI152NLin6Asym",
+                    resolution=2.0,
+                    domain="neurotransmitter",
+                ),
+                set_dir,
+            )
+            tsv = next(anat.glob(f"*source-{source}_*_profile.tsv"))
+            Path(str(tsv)[: -len(".tsv")] + ".json").write_text(
+                _json.dumps({"Metadata": {"refset_dir": str(set_dir), "source": source}})
+            )
+        write_mask(anat / "sub-01_label-lesion_mask.nii.gz")
+
+        build_reports(ntp_two_source_derivatives, overwrite=True)
+        html = (ntp_two_source_derivatives / "reports" / "sub-01_report.html").read_text()
+        assert "PET — focal" in html
+        assert "mRNA — focal" in html
+        assert "ntp_pet_focal_lesion_facet" in html
+        assert "ntp_mrna_focal_lesion_facet" in html
+        radars = sorted(
+            p.name for p in (ntp_two_source_derivatives / "reports").rglob("*radar.png")
+        )
+        assert len(radars) == 2, radars
 
 
 class TestFacetOmissionIsExplained:

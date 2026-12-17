@@ -953,10 +953,10 @@ def export_bids_derivatives(
                         # on duck-typed metadata keys, so a non-profile
                         # ParcelData can never be misrouted here. This covers
                         # every registered profile pipeline's analysis
-                        # class, not one hardcoded name. The reference-map set
-                        # is not in the filename: each pipeline runs against
-                        # one set at a time, so the entity would be constant
-                        # noise. It stays in the JSON sidecar's metadata.
+                        # class, not one hardcoded name. The reference-map
+                        # source (pet, mrna) of a multi-source atlas is a
+                        # source- entity so --source both cannot collide; a
+                        # flat custom set has no source and no entity.
                         ntp_metadata = value.metadata or {}
                         lens = ntp_metadata.get("lens")
                         # Every lens now reports one of two aggregates
@@ -989,6 +989,7 @@ def export_bids_derivatives(
                             ) from None
                         bf = BidsFilename(
                             method=method_entity,
+                            source=ntp_metadata.get("source"),
                             lens=lens,
                             desc=desc,
                             suffix="profile",

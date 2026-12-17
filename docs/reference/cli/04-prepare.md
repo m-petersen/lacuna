@@ -73,8 +73,9 @@ The **compute** step of the ntp pipeline: precomputes the per-lens products
 into a prepared neurotransmitter atlas (from [`lacuna fetch ntatlas`](03-fetch.md), the
 **network** step): a functional stage-1 reference-timeseries product
 (`--func-connectome-path`) and a structural per-streamline endpoint-value product
-(`--struct-connectome-path`). The `--ntatlas-dir` directory **is** the atlas (flat
-layout); `lacuna run ntp` consumes the same directory via the same flag.
+(`--struct-connectome-path`). The products are built for every source present under
+`--ntatlas-dir` (`pet/`, `mrna/`) unless `--source` names one; a custom set saved flat
+is prepared in place. `lacuna run ntp` consumes the same directory via the same flag.
 
 This command only works with neurotransmitter atlas data: it has no atlas-building
 mode, and an atlas whose recorded domain is not `neurotransmitter` is refused (by
@@ -86,7 +87,7 @@ will surface as their own analysis targets, not through `ntp`.
 
 | Argument | Description |
 |----------|-------------|
-| `--ntatlas-dir DIR` | A prepared atlas directory (from `lacuna fetch ntatlas`). Products and network maps are written flat into it, next to the atlas's `provenance.json` and target maps. |
+| `--ntatlas-dir DIR` | A prepared atlas directory (from `lacuna fetch ntatlas`). Each source's products and network maps are written into that source's directory, next to its `provenance.json` and target maps. |
 
 ### Optional inputs
 
@@ -101,6 +102,7 @@ At least one is required — with neither, there is nothing to prepare.
 
 | Option | Description |
 |--------|-------------|
+| `--source {pet,mrna,both}` | Prepare one source only (default: every source present). |
 | `--overwrite` | Overwrite existing products instead of skipping them. |
 | `-v`, `--verbose` | Increase verbosity (`-v`=INFO, `-vv`=DEBUG). |
 
@@ -118,21 +120,23 @@ lacuna prepare ntp --ntatlas-dir /data/ntatlas/ \
 
 ```
 /data/ntatlas/
-├── provenance.json           # schema version, domain, space, targets, normalize (+ its
-│                             #   per-target mean/SD), source
-├── <target>.nii.gz           # one normalized NIfTI per target
-├── functional_timeseries.h5  # stage-1 reference timeseries product (if --func-connectome-path given)
-├── structural_endpoints.h5   # per-streamline endpoint-value product (if --struct-connectome-path given)
-├── target-<target>_lens-functional_networkmap.nii.gz  # per target, with --func-connectome-path
-├── target-<target>_lens-structural_networkmap.nii.gz  # per target, with --struct-connectome-path + MRtrix3
-└── report.html               # atlas report (see below)
+├── pet/                          # one directory per source (pet, mrna), each laid out as:
+│   ├── provenance.json           # schema version, domain, space, targets, normalize (+ its
+│   │                             #   per-target mean/SD), source
+│   ├── <target>.nii.gz           # one normalized NIfTI per target
+│   ├── functional_timeseries.h5  # stage-1 reference timeseries product (if --func-connectome-path given)
+│   ├── structural_endpoints.h5   # per-streamline endpoint-value product (if --struct-connectome-path given)
+│   ├── target-<target>_lens-functional_networkmap.nii.gz  # per target, with --func-connectome-path
+│   ├── target-<target>_lens-structural_networkmap.nii.gz  # per target, with --struct-connectome-path + MRtrix3
+│   └── report.html               # atlas report (see below)
+└── mrna/
 ```
 
 Every invocation ends with a self-contained **atlas report** (`report.html`): one row
 per target showing the NT map, the functional network map, and the structural network
 map side by side, grouped by NT system (targets alphabetical within each system);
 panels whose product is not built yet show a placeholder with the command that would
-build them. Open it with `lacuna view <ntatlas-dir>` or straight from disk.
+build them. Open it with `lacuna view <ntatlas-dir>/pet` or straight from disk.
 
 `lacuna prepare ntp` is **idempotent**: each product, and the report, is skipped with
 a note when it already exists (pass `--overwrite` to rebuild) — re-running a fully
@@ -158,8 +162,8 @@ time (multiplying two z-scores, for instance, would rank a streamline between tw
 receptor-poor regions like one between two rich regions). It is therefore about twice the
 size of a product storing one combined number per streamline.
 
-`lacuna run ntp` consumes the atlas directory via `--ntatlas-dir` (one atlas per
-directory, see [`lacuna run ntp`](05-run.md)).
+`lacuna run ntp` consumes the atlas directory via `--ntatlas-dir` and picks a source
+with `--source` (see [`lacuna run ntp`](05-run.md)).
 
 ## See also
 

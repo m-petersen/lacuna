@@ -854,20 +854,23 @@ def _build_ntp_parser(subparsers) -> None:
             "structural streamline endpoint-product weights, and per-target\n"
             "the per-target functional network maps built at prepare time. Every target is\n"
             "scored independently at every stage (univariate; Lawn et al. 2026).\n\n"
-            "The reference-map set and its per-lens products must be prepared first\n"
-            "with 'lacuna prepare ntp'. This command scores whatever set is present\n"
-            "under --ntatlas-dir (one atlas per directory).\n\n"
+            "The atlas holds the same targets from two sources: PET tracer maps\n"
+            "(pet/) and AHBA gene expression (mrna/). --source picks which to\n"
+            "score (default: pet); 'both' writes one profile per source, named\n"
+            "by a source- entity. Per-lens products must be prepared first with\n"
+            "'lacuna prepare ntp'.\n\n"
             "Note: the three lenses agree on profile SHAPE (which targets rank\n"
             "high/low for a given lesion) but their MAGNITUDES are not comparable --\n"
             "each lens's scale is set by a different mechanism. Standardize each\n"
             "lens's profile within lesion before combining lenses in downstream\n"
             "models.\n\n"
             "Examples:\n"
-            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt\n"
-            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt --lenses focal\n"
-            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt \\\n"
+            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas\n"
+            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas --source both\n"
+            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas --lenses focal\n"
+            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas \\\n"
             "      --normalize-targets zscore\n"
-            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas_nt \\\n"
+            "  lacuna run ntp /bids /output --ntatlas-dir /data/ntatlas \\\n"
             "      --lenses structural --struct-connectome-path /path/to/tractogram.tck"
         ),
         formatter_class=RawDescriptionHelpFormatter,
@@ -877,10 +880,13 @@ def _build_ntp_parser(subparsers) -> None:
         ntp_parser,
         dir_flag="--ntatlas-dir",
         dir_help=(
-            "A 'lacuna prepare ntp' output directory: the prepared atlas "
-            "itself (provenance.json, target maps, per-lens products)."
+            "The neurotransmitter atlas from 'lacuna fetch ntatlas' (and "
+            "'lacuna prepare ntp'): one subdirectory per source, each holding "
+            "provenance.json, target maps and per-lens products. A custom atlas "
+            "saved as a single set (provenance.json at the top) works too."
         ),
         products_source="--ntatlas-dir",
+        sources=("pet", "mrna"),
     )
 
 
@@ -929,7 +935,12 @@ def _build_tf_parser(subparsers) -> None:
 
 
 def _add_profiling_run_arguments(
-    parser: ArgumentParser, *, dir_flag: str, dir_help: str, products_source: str
+    parser: ArgumentParser,
+    *,
+    dir_flag: str,
+    dir_help: str,
+    products_source: str,
+    sources: tuple[str, ...] = (),
 ) -> None:
     """Add the run-time options shared by every profile pipeline.
 
@@ -951,6 +962,9 @@ def _add_profiling_run_arguments(
     products_source : str
         The same flag, referenced from the generic per-lens option help
         text below (e.g. "the products available under --ntatlas-dir").
+    sources : tuple of str
+        The pipeline's alternative map sources (ntp: pet, mrna). When
+        given, adds ``--source`` defaulting to the first one.
     """
     _add_shared_run_arguments(parser)
 
@@ -981,6 +995,16 @@ def _add_profiling_run_arguments(
         metavar="PATH",
         help=dir_help,
     )
+    if sources:
+        g_fp.add_argument(
+            "--source",
+            choices=[*sources, "both"],
+            default=sources[0],
+            help=(
+                f"Which maps to score: {', '.join(sources)}, or 'both' for one "
+                f"profile per source. Default: %(default)s."
+            ),
+        )
     g_fp.add_argument(
         "--lenses",
         nargs="+",
@@ -1344,7 +1368,9 @@ def _add_prepare_afnm_args(p) -> None:
     )
 
 
-def _add_prepare_profiling_args(p, *, dir_flag: str, dir_help: str) -> None:
+def _add_prepare_profiling_args(
+    p, *, dir_flag: str, dir_help: str, sources: tuple[str, ...] = ()
+) -> None:
     """Add the inputs/options arguments shared by every profile
     pipeline's ``prepare`` target (``ntp``, ``tf``).
 
@@ -1361,6 +1387,16 @@ def _add_prepare_profiling_args(p, *, dir_flag: str, dir_help: str) -> None:
         metavar="DIR",
         help=dir_help,
     )
+    if sources:
+        g_io.add_argument(
+            "--source",
+            choices=[*sources, "both"],
+            default=None,
+            help=(
+                "Which source's maps to prepare. Default: every source present "
+                "under the atlas directory."
+            ),
+        )
     g_io.add_argument(
         "--func-connectome-path",
         dest="func_connectome_path",
@@ -1478,9 +1514,11 @@ def _build_prepare_parser(subparsers) -> None:
         dir_help=(
             "A prepared neurotransmitter atlas directory (from "
             "'lacuna fetch ntatlas') -- the same one 'lacuna run ntp' "
-            "consumes. Products and network maps are written flat into it, "
-            "next to the atlas's provenance.json and target maps."
+            "consumes. Products and network maps are written into each "
+            "source subdirectory (pet/, mrna/), next to its provenance.json "
+            "and target maps."
         ),
+        sources=("pet", "mrna"),
     )
 
     prepare_tf = prepare_subparsers.add_parser(
@@ -1979,6 +2017,15 @@ def _build_statistics_parser(subparsers) -> None:
             "e.g. mean or share for the structural lens under "
             "--structural-score both). Only needed when a lens was exported "
             "with several variants"
+        ),
+    )
+    g_model.add_argument(
+        "--source",
+        type=str,
+        metavar="SOURCE",
+        help=(
+            "Reference-map source of an ntp profile to test (pet or mrna, the "
+            "source entity). Only needed when the run used --source both"
         ),
     )
 

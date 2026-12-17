@@ -83,6 +83,7 @@ def build_mrna_set(
     output_dir: str | Path,
     user_supplied: bool = False,
     bundled_collection: str | None = None,
+    domain: str = "transcriptomic",
 ) -> ReferenceMapSet:
     """Paint a gene-set collection into a whole-brain ``ReferenceMapSet``,
     saving it into ``output_dir``.
@@ -107,7 +108,8 @@ def build_mrna_set(
         plus ``provenance.json``, via
         :func:`~lacuna.reference.store.save_set`) into. Created if
         missing. This is the directory a caller then points
-        ``lacuna run ntp --ntatlas-dir`` at.
+        ``lacuna run tf --mrna-dir`` at (or, for ``nt-genes``, the ``mrna/``
+        source of a neurotransmitter atlas).
     user_supplied : bool
         Whether ``inputs["collection"]`` is a user's own collection file
         rather than a curated NiSpace collection. Forwarded to
@@ -125,6 +127,10 @@ def build_mrna_set(
         ``"collection"`` key at all (the caller should have passed
         ``collection=None`` to
         :func:`~lacuna.reference.mrna.fetch.ensure_mrna_inputs`).
+    domain : str
+        Domain recorded in the set's provenance, which decides the pipeline
+        that accepts it: ``"transcriptomic"`` for ``lacuna run tf``,
+        ``"neurotransmitter"`` for the mRNA source of ``lacuna run ntp``.
 
     Returns
     -------
@@ -179,7 +185,7 @@ def build_mrna_set(
         name=name,
         space=space,
         resolution=resolution,
-        domain="transcriptomic",
+        domain=domain,
         normalize="none",
     )
     density_set = build_set_from_roi_table(
@@ -189,7 +195,7 @@ def build_mrna_set(
         name=name,
         space=space,
         resolution=resolution,
-        domain="transcriptomic",
+        domain=domain,
         normalize="none",
     )
 
@@ -211,7 +217,7 @@ def build_mrna_set(
 
     # Persist the finished set into output_dir too, alongside the
     # intermediates written above: one NIfTI per target plus
-    # provenance.json, the format 'lacuna run ntp --ntatlas-dir' reads.
+    # provenance.json, the format 'lacuna run' reads.
     # A caller that only wants the in-memory set for further processing
     # (e.g. the round-trip test) is free to also call save_set(...) at a
     # different location; writing here as well does not conflict with that.

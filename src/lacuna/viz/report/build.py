@@ -82,7 +82,8 @@ def _feature_id(feature) -> str:
     asset filenames and render-slot labels, so the element space is
     folded in whenever there is one — and so is the desc when it names a
     distinct variant of the measure (the ntp structural mean/share files
-    would otherwise collide in radar paths).
+    would otherwise collide in radar paths), and the reference-map
+    source of a multi-source ntp run.
     """
     if feature.atlas and feature.atlas != feature.token:
         base = f"{feature.atlas}-{feature.token}"
@@ -90,6 +91,9 @@ def _feature_id(feature) -> str:
         base = feature.token
     if feature.desc and feature.desc != feature.token:
         base = f"{base}-{feature.desc}"
+    if feature.source:
+        # ntp --source both: one profile per lens per source
+        base = f"{feature.source}-{base}"
     return base
 
 
@@ -972,18 +976,37 @@ def _ntp_lesion_facet_sections(
     image_root: Path,
     reports_dir: Path,
     bundle: bool,
-) -> dict[str, dict]:
-    """One lens-specific lesion facet section per lens, rendered once.
+) -> dict[tuple[str | None, str], dict]:
+    """One lens-specific lesion facet section per (source, lens), rendered once.
 
     Each lens's profile group also shows the lesion outlined on the
     maps THAT lens reads: the raw NT maps for focal, the functional
     network maps for functional, the structural network maps for
     structural (one shared facet even when the structural lens
     contributes both aggregates). Missing map families (network maps not
-    built) skip silently -- the facet is context, not data.
+    built) skip silently -- the facet is context, not data. Each
+    reference-map source (pet, mrna) draws from its own set directory.
     """
     if not parcel_features:
         return {}
+    by_source: dict[str | None, list] = {}
+    for feature in parcel_features:
+        by_source.setdefault(feature.source, []).append(feature)
+    if lesion_mask is not None and len(by_source) > 1:
+        sections: dict[tuple[str | None, str], dict] = {}
+        for group in by_source.values():
+            sections.update(
+                _ntp_lesion_facet_sections(
+                    subject_name,
+                    group,
+                    lesion_mask,
+                    warnings,
+                    image_root,
+                    reports_dir,
+                    bundle,
+                )
+            )
+        return sections
     # These three exits used to be silent. A missing MAP FAMILY is fine to skip
     # quietly -- the facet is context, not data -- but "no lesion mask" and "no
     # atlas" mean the reader gets a page with no facets at all and nothing
@@ -1016,11 +1039,13 @@ def _ntp_lesion_facet_sections(
     from lacuna.viz.ntatlas import LENS_MAP_TEMPLATES, render_lesion_overlap_facet
 
     analysis = parcel_features[0].analysis
-    sections: dict[str, dict] = {}
+    source = parcel_features[0].source
+    prefix = f"{source}_" if source else ""
+    sections: dict[tuple[str | None, str], dict] = {}
     for lens in dict.fromkeys(f.token for f in parcel_features if f.token in LENS_MAP_TEMPLATES):
         heading = _facet_heading(lens, analysis)
-        slot = f"{subject_name}: ntp {lens} lesion facet"
-        out_path = image_root / subject_name / f"{analysis}_{lens}_lesion_facet.png"
+        slot = f"{subject_name}: ntp {prefix}{lens} lesion facet"
+        out_path = image_root / subject_name / f"{analysis}_{prefix}{lens}_lesion_facet.png"
         result = _safe_render(
             warnings,
             slot,
@@ -1033,12 +1058,12 @@ def _ntp_lesion_facet_sections(
         )
         if not result["ok"]:
             if "missing from" not in str(result["error"]):
-                sections[lens] = {
+                sections[(source, lens)] = {
                     "heading": "",
                     "body_html": _facet_fold(heading, _error_card(result["error"])),
                 }
             continue
-        sections[lens] = {
+        sections[(source, lens)] = {
             "heading": "",
             "body_html": _facet_fold(
                 heading,
@@ -1092,6 +1117,10 @@ def _facet_stack_html(stack, alt: str, reports_dir: Path, bundle: bool) -> str:
     return "".join(parts)
 
 
+# display names of the bundled ntatlas reference-map sources
+_SOURCE_LABELS = {"pet": "PET", "mrna": "mRNA"}
+
+
 def _ntp_desc_variants(parcel_features) -> dict[str, set]:
     """Distinct desc entities per lens token; a lens with more than one
     (structural under --structural-score both) gets desc-qualified
@@ -1113,18 +1142,24 @@ def _ntp_analysis_groups(
     bundle: bool,
 ) -> list[dict]:
     """ntp gets one <h2> group per lens variant (profile + that lens's
-    folded lesion facet) instead of a single 'ntp' umbrella group."""
+    folded lesion facet) instead of a single 'ntp' umbrella group. With
+    several reference-map sources (run ntp --source both) each heading
+    names its source."""
     facets = _ntp_lesion_facet_sections(
         subject_name, parcel_features, lesion_mask, warnings, image_root, reports_dir, bundle
     )
+    several_sources = len({f.source for f in parcel_features}) > 1
 
     groups: list[dict] = []
     for feature, section in zip(parcel_features, parcel_sections, strict=True):
         # the section heading (already desc-qualified where needed) becomes
         # the group <h2>; the section itself needs no repeated <h3>
         heading = section.get("heading") or feature.token
+        source = feature.source
+        if several_sources and source:
+            heading = f"{_SOURCE_LABELS.get(source, source)} — {heading}"
         group_sections = [dict(section, heading="")]
-        facet = facets.get(feature.token)
+        facet = facets.get((source, feature.token))
         if facet is not None:
             group_sections.append(facet)
         groups.append({"heading": heading, "sections": group_sections})

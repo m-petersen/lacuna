@@ -224,6 +224,7 @@ def build_scaffold(
         "feature": feature.token,  # the measure
         "desc": feature.desc,
         "atlas": feature.atlas,  # element space: the atlas; None for voxel and ntp
+        "source": feature.source,  # ntp reference-map source (pet, mrna); None otherwise
         "kind": feature.kind,
         "tool": tool,
         "subjects": [s for s, _ in inputs],

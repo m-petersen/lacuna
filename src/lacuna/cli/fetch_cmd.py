@@ -73,7 +73,8 @@ def handle_fetch_command(args: argparse.Namespace) -> int:
 
 
 def _handle_ntatlas(args: argparse.Namespace) -> int:
-    """Download the bundled NT PET collection and build the maps-only atlas.
+    """Build the maps-only neurotransmitter atlas: PET maps under ``pet/``,
+    mRNA maps of the same targets under ``mrna/``.
 
     After this, the focal lens works immediately
     (``lacuna run ntp ... --ntatlas-dir <output-dir>``); the expensive
@@ -87,7 +88,7 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
     if output_dir is None:
         from lacuna.io.fetch import get_data_dir
 
-        output_dir = get_data_dir() / "ntatlas" / "nt"
+        output_dir = get_data_dir() / "ntatlas"
 
     force = getattr(args, "force", False)
 

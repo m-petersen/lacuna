@@ -190,6 +190,10 @@ class RunConfig:
             pipeline = get_pipeline(profiling_method)
             dir_attr = pipeline.dir_flag.lstrip("-").replace("-", "_")
             analysis_options["refset_dir"] = getattr(args, dir_attr)
+            if pipeline.sources and getattr(args, "source", None) is not None:
+                from lacuna.reference.pipelines import expand_source_choice
+
+                analysis_options["sources"] = expand_source_choice(pipeline, args.source)
             if getattr(args, "lenses", None):
                 analysis_options["lenses"] = args.lenses
             if getattr(args, "struct_connectome_path", None) is not None:
@@ -277,15 +281,25 @@ class RunConfig:
 
             pipeline = get_pipeline(profiling_method)
             refset_dir = self.analysis_options.get("refset_dir")
-            if refset_dir is not None:
-                provenance = Path(refset_dir) / "provenance.json"
-                if provenance.exists():
-                    import json as _json
+            if refset_dir is not None and Path(refset_dir).is_dir():
+                import json as _json
 
+                from lacuna.reference.errors import ReferenceSetError
+                from lacuna.reference.pipelines import resolve_set_dirs
+
+                sources = self.analysis_options.get("sources") or pipeline.default_sources or None
+                try:
+                    set_dirs = resolve_set_dirs(refset_dir, pipeline, sources)
+                except ReferenceSetError:
+                    # Not this check's concern: the analysis raises the
+                    # actionable "fetch it first" error when it loads.
+                    set_dirs = {}
+                for set_dir in set_dirs.values():
+                    provenance = set_dir / "provenance.json"
                     domain = _json.loads(provenance.read_text()).get("domain")
                     if domain != pipeline.domain:
                         raise ValueError(
-                            f"The atlas at {refset_dir} has domain '{domain}'; "
+                            f"The atlas at {set_dir} has domain '{domain}'; "
                             f"'lacuna run {pipeline.method}' only works with "
                             f"{pipeline.domain} atlas data (from "
                             f"'{pipeline.fetch_command}')."

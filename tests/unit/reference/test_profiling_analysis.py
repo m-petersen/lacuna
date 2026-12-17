@@ -1370,3 +1370,83 @@ class TestNormalizeTargets:
 
         analysis = Profiling(refset_dir=wide_dir, lenses=["focal"], normalize_targets="zscore")
         assert analysis._get_parameters()["normalize_targets"] == "zscore"
+
+
+# ----------------------------------------------------------------------
+# Sources: the bundled atlas keeps PET and mRNA maps of the same targets in
+# pet/ and mrna/, and one run can score either or both.
+# ----------------------------------------------------------------------
+
+
+class TestSources:
+    @pytest.fixture
+    def sourced_atlas(self, tmp_path):
+        rng = np.random.default_rng(7)
+        n_vox = len(VOXEL_COORDS)
+        sets = {}
+        for source in ("pet", "mrna"):
+            refset = _make_refset(
+                source, {"T1": rng.standard_normal(n_vox), "T2": rng.standard_normal(n_vox)}
+            )
+            refset.domain = "neurotransmitter"
+            save_set(refset, tmp_path / "ntatlas" / source)
+            sets[source] = refset
+        return tmp_path / "ntatlas", sets
+
+    def test_both_sources_score_in_one_run(self, sourced_atlas):
+        from lacuna.analysis.profiling import Profiling
+
+        atlas, sets = sourced_atlas
+        analysis = Profiling(refset_dir=atlas, sources=("pet", "mrna"), lenses=["focal"])
+        results = analysis.run(_lesion_subject()).results["Profiling"]
+        assert set(results) == {"profile_pet_focal_mean", "profile_mrna_focal_mean"}
+        for source in ("pet", "mrna"):
+            parcel = results[f"profile_{source}_focal_mean"]
+            assert parcel.metadata["source"] == source
+            # The report draws each source's lesion facets from this.
+            assert parcel.metadata["refset_dir"] == str(atlas / source)
+            data = np.asarray(sets[source].get_map("T1").dataobj)
+            vals = np.array([data[c] for c in LESION_COORDS])
+            assert parcel.data["T1"] == pytest.approx(vals[vals != 0].mean(), rel=1e-5)
+
+    def test_default_is_the_pipelines_default_source(self, sourced_atlas):
+        from lacuna.analysis.profiling import Profiling
+
+        atlas, _sets = sourced_atlas
+        results = Profiling(refset_dir=atlas, lenses=["focal"]).run(_lesion_subject())
+        assert set(results.results["Profiling"]) == {"profile_pet_focal_mean"}
+
+    def test_network_maps_are_read_per_source(self, sourced_atlas, fake_connectome):
+        """Products live in each source's own directory: a functional
+        product built for mrna only must not be looked for under pet."""
+        from lacuna.analysis.profiling import Profiling
+
+        atlas, sets = sourced_atlas
+        build_functional_product(
+            sets["mrna"], connectome_path=fake_connectome, output_dir=atlas / "mrna"
+        )
+        analysis = Profiling(refset_dir=atlas, sources=("pet", "mrna"))
+        keys = set(analysis.run(_lesion_subject()).results["Profiling"])
+        assert keys == {
+            "profile_pet_focal_mean",
+            "profile_mrna_focal_mean",
+            "profile_mrna_functional_mean",
+        }
+
+    def test_missing_source_names_fetch(self, sourced_atlas):
+        import shutil
+
+        from lacuna.analysis.profiling import Profiling
+
+        atlas, _sets = sourced_atlas
+        shutil.rmtree(atlas / "mrna")
+        with pytest.raises(ReferenceSetError, match="mrna.*lacuna fetch ntatlas"):
+            Profiling(refset_dir=atlas, sources=("mrna",))
+
+    def test_flat_set_records_no_source(self, reference_dir):
+        from lacuna.analysis.profiling import Profiling
+
+        results = Profiling(refset_dir=reference_dir, lenses=["focal"]).run(_lesion_subject())
+        parcel = results.results["Profiling"]["profile_small_focal_mean"]
+        assert "source" not in parcel.metadata
+        assert parcel.metadata["refset_dir"] == str(reference_dir)
