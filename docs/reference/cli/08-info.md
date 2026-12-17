@@ -18,7 +18,7 @@ Displays detailed information about available resources such as brain parcellati
 |----------|---------|-------------|
 | `topic` | `atlases`, `connectomes`, `licenses` | Topic to display information about |
 
-The `licenses` topic prints the project `NOTICE`, which lists every bundled and downloaded dataset together with its license and citation. Some datasets — notably the FSL-derived `MNI152NLin6Asym` template data — are restricted to non-commercial use; Lacuna's MIT code license does not grant rights to the data.
+The `licenses` topic prints the project `NOTICE`, which lists every bundled and downloaded dataset together with its license and citation. Some datasets — notably the FSL-derived `MNI152NLin6Asym` template data — are restricted to non-commercial use; Lacuna's GPL-3.0 code license does not grant rights to the data.
 
 ## Examples
 
