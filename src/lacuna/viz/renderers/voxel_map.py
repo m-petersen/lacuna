@@ -73,6 +73,7 @@ def render_slices(
     threshold: float | None = None,
     title: str | None = None,
     bg_img=None,
+    cut_coords=None,
 ) -> Path:
     """nilearn slice mosaic; always available (matplotlib Agg).
 
@@ -83,6 +84,12 @@ def render_slices(
     template family). ``threshold`` defaults to a tiny epsilon so
     exact-zero voxels are transparent and the anatomy shows through.
     Pass an explicit ``threshold`` to override.
+
+    ``cut_coords`` defaults to ``style.slice_cuts`` (a COUNT, which lets
+    nilearn place the cuts on the map's own signal — where this subject's
+    lesion is). Pass an explicit list of coordinates for a fixed mosaic
+    instead: the same anatomical levels for every subject, comparable
+    across a cohort.
     """
     import matplotlib
 
@@ -131,7 +138,7 @@ def render_slices(
         display = plotting.plot_stat_map(
             container.data,
             display_mode=style.slice_display_mode,
-            cut_coords=style.slice_cuts,
+            cut_coords=style.slice_cuts if cut_coords is None else cut_coords,
             cmap=cmap,
             vmin=vmin,
             vmax=hi,

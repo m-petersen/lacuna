@@ -401,10 +401,10 @@ def _handle_run_command(args: Namespace) -> int:
     # Configure logging
     _setup_logging(config.log_level)
 
-    logger.info("Lacuna CLI starting")
+    # The analysis is announced once, by display name, where it actually
+    # starts (_run_analysis_workflow) -- not twice, and not as a bare token.
     logger.info(f"Input: {config.bids_dir}")
     logger.info(f"Output directory: {config.output_dir}")
-    logger.info(f"Analysis: {config.analysis}")
 
     try:
         return _run_analysis_workflow(config)

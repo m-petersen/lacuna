@@ -396,6 +396,55 @@ def _load_voxel_map(path: Path, name: str, space: str) -> VoxelMap:
     return VoxelMap(name=name, data=img, space=space, resolution=float(img.header.get_zooms()[0]))
 
 
+#: The fixed axial levels of the lesion section's second view (MNI z, mm).
+#: The default mosaic lets nilearn place its cuts on THIS subject's lesion,
+#: which is the right answer for one page and the wrong one for a cohort:
+#: no two subjects' figures show the same anatomy, so lesions cannot be
+#: compared by eye across pages. These seven levels are the same for every
+#: subject and span the whole brain -- z = -60 sits at the brainstem and
+#: cerebellum, z = 60 at the high convexity, and the 20 mm spacing puts a
+#: cut on z = 0 (the AC-PC plane) rather than straddling it.
+STANDARD_Z_CUTS = [-60, -40, -20, 0, 20, 40, 60]
+
+
+def _slice_toggle_html(lesion_fig: dict, standard_fig: dict, subject_name: str) -> str:
+    """The two slice mosaics behind one toggle, lesion-centred first.
+
+    The lesion-centred view answers "where is THIS lesion" and stays the
+    default; the fixed view answers "how does it sit relative to every
+    other subject's" and is one click away. Without JS the controls stay
+    hidden and the default view renders as a plain figure, exactly as
+    before this second view existed.
+    """
+    if not lesion_fig["ok"]:
+        # nothing to toggle between: report the failure as the section did
+        # before, and drop the standard view rather than show it alone
+        # under a control that cannot switch back.
+        return _img_html(lesion_fig, "lesion mask")
+    views = [("lesion", lesion_fig, "lesion-centred slices")]
+    if standard_fig["ok"]:
+        views.append(("standard", standard_fig, "standard slices"))
+    parts = ['<div class="slice-toggle">']
+    if len(views) > 1:
+        parts.append('<div class="slice-toggle-controls" hidden>')
+        for i, (view, _fig, label) in enumerate(views):
+            active = " is-active" if i == 0 else ""
+            parts.append(
+                f'<button type="button" class="slice-toggle-btn{active}" '
+                f'data-view="{view}">{html.escape(label)}</button>'
+            )
+        parts.append("</div>")
+    for i, (view, fig, label) in enumerate(views):
+        hidden = "" if i == 0 else " hidden"
+        alt = f"{subject_name} lesion mask, {label}"
+        parts.append(
+            f'<img src="{html.escape(fig["src"])}" alt="{html.escape(alt)}" '
+            f'data-view="{view}"{hidden}>'
+        )
+    parts.append("</div>")
+    return "".join(parts)
+
+
 def _lesion_section(
     subject_name: str,
     lesion_mask: Path,
@@ -438,7 +487,22 @@ def _lesion_section(
         filename="lesion.png",
         bg_img=bg_img,
     )
-    body = _img_html(fig, "lesion mask")
+    standard_fig = _static_figure(
+        container,
+        "slices",
+        "lesion",
+        warnings=warnings,
+        slot=f"{slot} standard slices",
+        style=style,
+        image_root=image_root,
+        reports_dir=reports_dir,
+        bundle=bundle,
+        rel_dir=subject_name,
+        filename="lesion_standard.png",
+        bg_img=bg_img,
+        cut_coords=STANDARD_Z_CUTS,
+    )
+    body = _slice_toggle_html(fig, standard_fig, subject_name)
 
     # niivue needs a URL servable from reports_dir (e.g. by `lacuna view`,
     # rooted at the derivatives dir/report root). A mask discovered under
@@ -776,20 +840,7 @@ def _feature_section(
         # alphabetical for tf's gene sets) -- the registry names the
         # strategy, render_fingerprint_radar resolves it.
         radar_html = ""
-        # A one-element feature is a per-lesion SCALAR (the functional lens's
-        # `overlap`), not a profile. A radar of a single axis reads as broken,
-        # so show the number itself.
-        is_scalar = len(container.data) == 1
-        if is_scalar and is_fingerprint(feature.analysis):
-            (only_name, only_value), = container.data.items()
-            shown = "n/a" if only_value is None or only_value != only_value else f"{only_value:.3g}"
-            radar_html = (
-                '<div class="scalar-stat">'
-                f'<span class="scalar-value">{shown}</span>'
-                f'<span class="scalar-label">{only_name}</span>'
-                "</div>"
-            )
-        elif is_fingerprint(feature.analysis):
+        if is_fingerprint(feature.analysis):
             from lacuna.reference.pipelines import get_pipeline
             from lacuna.viz.ntatlas import render_fingerprint_radar
 
@@ -836,11 +887,7 @@ def _feature_section(
             body = radar_html + _error_card(table_result["error"])
         else:
             total = len(container.data)
-            summary = (
-                f"{heading} — scalar"
-                if total == 1
-                else f"{heading} — {total} elements"
-            )
+            summary = f"{heading} — {total} elements"
             note = ""
             if not bundle:
                 href = os.path.relpath(path, reports_dir).replace(os.sep, "/")
@@ -987,17 +1034,35 @@ def _ntf_lesion_facet_sections(
         if not result["ok"]:
             if "missing from" not in str(result["error"]):
                 sections[lens] = {
-                    "heading": heading,
-                    "body_html": _error_card(result["error"]),
+                    "heading": "",
+                    "body_html": _facet_fold(heading, _error_card(result["error"])),
                 }
             continue
         sections[lens] = {
-            "heading": heading,
-            "body_html": _facet_stack_html(
-                result["value"], f"{subject_name} lesion on {lens} maps", reports_dir, bundle
+            "heading": "",
+            "body_html": _facet_fold(
+                heading,
+                _facet_stack_html(
+                    result["value"], f"{subject_name} lesion on {lens} maps", reports_dir, bundle
+                ),
             ),
         }
     return sections
+
+
+def _facet_fold(heading: str, inner_html: str) -> str:
+    """The facet, folded away behind its own caption.
+
+    A lens's facet is a 20-plus-panel figure and the reader's SECOND
+    question (the fingerprint above it is the first), so it opens on
+    demand rather than pushing the next lens off the screen. Closed by
+    default; the slice slider inside works unchanged once opened.
+    """
+    return (
+        '<details class="facet-fold">'
+        f"<summary>{html.escape(heading)}</summary>"
+        f"{inner_html}</details>"
+    )
 
 
 def _facet_stack_html(stack, alt: str, reports_dir: Path, bundle: bool) -> str:
@@ -1048,8 +1113,7 @@ def _ntf_analysis_groups(
     bundle: bool,
 ) -> list[dict]:
     """ntf gets one <h2> group per lens variant (fingerprint + that lens's
-    lesion facet) instead of a single 'ntf' umbrella group, plus one group
-    for the lens overlap radar."""
+    folded lesion facet) instead of a single 'ntf' umbrella group."""
     facets = _ntf_lesion_facet_sections(
         subject_name, parcel_features, lesion_mask, warnings, image_root, reports_dir, bundle
     )
@@ -1065,77 +1129,7 @@ def _ntf_analysis_groups(
             group_sections.append(facet)
         groups.append({"heading": heading, "sections": group_sections})
 
-    for overlap in _ntf_overlap_sections(
-        subject_name, parcel_features, warnings, image_root, reports_dir, bundle
-    ):
-        groups.append({"heading": overlap["heading"], "sections": [dict(overlap, heading="")]})
     return groups
-
-
-def _ntf_overlap_sections(
-    subject_name: str,
-    parcel_features,
-    warnings: list[str],
-    image_root: Path,
-    reports_dir: Path,
-    bundle: bool,
-) -> list[dict]:
-    """One lens-overlap radar for a subject with >= 2 lenses.
-
-    Appended after the per-lens sections of any fingerprint pipeline: every
-    lens's fingerprint z-scored within the subject and overlaid on one
-    radar (same axis ordering, per the pipeline's axis_strategy, as the
-    per-lens radars; lens color replaces the per-target markers). One
-    fingerprint run covers one reference-map set, so there is exactly one
-    overlap per subject.
-    """
-    from lacuna.reference.pipelines import get_pipeline
-    from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
-
-    analysis = parcel_features[0].analysis if parcel_features else None
-    strategy = get_pipeline(analysis).axis_strategy if analysis else "alphabetical"
-    variants = _ntf_desc_variants(parcel_features)
-    values_by_lens: dict[str, dict] = {}
-    for feature in parcel_features:
-        if subject_name not in feature.files:
-            continue
-        path, _entities = feature.files[subject_name][0]
-        # qualify the legend label with the desc only when the lens has
-        # several variants (structural mean/share); a single-variant lens
-        # stays plain even though it carries a desc (the lens aggregate)
-        label = (
-            f"{feature.token} ({feature.desc})"
-            if feature.desc and len(variants[feature.token]) > 1
-            else feature.token
-        )
-        load_result = _safe_render(
-            warnings,
-            f"{subject_name}: ntf overlap load {label}",
-            _load_parcel_data,
-            path,
-            f"ntf-overlap-{_feature_id(feature)}",
-            feature.token,
-        )
-        if load_result["ok"]:
-            values_by_lens[label] = load_result["value"].data
-
-    if len(values_by_lens) < 2:
-        return []
-
-    heading = "lens overlap"
-    result = _safe_render(
-        warnings,
-        f"{subject_name}: ntf overlap radar",
-        render_fingerprint_overlap_radar,
-        values_by_lens,
-        title=heading,
-        output_path=image_root / subject_name / f"{analysis}_overlap_radar.png",
-        strategy=strategy,
-    )
-    if not result["ok"]:
-        return [{"heading": heading, "body_html": _error_card(result["error"])}]
-    fig = {"ok": True, "src": _to_src(result["value"], reports_dir, bundle)}
-    return [{"heading": heading, "body_html": _img_html(fig, "ntf lens overlap radar")}]
 
 
 def _existing_subject_pages(reports_dir: Path) -> list[tuple[str, str]]:
@@ -1351,10 +1345,10 @@ def _render_subject_page(
             thumb = thumb or sec_thumb
         if is_fingerprint(analysis):
             # a fingerprint pipeline renders as one <h2> group per lens
-            # variant (fingerprint + facet) plus an overlap group -- the
-            # three-lens shape is shared by every registered fingerprint
-            # pipeline, not just ntf; any non-parcel sections (none
-            # today) keep the plain umbrella group.
+            # variant (fingerprint + folded facet) -- the three-lens shape
+            # is shared by every registered fingerprint pipeline, not just
+            # ntf; any non-parcel sections (none today) keep the plain
+            # umbrella group.
             if feature_sections:
                 analysis_groups.append({"heading": analysis, "sections": feature_sections})
             analysis_groups.extend(

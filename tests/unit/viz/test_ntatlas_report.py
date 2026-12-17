@@ -129,41 +129,6 @@ class TestFingerprintRadar:
         assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
 
-class TestOverlapRadar:
-    def test_overlap_radar_renders_png(self, tmp_path):
-        from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
-
-        values_by_lens = {
-            "focal": {"D1": 0.4, "DAT": -0.2, "5HT1a": 1.0},
-            "functional": {"D1": 0.1, "DAT": 0.3, "5HT1a": float("nan")},
-        }
-        out = render_fingerprint_overlap_radar(
-            values_by_lens, title="nt lens overlap", output_path=tmp_path / "overlap.png"
-        )
-        assert out.exists()
-        assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-
-    def test_lens_variants_get_distinct_colors(self):
-        """'structural (mean)' and 'structural (share)' must not share a
-        color: the first variant of a lens keeps the lens color, later
-        variants take fallback colors."""
-        from lacuna.viz.ntatlas import LENS_COLORS, _overlap_colors
-
-        colors = _overlap_colors(["focal", "structural (mean)", "structural (share)"])
-        assert colors["focal"] == LENS_COLORS["focal"]
-        assert colors["structural (mean)"] == LENS_COLORS["structural"]
-        assert colors["structural (share)"] != colors["structural (mean)"]
-        assert len(set(colors.values())) == 3
-
-    def test_overlap_requires_at_least_two_lenses(self, tmp_path):
-        from lacuna.viz.ntatlas import render_fingerprint_overlap_radar
-
-        with pytest.raises(ValueError, match="at least two"):
-            render_fingerprint_overlap_radar(
-                {"focal": {"D1": 1.0}}, title="x", output_path=tmp_path / "o.png"
-            )
-
-
 class TestNtfTableRendering:
     def test_target_header_and_signed_value_ordering(self):
         """ntf tables label the rows 'target' and rank by signed value

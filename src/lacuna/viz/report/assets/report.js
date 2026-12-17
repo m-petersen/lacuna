@@ -204,6 +204,32 @@
     });
   }
 
+  // Lesion slice views: one ".slice-toggle" holds the lesion-centred
+  // mosaic and the fixed-level one (only the first visible) plus a hidden
+  // button row. With JS the buttons are unhidden and swap the visible
+  // image; without JS the lesion-centred view stays as a static figure.
+  function initSliceToggle(toggle) {
+    var controls = toggle.querySelector(".slice-toggle-controls");
+    var buttons = toggle.querySelectorAll(".slice-toggle-btn");
+    var imgs = toggle.querySelectorAll("img[data-view]");
+    if (!controls || buttons.length < 2) return;
+    controls.hidden = false;
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].addEventListener("click", function (event) {
+        var view = event.currentTarget.getAttribute("data-view");
+        for (var j = 0; j < imgs.length; j++) {
+          imgs[j].hidden = imgs[j].getAttribute("data-view") !== view;
+        }
+        for (var k = 0; k < buttons.length; k++) {
+          buttons[k].classList.toggle(
+            "is-active",
+            buttons[k].getAttribute("data-view") === view
+          );
+        }
+      });
+    }
+  }
+
   function init() {
     var panels = document.querySelectorAll(".nv-panel");
     for (var i = 0; i < panels.length; i++) {
@@ -212,6 +238,10 @@
     var stacks = document.querySelectorAll(".facet-stack");
     for (var j = 0; j < stacks.length; j++) {
       initFacetStack(stacks[j]);
+    }
+    var toggles = document.querySelectorAll(".slice-toggle");
+    for (var k = 0; k < toggles.length; k++) {
+      initSliceToggle(toggles[k]);
     }
   }
 

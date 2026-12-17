@@ -55,6 +55,15 @@ _CAUGHT_ERRORS = (FileExistsError, ReferenceSetError, FileNotFoundError, ValueEr
 # ----------------------------------------------------------------------
 
 
+#: What each lens's prepare step actually writes. "product" alone understated
+#: it: the .h5 is what `run` consumes, but the network maps written beside it
+#: are what the report and the diversity map are built from.
+_PRODUCT_CONTENTS = {
+    "functional": "stage-1 reference timeseries + per-target network maps",
+    "structural": "per-streamline endpoint values + per-target network maps",
+}
+
+
 def _build_product_if_missing(
     refset: ReferenceMapSet,
     output_dir: Path,
@@ -85,11 +94,12 @@ def _build_product_if_missing(
         )
         return False
 
-    print(f"[{cli_label}] building {label} product for atlas '{refset.name}' ...")
+    print(f"[{cli_label}] building {label} products for atlas '{refset.name}': "
+          f"{_PRODUCT_CONTENTS[label]} ...")
     started = time.perf_counter()
     build_fn(refset)
     elapsed = format_duration(time.perf_counter() - started)
-    print(f"[{cli_label}] built {label} product -> {path} in {elapsed}.")
+    print(f"[{cli_label}] built {label} products -> {path.parent} in {elapsed}.")
     return True
 
 

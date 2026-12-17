@@ -351,6 +351,12 @@ class TestReportBuild:
         # one slice image visible per stack (the rest carry `hidden`)
         assert 'class="facet-stack"' in html
         assert 'class="facet-slider"' in html
+        # ... behind a fold of its own, one per lens, closed by default
+        assert (
+            '<details class="facet-fold"><summary>lesion mask on raw '
+            "neurotransmitter maps</summary>" in html
+        )
+        assert '<details class="facet-fold" open>' not in html
         # the stylesheet must re-arm [hidden] for stack images: the global
         # `img { display: block }` author rule beats the UA's
         # `[hidden] { display: none }`, which showed ALL slices at once
@@ -416,18 +422,6 @@ class TestReportBuild:
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
         assert "<th>target</th>" in html
 
-    def test_multi_lens_subjects_get_an_overlap_radar(self, ntf_derivatives):
-        """With >= 2 lenses for a set, the ntf group ends with one overlay
-        radar of all lenses (per-lens z-scored)."""
-        from lacuna.viz.report.build import build_reports
-
-        build_reports(ntf_derivatives)
-        html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
-        assert "lens overlap" in html
-        assert html.count("overlap_radar.png") >= 1
-        images = sorted((ntf_derivatives / "reports").rglob("sub-01/*overlap_radar.png"))
-        assert len(images) == 1
-
     def test_ntf_sections_carry_a_radar_figure_per_lens(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
 
@@ -441,7 +435,10 @@ class TestReportBuild:
 
     def test_each_lens_gets_its_own_header_group(self, ntf_derivatives):
         """No single 'ntf' umbrella heading: one <h2> per lens holding that
-        lens's fingerprint (and facet), plus one for the lens overlap."""
+        lens's fingerprint and its folded facet. The cross-lens overlap
+        radar is gone -- z-scoring each lens made the overlay a shape
+        comparison the per-lens radars already support, at the cost of a
+        figure readers took for comparable magnitudes."""
         from lacuna.viz.report.build import build_reports
 
         build_reports(ntf_derivatives)
@@ -449,7 +446,8 @@ class TestReportBuild:
         assert "<h2>ntf</h2>" not in html
         assert "<h2>focal</h2>" in html
         assert "<h2>functional</h2>" in html
-        assert "<h2>lens overlap</h2>" in html
+        assert "lens overlap" not in html
+        assert not list((ntf_derivatives / "reports").rglob("*overlap_radar.png"))
 
     def test_ntf_table_is_folded_like_roi_tables(self, ntf_derivatives):
         from lacuna.viz.report.build import build_reports
@@ -495,9 +493,6 @@ class TestReportBuild:
             (ntf_both_scores_derivatives / "reports").rglob("sub-01/*structural*radar.png")
         )
         assert len(radars) == 2
-        # the overlap radar legend distinguishes the two aggregates
-        assert "structural (mean)" in html
-        assert "structural (share)" in html
 
     def test_ntf_table_omits_t_z_p_columns_links_full_tsv(self, ntf_derivatives):
         # Deliberate scope decision (see build.py comment): the folded
@@ -509,6 +504,53 @@ class TestReportBuild:
         html = (ntf_derivatives / "reports" / "sub-01_report.html").read_text()
         assert "full data in" in html
         assert "fingerprint.tsv" in html
+
+
+class TestReportSkipsSomeFingerprintAggregates:
+    """Not every aggregate `prepare`/`run` writes belongs on the page.
+
+    `diversity` is one number per lesion -- on a page built out of
+    per-target radars it rendered as a lone stat tile that answered a
+    question nobody was asking there; it belongs in the group table
+    `lacuna collect` writes. `shareleft`/`shareright` split the same share
+    the page already shows, tripling the focal section for a hemispheric
+    follow-up. Both stay on disk and reach statistics/collect untouched --
+    the filter lives in the REPORT's discovery, not the pipeline.
+    """
+
+    @pytest.fixture
+    def all_aggregates(self, tmp_path):
+        root = tmp_path / "derivatives"
+        anat = root / "sub-01" / "anat"
+        for score in ("mean", "share", "shareleft", "shareright"):
+            write_fingerprint(
+                anat / f"sub-01_label-lesion_method-ntf_lens-focal_desc-{score}_fingerprint.tsv",
+            )
+        write_fingerprint(
+            anat / "sub-01_label-lesion_method-ntf_lens-focal_desc-diversity_fingerprint.tsv",
+            regions=["diversity"],
+            values=[4.2],
+        )
+        return root
+
+    def test_page_shows_mean_and_share_only(self, all_aggregates):
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(all_aggregates)
+        html = (all_aggregates / "reports" / "sub-01_report.html").read_text()
+        assert "focal (mean)" in html
+        assert "focal (share)" in html
+        assert "shareleft" not in html
+        assert "shareright" not in html
+        assert "diversity" not in html
+        assert "4.2" not in html
+
+    def test_the_files_still_reach_statistics(self, all_aggregates):
+        """The filter is display-only: every aggregate stays addressable."""
+        from lacuna.stats.discovery import discover_features
+
+        descs = {f.desc for f in discover_features(all_aggregates) if f.analysis == "ntf"}
+        assert descs == {"mean", "share", "shareleft", "shareright", "diversity"}
 
 
 class TestStatisticsScoreSelection:
@@ -754,9 +796,9 @@ class TestReportWithTwoFingerprintPipelines:
                 )
         build_reports(root)
 
-        images = sorted(p.name for p in (root / "reports").rglob("*overlap_radar.png"))
+        images = sorted(p.name for p in (root / "reports").rglob("*_radar.png"))
         assert len(images) == len(set(images)), f"colliding image names: {images}"
-        assert len(images) == 2, images
+        assert len(images) == 4, images  # two pipelines x two lenses
 
 
 class TestFacetOmissionIsExplained:

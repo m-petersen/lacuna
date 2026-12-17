@@ -150,8 +150,9 @@ tr.sig {
   margin: 0.25rem 0;
 }
 
-/* folded ROI tables: collapsed by default, full table scrolls inside */
+/* folded ROI tables and lesion facets: collapsed by default */
 details.roi-fold,
+details.facet-fold,
 details.design-fold {
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -161,6 +162,7 @@ details.design-fold {
 }
 
 details.roi-fold summary,
+details.facet-fold summary,
 details.design-fold summary {
   cursor: pointer;
   font-weight: 600;
@@ -307,7 +309,43 @@ ul.group-list a {
   margin: 0 0 0.3rem 8rem;
 }
 
+/* Lesion slice views: the lesion-centred mosaic and the fixed-level one,
+   swapped by the button row (see .facet-stack img[hidden] below for why
+   the hidden attribute has to be re-armed for images). */
+.slice-toggle img[hidden] {
+  display: none;
+}
+
+.slice-toggle-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-bottom: 0.4rem;
+}
+
+.slice-toggle-btn {
+  font: inherit;
+  font-size: 0.78rem;
+  padding: 0.2rem 0.6rem;
+  color: var(--muted);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.slice-toggle-btn.is-active {
+  color: var(--fg);
+  border-color: var(--fg);
+  font-weight: 600;
+}
+
 /* Slice-choosable lesion facets (ntf): images swap via the slider */
+.facet-fold .facet-stack {
+  padding-top: 0.5rem;
+}
+
 .facet-stack img {
   max-width: 100%;
   display: block;
@@ -340,9 +378,3 @@ ul.group-list a {
 .facet-controls input[type="range"] {
   width: 180px;
 }
-
-/* A one-element fingerprint feature is a per-lesion scalar (the functional
-   lens's `overlap`); it shows as a number, not a one-axis radar. */
-.scalar-stat { display: flex; align-items: baseline; gap: .5rem; padding: .6rem 0; }
-.scalar-value { font-size: 2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.scalar-label { font-size: .85rem; color: #6b7280; }

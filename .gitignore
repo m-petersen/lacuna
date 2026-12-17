@@ -124,3 +124,6 @@ docs/superpowers/
 
 # Notebook scratch output
 docs/tutorials/tmp/
+
+# Local agent instructions
+CLAUDE.md

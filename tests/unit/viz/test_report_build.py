@@ -469,6 +469,61 @@ class TestBuildReports:
         build_reports(derivatives)
         assert seen["semantic"] == "lesion"
 
+    def test_lesion_section_also_renders_fixed_standard_levels(self, derivatives, monkeypatch):
+        """Two mosaics, not one: the default lets nilearn cut on this
+        subject's lesion, the second cuts at the same seven levels for
+        everybody so pages can be compared side by side."""
+        from lacuna.core.data_types import VoxelMap
+        from lacuna.viz import registry as reg
+        from lacuna.viz.report.build import STANDARD_Z_CUTS, build_reports
+
+        cuts = []
+        real = reg._REGISTRY[(VoxelMap, "slices")]
+
+        def spy(container, style, **kwargs):
+            if container.name == "lesion":
+                cuts.append(kwargs.get("cut_coords"))
+            return real(container, style, **kwargs)
+
+        monkeypatch.setitem(reg._REGISTRY, (VoxelMap, "slices"), spy)
+        build_reports(derivatives)
+
+        # one lesion-driven mosaic (no explicit cuts) + one fixed, per subject
+        assert cuts.count(None) == 2
+        assert cuts.count(STANDARD_Z_CUTS) == 2
+        images = sorted(p.name for p in (derivatives / "reports").rglob("sub-01/lesion*.png"))
+        assert images == ["lesion.png", "lesion_standard.png"]
+
+    def test_standard_levels_span_the_brain_and_include_ac_pc(self):
+        from lacuna.viz.report.build import STANDARD_Z_CUTS
+
+        assert len(STANDARD_Z_CUTS) == 7
+        assert STANDARD_Z_CUTS == sorted(STANDARD_Z_CUTS)
+        # brainstem/cerebellum at the bottom, high convexity at the top,
+        # and a cut ON the AC-PC plane rather than straddling it
+        assert STANDARD_Z_CUTS[0] == -60
+        assert STANDARD_Z_CUTS[-1] == 60
+        assert 0 in STANDARD_Z_CUTS
+
+    def test_the_two_views_sit_behind_one_toggle(self, derivatives):
+        """Lesion-centred shows by default; the fixed view is one click
+        away and carries `hidden` until then."""
+        from lacuna.viz.report.build import build_reports
+
+        build_reports(derivatives)
+        html = (derivatives / "reports" / "sub-01_report.html").read_text()
+        assert 'class="slice-toggle"' in html
+        assert 'data-view="lesion"' in html
+        assert 'data-view="standard"' in html
+        # the default view is visible, the standard one hidden
+        assert 'data-view="lesion" hidden' not in html
+        assert 'data-view="standard" hidden' in html
+        # the button row is revealed by report.js, so it degrades to the
+        # default figure alone without JS
+        assert '<div class="slice-toggle-controls" hidden>' in html
+        css = (derivatives / "reports" / "assets" / "report.css").read_text()
+        assert ".slice-toggle img[hidden]" in css
+
     def test_lesion_niivue_panel_uses_red_overlay(self, derivatives):
         # the lesion section carries an interactive panel too; its overlay
         # uses niivue's "red" colormap at reduced opacity (light-red effect)
