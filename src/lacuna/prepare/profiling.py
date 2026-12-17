@@ -34,6 +34,7 @@ from lacuna.reference.bundled import (
 )
 from lacuna.reference.errors import ReferenceSetError
 from lacuna.reference.normalization import DEFAULT_NORMALIZE
+from lacuna.reference.ntatlas_archive import BUNDLED_NT_SOURCES
 from lacuna.reference.products import (
     FUNCTIONAL_PRODUCT_FILENAME,
     STRUCTURAL_PRODUCT_FILENAME,
@@ -105,9 +106,6 @@ def _build_product_if_missing(
     return True
 
 
-#: Every source the bundled atlas ships, in the order they are built.
-BUNDLED_NT_SOURCES = ("pet", "mrna")
-
 #: The bundled gene collection that maps each PET target to its genes, so
 #: the mRNA source has the same 22 targets as the PET one.
 NT_GENES_COLLECTION = "nt-genes"
@@ -117,7 +115,7 @@ def _build_pet_source(output_dir: Path, *, normalize: str, verbose: bool) -> Ref
     """Download the bundled PET collection and save it as the ``pet`` set."""
     cache_dir = default_bundled_cache_dir("nt")
     if verbose:
-        print(f"[fetch ntatlas] ensuring the PET collection is downloaded to {cache_dir} ...")
+        print(f"[build ntatlas] ensuring the PET collection is downloaded to {cache_dir} ...")
     ensure_nt_collection(cache_dir)
     # NT filenames carry a 'space-MNI152NLin6Asym' entity, so the space is
     # detected (and validated) by build_reference_set itself.
@@ -151,7 +149,7 @@ def build_bundled_ntatlas(
     overwrite: bool = False,
     verbose: bool = False,
 ) -> Path:
-    """Build the maps-only neurotransmitter atlas, one subdirectory per source.
+    """Build the maps-only neurotransmitter atlas from the raw maps.
 
     ``<output_dir>/pet`` holds the 22 PET tracer maps (common-support
     z-scored), ``<output_dir>/mrna`` the same 22 targets painted from AHBA
@@ -160,6 +158,10 @@ def build_bundled_ntatlas(
     one axis set). Each is a complete reference set. After this the focal
     lens works immediately; ``lacuna prepare ntp --ntatlas-dir <output_dir>``
     adds the connectome products to every source.
+
+    ``lacuna fetch ntatlas`` downloads the result of this plus the
+    functional products, prepared; this is the route for rebuilding it
+    (``tools/package_ntatlas.py``) or for changing how it is built.
     """
     output_dir = Path(output_dir)
     unknown = sorted(set(sources) - set(BUNDLED_NT_SOURCES))
@@ -172,15 +174,15 @@ def build_bundled_ntatlas(
         set_dir = output_dir / source
         if (set_dir / PROVENANCE_FILENAME).exists() and not overwrite:
             print(
-                f"[fetch ntatlas] {source} maps already exist at {set_dir}; "
-                "skipping (use --force to rebuild)."
+                f"[build ntatlas] {source} maps already exist at {set_dir}; "
+                "skipping (pass overwrite=True to rebuild)."
             )
             continue
         if source == "pet":
             refset = _build_pet_source(set_dir, normalize=normalize, verbose=verbose)
         else:
             refset = _build_mrna_source(set_dir, overwrite=overwrite)
-        print(f"[fetch ntatlas] built {source} maps ({len(refset.targets)} targets) -> {set_dir}")
+        print(f"[build ntatlas] built {source} maps ({len(refset.targets)} targets) -> {set_dir}")
     return output_dir
 
 

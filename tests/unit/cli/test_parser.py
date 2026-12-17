@@ -540,7 +540,10 @@ class TestHiddenTranscriptomeCommands:
     def test_fetch_help_does_not_list_mrna(self):
         text = self._help(build_parser(), "fetch")
         assert "ntatlas" in text
-        assert "mrna" not in text.lower()
+        # the ntatlas description may mention its mRNA maps; the hidden
+        # 'fetch mrna' target itself must not be offered
+        assert ",mrna" not in text and "fetch mrna" not in text
+        assert not any(line.strip().startswith("mrna") for line in text.splitlines())
         assert "--collection" not in text
 
     def test_statistics_usage_does_not_list_tf(self):

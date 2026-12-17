@@ -68,12 +68,13 @@ records the source connectome, atlas, and shape. `lacuna run afnm` consumes the
 
 ## `lacuna prepare ntp`
 
-The **compute** step of the ntp pipeline: precomputes the per-lens products
+Precomputes the per-lens products
 [`lacuna run ntp`](05-run.md#lacuna-run-ntp-neurotransmitter-profiling) consumes,
-into a prepared neurotransmitter atlas (from [`lacuna fetch ntatlas`](03-fetch.md), the
-**network** step): a functional stage-1 reference-timeseries product
-(`--func-connectome-path`) and a structural per-streamline endpoint-value product
-(`--struct-connectome-path`). The products are built for every source present under
+into a neurotransmitter atlas: a structural per-streamline endpoint-value product
+(`--struct-connectome-path`) and a functional stage-1 reference-timeseries product
+(`--func-connectome-path`). The atlas from [`lacuna fetch ntatlas`](03-fetch.md)
+already carries the functional products, so it only needs the structural one, built
+from the tractogram you will run with. The products are built for every source present under
 `--ntatlas-dir` (`pet/`, `mrna/`) unless `--source` names one; a custom set saved flat
 is prepared in place. `lacuna run ntp` consumes the same directory via the same flag.
 
@@ -111,9 +112,9 @@ At least one is required — with neither, there is nothing to prepare.
 ```bash
 lacuna fetch ntatlas --output-dir /data/ntatlas/
 
+# the fetched atlas has the functional products; add the structural one
 lacuna prepare ntp --ntatlas-dir /data/ntatlas/ \
-    --func-connectome-path ~/.cache/lacuna/gsp1000/ \
-    --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck
+    --struct-connectome-path ~/.cache/lacuna/connectomes/dtor985_10pct/dtor985_10pct.tck
 ```
 
 ### Output

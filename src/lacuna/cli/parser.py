@@ -149,8 +149,9 @@ def _build_fetch_parser(subparsers) -> None:
             "  dtor985_10pct  - dTOR985 10% subsample, ~1.2M streamlines (~1.3GB, no API key)\n"
             "  dtor985_25pct  - dTOR985 25% subsample, ~3M streamlines (~3.1GB, no API key)\n"
             "  hcp1065        - HCP1065 structural tractogram (~1.5GB, no API key required)\n"
-            "  ntatlas        - Bundled neurotransmitter PET atlas (22 maps, <100MB,\n"
-            "                   no API key; normalized and ready for 'lacuna run ntp')\n\n"
+            "  ntatlas        - Prepared neurotransmitter atlas: 22 PET and 22 mRNA maps\n"
+            "                   with functional network maps (no API key; ready for\n"
+            "                   'lacuna run ntp')\n\n"
             "For GSP1000, if <output-dir>/raw already contains the extracted\n"
             "sub-*/func/*finalmask files, the download is skipped and they are used\n"
             "directly (remove the raw dir to force a fresh download).\n\n"
@@ -183,8 +184,8 @@ def _build_fetch_parser(subparsers) -> None:
         help=(
             "Data to fetch: gsp1000 (functional connectome); dtor985 (structural "
             "tractogram, full) or its smaller subsamples dtor985_10pct / "
-            "dtor985_25pct; hcp1065 (structural tractogram); ntatlas (the bundled "
-            "neurotransmitter PET atlas, downloaded and normalized ready for "
+            "dtor985_25pct; hcp1065 (structural tractogram); ntatlas (the prepared "
+            "neurotransmitter atlas, PET and mRNA, ready for "
             "'lacuna run ntp --ntatlas-dir')"
         ),
     )
@@ -1495,16 +1496,16 @@ def _build_prepare_parser(subparsers) -> None:
         help="Add per-lens products to a neurotransmitter atlas",
         description=(
             "Precompute the per-lens products 'lacuna run ntp' consumes, into "
-            "a prepared neurotransmitter atlas (from 'lacuna fetch ntatlas'): "
-            "a functional stage-1 reference-timeseries product "
-            "(--func-connectome-path) and a structural per-streamline "
-            "endpoint-value product (--struct-connectome-path). Fetch is the "
-            "network step; this is the compute step.\n\n"
+            "a neurotransmitter atlas: a structural per-streamline "
+            "endpoint-value product (--struct-connectome-path) and a functional "
+            "stage-1 reference-timeseries product (--func-connectome-path). "
+            "The atlas from 'lacuna fetch ntatlas' already has the functional "
+            "products, so it only needs the structural one, built from the "
+            "tractogram you will run with.\n\n"
             "Examples:\n"
             "  lacuna fetch ntatlas --output-dir /data/ntatlas/\n"
             "  lacuna prepare ntp --ntatlas-dir /data/ntatlas/ \\\n"
-            "      --func-connectome-path ~/.cache/lacuna/gsp1000/ \\\n"
-            "      --struct-connectome-path ~/.cache/lacuna/dtor985/dtor985.tck"
+            "      --struct-connectome-path ~/.cache/lacuna/connectomes/dtor985_10pct/dtor985_10pct.tck"
         ),
         formatter_class=RawDescriptionHelpFormatter,
     )

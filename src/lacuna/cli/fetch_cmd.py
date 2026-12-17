@@ -73,16 +73,17 @@ def handle_fetch_command(args: argparse.Namespace) -> int:
 
 
 def _handle_ntatlas(args: argparse.Namespace) -> int:
-    """Build the maps-only neurotransmitter atlas: PET maps under ``pet/``,
-    mRNA maps of the same targets under ``mrna/``.
+    """Download the prepared neurotransmitter atlas: PET maps under ``pet/``,
+    mRNA maps of the same targets under ``mrna/``, each with its functional
+    network maps.
 
-    After this, the focal lens works immediately
-    (``lacuna run ntp ... --ntatlas-dir <output-dir>``); the expensive
-    connectome/tractogram products are added later with
-    ``lacuna prepare ntp --ntatlas-dir <output-dir> --func-connectome-path/--struct-connectome-path``.
+    After this the focal and functional lenses work immediately
+    (``lacuna run ntp ... --ntatlas-dir <output-dir>``); the structural
+    lens needs ``lacuna prepare ntp --ntatlas-dir <output-dir>
+    --struct-connectome-path <tractogram.tck>`` first.
     """
-    from lacuna.prepare.profiling import build_bundled_ntatlas
     from lacuna.reference.errors import ReferenceSetError
+    from lacuna.reference.ntatlas_archive import fetch_ntatlas
 
     output_dir = getattr(args, "output_dir", None)
     if output_dir is None:
@@ -92,12 +93,12 @@ def _handle_ntatlas(args: argparse.Namespace) -> int:
 
     force = getattr(args, "force", False)
 
-    print("Fetching the bundled neurotransmitter atlas...")
+    print("Fetching the prepared neurotransmitter atlas...")
     print(f"  Output: {output_dir}")
     print()
 
     try:
-        build_bundled_ntatlas(output_dir, overwrite=force)
+        fetch_ntatlas(output_dir, force=force)
     except (ReferenceSetError, OSError, ValueError) as e:
         print(f"Error: {e}")
         return 1
@@ -199,15 +200,17 @@ def _handle_list() -> int:
         print(f"    Size: ~{source.estimated_size_gb:.1f} GB")
         print()
 
-    # Not a connectome, but fetched the same way: the bundled reference-map
-    # atlas (registered here by hand -- CONNECTOME_SOURCES describes
-    # remote connectome downloads, which the atlas is not).
+    # Not a connectome, but fetched the same way: the prepared reference-map
+    # atlas (listed here by hand -- CONNECTOME_SOURCES describes remote
+    # connectome downloads, which the atlas is not).
+    from lacuna.reference.ntatlas_archive import NTATLAS_ARCHIVES
+
     print("  ntatlas")
-    print(
-        "    Bundled neurotransmitter PET atlas (22 maps, normalized, ready for 'lacuna run ntp')"
-    )
+    print("    Prepared neurotransmitter atlas: PET and mRNA maps with functional network maps")
     print("    Type: reference maps")
-    print("    Size: <0.1 GB")
+    if NTATLAS_ARCHIVES:
+        size_gb = sum(a.size_bytes for a in NTATLAS_ARCHIVES.values()) / 1e9
+        print(f"    Size: ~{size_gb:.1f} GB")
     print()
 
     # 'mrna' is fetchable but hidden until lesion transcriptome profiling.

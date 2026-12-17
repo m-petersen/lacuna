@@ -411,20 +411,6 @@ class TestFetchNtatlas:
         monkeypatch.setattr(mrna_fetch, "ensure_mrna_inputs", lambda *a, **kw: {})
         monkeypatch.setattr(mrna_build, "build_mrna_set", fake_mrna_build)
 
-    @staticmethod
-    def _fetch_args(out, **overrides):
-        defaults = {
-            "connectome": "ntatlas",
-            "output_dir": out,
-            "force": False,
-            "list": False,
-            "interactive": False,
-            "clean": False,
-            "clean_all": False,
-        }
-        defaults.update(overrides)
-        return Namespace(**defaults)
-
     def test_fetch_list_includes_ntatlas(self, capsys):
         from lacuna.cli.fetch_cmd import handle_fetch_command
 
@@ -440,13 +426,12 @@ class TestFetchNtatlas:
         assert args.connectome == "ntatlas"
         assert args.output_dir == tmp_path / "atlas"
 
-    def test_fetch_builds_a_pet_and_an_mrna_source(self, tmp_path, monkeypatch, capsys):
-        from lacuna.cli.fetch_cmd import handle_fetch_command
+    def test_build_from_raw_maps_writes_a_pet_and_an_mrna_source(self, tmp_path, monkeypatch):
+        from lacuna.prepare.profiling import build_bundled_ntatlas
 
         self._monkeypatch_nt_download(monkeypatch, tmp_path / "cache" / "nt")
         out = tmp_path / "atlas"
-        assert handle_fetch_command(self._fetch_args(out)) == 0
-        assert "Next steps" not in capsys.readouterr().out
+        build_bundled_ntatlas(out)
         for source in ("pet", "mrna"):
             loaded = load_set(out / source)
             assert loaded.name == source
@@ -458,14 +443,14 @@ class TestFetchNtatlas:
         assert not (out / PROVENANCE_FILENAME).exists()
         assert self.mrna_calls == [("mrna", "nt-genes", "neurotransmitter")]
 
-    def test_fetch_skips_existing_sources_without_force(self, tmp_path, monkeypatch, capsys):
-        from lacuna.cli.fetch_cmd import handle_fetch_command
+    def test_build_skips_existing_sources_without_overwrite(self, tmp_path, monkeypatch, capsys):
+        from lacuna.prepare.profiling import build_bundled_ntatlas
 
         self._monkeypatch_nt_download(monkeypatch, tmp_path / "cache" / "nt")
         out = tmp_path / "atlas"
-        assert handle_fetch_command(self._fetch_args(out)) == 0
+        build_bundled_ntatlas(out)
         before = {s: (out / s / PROVENANCE_FILENAME).stat().st_mtime_ns for s in ("pet", "mrna")}
-        assert handle_fetch_command(self._fetch_args(out)) == 0
+        build_bundled_ntatlas(out)
         after = {s: (out / s / PROVENANCE_FILENAME).stat().st_mtime_ns for s in ("pet", "mrna")}
         assert after == before
-        assert "--force" in capsys.readouterr().out
+        assert "overwrite=True" in capsys.readouterr().out
