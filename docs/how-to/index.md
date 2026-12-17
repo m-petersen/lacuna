@@ -34,4 +34,10 @@ Practical guides for specific tasks when working with Lacuna.
 
     Set up SLURM job arrays to process large datasets on a cluster.
 
+-   [**Neurotransmitter network maps**](06-neurotransmitter-network-maps.ipynb)
+
+    ---
+
+    Compute functional network maps for neurotransmitter profiling, from the bundled maps with another connectome or from your own maps.
+
 </div>
