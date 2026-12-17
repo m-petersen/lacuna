@@ -897,6 +897,7 @@ def export_bids_derivatives(
     # exist and only raise if there is nothing new to write at all.
     written_files: list[Path] = []
     skipped_files: list[Path] = []
+    mask_kept: Path | None = None
 
     # Save lesion mask - use label entity per BIDS spec
     # Preserve original label from metadata if available (e.g., WMH, acuteinfarct, lacune)
@@ -908,7 +909,9 @@ def export_bids_derivatives(
         lesion_path = anat_dir / lesion_filename
 
         if lesion_path.exists() and not overwrite:
-            skipped_files.append(lesion_path)
+            # The input mask copy is shared by every analysis written to this
+            # directory: keeping it is expected, not a skipped output.
+            mask_kept = lesion_path
         else:
             nib.save(subject_data.mask_img, lesion_path)
             written_files.append(lesion_path)
@@ -1101,9 +1104,9 @@ def export_bids_derivatives(
     # safety guard and refuse rather than silently doing nothing. When at least
     # one new file was written (e.g. adding parcel tables to existing voxel maps),
     # keep the new outputs and just note the untouched pre-existing files.
-    if skipped_files and not written_files and not overwrite:
+    if (skipped_files or mask_kept) and not written_files and not overwrite:
         raise FileExistsError(
-            f"Output for {base_name} already exists (e.g. {skipped_files[0]}); "
+            f"Output for {base_name} already exists (e.g. {(skipped_files or [mask_kept])[0]}); "
             f"nothing new to write. Use overwrite=True to regenerate."
         )
     if skipped_files and written_files:

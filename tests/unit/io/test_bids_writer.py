@@ -214,6 +214,29 @@ class TestExportBidsDerivatives:
         tsv_files = list(output_dir.rglob("*parcelstats.tsv"))
         assert len(tsv_files) == 1, "new parcel TSV should be written on re-run"
 
+    def test_second_analysis_keeps_the_mask_without_warning(self, mock_subject_data, tmp_path):
+        """A different analysis written into the same directory keeps the mask
+        copy silently: the mask is shared input, not a skipped output."""
+        import warnings
+
+        from lacuna.core.data_types import VoxelMap
+        from lacuna.io.bids import export_bids_derivatives
+
+        output_dir = tmp_path / "derivatives"
+        export_bids_derivatives(mock_subject_data, output_dir)
+
+        vmap = VoxelMap(
+            name="rmap",
+            data=mock_subject_data.mask_img,
+            space="MNI152NLin6Asym",
+            resolution=2.0,
+        )
+        second = mock_subject_data.add_result("FunctionalNetworkMapping", {"rmap": vmap})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            export_bids_derivatives(second, output_dir)
+        assert len(list(output_dir.rglob("*desc-rmap*.nii.gz"))) == 1
+
     def test_rerun_identical_outputs_still_raises(self, mock_subject_data, tmp_path):
         """If a re-run would produce nothing new (all outputs already exist),
         export still refuses without overwrite, preserving the safety guard."""
