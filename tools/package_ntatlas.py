@@ -2,7 +2,10 @@
 
 Builds both sources (PET, mRNA) from the raw maps, adds the functional
 products from the full GSP1000 connectome, and writes one zip per source
-plus a manifest with the SHA-256 and size of each:
+holding only the functional network maps and the functional diversity map
+(plus a fingerprint of the input maps; the input maps themselves are not
+redistributed -- ``lacuna fetch ntatlas`` rebuilds them from their sources).
+A manifest records the SHA-256 and size of each zip:
 
     python tools/package_ntatlas.py \\
         --func-connectome-path ~/.cache/lacuna/connectomes/gsp1000 \\
@@ -91,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             "filename": archive.name,
             "sha256": sha256_of(archive),
             "size_bytes": archive.stat().st_size,
-            "n_files": len(archive_members(set_dir)),
+            "n_files": len(archive_members(set_dir)) + 1,  # + the input fingerprint
             "targets": list(refset.targets),
             "normalize": refset.metadata.get("normalize"),
         }

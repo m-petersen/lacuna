@@ -53,18 +53,44 @@ def _prepared_source(set_dir: Path, name: str) -> Path:
     return set_dir
 
 
+def _maps_only_source(set_dir: Path, name: str, seed_offset: int = 0) -> Path:
+    """A source as build_bundled_ntatlas leaves it: the input maps only."""
+    refset = ReferenceMapSet(
+        name=name,
+        maps={t: _img(i + seed_offset) for i, t in enumerate(TARGETS)},
+        space="MNI152NLin6Asym",
+        resolution=2.0,
+        domain="neurotransmitter",
+    )
+    save_set(refset, set_dir)
+    return set_dir
+
+
 class TestArchiveMembers:
-    def test_ships_the_functional_ready_set_only(self, tmp_path):
+    def test_ships_the_network_maps_only(self, tmp_path):
         set_dir = _prepared_source(tmp_path / "pet", "pet")
         names = {p.name for p in na.archive_members(set_dir)}
-        assert PROVENANCE_FILENAME in names
-        assert {"D1.nii.gz", "SERT.nii.gz"} <= names
-        assert "target-SERT_lens-functional_networkmap.nii.gz" in names
-        assert "lens-functional_desc-diversity_map.nii.gz" in names
-        assert FUNCTIONAL_PRODUCT_FILENAME in names
-        assert "report.html" in names
-        assert STRUCTURAL_PRODUCT_FILENAME not in names
-        assert "cortical_table.csv.gz" not in names
+        assert names == {
+            "target-D1_lens-functional_networkmap.nii.gz",
+            "target-SERT_lens-functional_networkmap.nii.gz",
+            "lens-functional_desc-diversity_map.nii.gz",
+        }
+
+    def test_the_archive_holds_no_input_maps(self, tmp_path):
+        set_dir = _prepared_source(tmp_path / "pet", "pet")
+        archive = na.write_archive(set_dir, tmp_path / "pet.zip")
+        with zipfile.ZipFile(archive) as zf:
+            names = set(zf.namelist())
+        assert na.INPUTS_FILENAME in names
+        assert not names & {
+            PROVENANCE_FILENAME,
+            "D1.nii.gz",
+            "SERT.nii.gz",
+            FUNCTIONAL_PRODUCT_FILENAME,
+            STRUCTURAL_PRODUCT_FILENAME,
+            "report.html",
+            "lens-focal_desc-diversity_map.nii.gz",
+        }
 
     def test_a_missing_network_map_is_refused(self, tmp_path):
         set_dir = _prepared_source(tmp_path / "pet", "pet")
@@ -89,6 +115,18 @@ def published(tmp_path, monkeypatch):
         )
     monkeypatch.setattr(na, "NTATLAS_ARCHIVES", registry)
 
+    import lacuna.prepare.profiling as prep
+
+    def fake_build(output_dir, *, sources, overwrite=False, **_kw):
+        for source in sources:
+            set_dir = Path(output_dir) / source
+            if overwrite or not (set_dir / PROVENANCE_FILENAME).exists():
+                _maps_only_source(set_dir, source, seed_offset=build_seed["offset"])
+        return Path(output_dir)
+
+    build_seed = {"offset": 0}
+    monkeypatch.setattr(prep, "build_bundled_ntatlas", fake_build)
+
     calls = []
 
     def fake_retrieve(*, url, known_hash, fname, path, progressbar):
@@ -103,7 +141,7 @@ def published(tmp_path, monkeypatch):
     import pooch
 
     monkeypatch.setattr(pooch, "retrieve", fake_retrieve)
-    return calls
+    return Namespace(calls=calls, build_seed=build_seed)
 
 
 class TestFetch:
@@ -113,18 +151,27 @@ class TestFetch:
         for source in na.BUNDLED_NT_SOURCES:
             assert load_set(out / source).name == source
             assert (out / source / "target-D1_lens-functional_networkmap.nii.gz").exists()
-            assert not (out / source / STRUCTURAL_PRODUCT_FILENAME).exists()
-        # the downloaded zips are removed after unpacking
-        assert not list(out.glob("*.zip"))
+            assert diversity_map_path(out / source, "focal").exists()
+            assert diversity_map_path(out / source, "functional").exists()
+            assert not (out / source / na.INPUTS_FILENAME).exists()
+        # the downloaded zips and staging dirs are removed after unpacking
+        assert sorted(p.name for p in out.iterdir()) == sorted(na.BUNDLED_NT_SOURCES)
+
+    def test_network_maps_from_other_inputs_are_refused(self, tmp_path, published):
+        published.build_seed["offset"] = 7  # the local build differs
+        out = tmp_path / "ntatlas"
+        with pytest.raises(ReferenceSetError, match="D1: different values"):
+            na.fetch_ntatlas(out, sources=["pet"])
+        assert not (out / "pet" / "target-D1_lens-functional_networkmap.nii.gz").exists()
 
     def test_existing_sources_are_kept_without_force(self, tmp_path, published, capsys):
         out = tmp_path / "ntatlas"
         na.fetch_ntatlas(out)
         na.fetch_ntatlas(out)
-        assert len(published) == 2
+        assert len(published.calls) == 2
         assert "--force" in capsys.readouterr().out
         na.fetch_ntatlas(out, force=True)
-        assert len(published) == 4
+        assert len(published.calls) == 4
 
     def test_the_fetched_atlas_runs_the_functional_lens(self, tmp_path, published):
         from lacuna.analysis.profiling import Profiling

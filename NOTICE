@@ -13,8 +13,8 @@ you fetch — the GPL-3.0 license on the code does NOT grant commercial rights t
 Lacuna does not redistribute these datasets in its source tree; it downloads
 them on demand from their upstream hosts (OSF, Harvard Dataverse, Figshare,
 GitHub Releases). The license of each dataset is distributed alongside the data
-at its host. The one derived dataset Lacuna itself hosts, the prepared
-neurotransmitter atlas, is described in section 4.
+at its host. The one derived dataset Lacuna itself hosts, the functional
+network maps of the neurotransmitter atlas, is described in section 4.
 
 
 -------------------------------------------------------------------------------
@@ -90,10 +90,12 @@ HCP1065 structural connectome (averaged tractography atlas)
 4. Neurotransmitter atlas (lacuna fetch ntatlas)
 -------------------------------------------------------------------------------
 
-The prepared atlas Lacuna hosts on OSF (https://osf.io/yz9mb/) is derived
-from the datasets below: normalized PET and mRNA maps, and functional network
-maps computed from them with the GSP1000 connectome. Every license and term
-listed here applies to it, including the NON-COMMERCIAL restrictions.
+`lacuna fetch ntatlas` builds the PET and mRNA maps locally, downloading
+them from their upstream host (NiSpace-data on GitHub). They are not
+redistributed by Lacuna. What Lacuna hosts on OSF (https://osf.io/yz9mb/) is
+only the functional network maps computed from those maps with the GSP1000
+connectome. Every license and term listed here applies to those network maps,
+including the NON-COMMERCIAL restrictions.
 
 PET receptor and transporter maps (22 maps)
   Source     : NiSpace-data (https://github.com/LeonDLotter/NiSpace-data),
