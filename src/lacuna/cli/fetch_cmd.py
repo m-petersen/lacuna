@@ -209,8 +209,10 @@ def _handle_list() -> int:
     print("    Prepared neurotransmitter atlas: PET and mRNA maps with functional network maps")
     print("    Type: reference maps")
     if NTATLAS_ARCHIVES:
-        size_gb = sum(a.size_bytes for a in NTATLAS_ARCHIVES.values()) / 1e9
-        print(f"    Size: ~{size_gb:.1f} GB")
+        size_mb = sum(a.size_bytes for a in NTATLAS_ARCHIVES.values()) / 1e6
+        print(
+            f"    Size: ~{size_mb:.0f} MB download (network maps; the PET and mRNA maps are built locally)"
+        )
     print()
 
     # 'mrna' is fetchable but hidden until lesion transcriptome profiling.
