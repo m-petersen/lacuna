@@ -46,7 +46,6 @@ from typing import TYPE_CHECKING
 import nibabel as nib
 import numpy as np
 from nilearn.image import resample_to_img
-from nilearn.maskers import NiftiLabelsMasker
 
 from lacuna.analysis.base import BaseAnalysis
 from lacuna.assets.parcellations import list_parcellations, load_parcellation
@@ -138,8 +137,9 @@ class ParcelAggregation(BaseAnalysis):
     -----
     - Both 3D and 4D atlases support automatic resampling to match source data
       spatial resolution via nilearn
-    - 3D atlases: integer labels, use NiftiLabelsMasker with nearest-neighbor
-      interpolation to preserve labels
+    - 3D atlases: integer labels, resampled with nearest-neighbor
+      interpolation to preserve labels (values match nilearn's
+      NiftiLabelsMasker)
     - 4D atlases: automatically detect binary (0/1) vs probabilistic (0.0-1.0)
       * Binary: use nearest-neighbor interpolation to preserve binary masks
       * Probabilistic: use continuous interpolation for probability values
@@ -268,6 +268,8 @@ class ParcelAggregation(BaseAnalysis):
         # (atlas_path, input_space, input_resolution) to avoid redundant
         # disk I/O and spatial transformations across subjects
         self._atlas_cache: dict[tuple, nib.Nifti1Image] = {}
+        # Atlas labels resampled to a source grid, see _labels_on_source_grid
+        self._label_grid_cache: dict[tuple, tuple[nib.Nifti1Image, tuple]] = {}
 
     def __getstate__(self):
         """Exclude non-picklable lock from serialization for multiprocessing."""
@@ -276,6 +278,7 @@ class ParcelAggregation(BaseAnalysis):
         state.pop("_atlases_lock", None)
         # Don't serialize the atlas cache - rebuild in new process
         state.pop("_atlas_cache", None)
+        state.pop("_label_grid_cache", None)
         return state
 
     def __setstate__(self, state):
@@ -285,6 +288,7 @@ class ParcelAggregation(BaseAnalysis):
         self._atlases_lock = threading.Lock()
         # Recreate empty atlas cache in the new process
         self._atlas_cache = {}
+        self._label_grid_cache = {}
 
     def _normalize_sources(self, source: str | list[str] | dict[str, str | list[str]]) -> list[str]:
         """
@@ -1025,23 +1029,23 @@ class ParcelAggregation(BaseAnalysis):
                     all_results[intermediate_key] = warped_atlas
 
                 labels = atlas_info["labels"]
-                atlas_data = atlas_img.get_fdata()
+                atlas_ndim = len(atlas_img.shape)
 
-                # Warn if nilearn will resample atlas to match source resolution
-                atlas_shape = atlas_data.shape[:3]  # Handle 4D atlases
-                source_shape = source_img.get_fdata().shape
+                # Note when the atlas is resampled to match the source grid
+                atlas_shape = tuple(atlas_img.shape[:3])  # Handle 4D atlases
+                source_shape = tuple(source_img.shape)
                 if source_shape != atlas_shape:
                     self.logger.info(
                         f"Resampling parcellation '{parcellation_name}' to match source data "
                         f"(source: {source_shape}, parcellation: {atlas_shape})"
                     )
 
-                if atlas_data.ndim == 3:
-                    # 3D integer-labeled atlas - use nilearn NiftiLabelsMasker
+                if atlas_ndim == 3:
+                    # 3D integer-labeled atlas
                     atlas_results = self._aggregate_3d_atlas(
                         source_img, atlas_img, labels, voxel_volume_mm3
                     )
-                elif atlas_data.ndim == 4:
+                elif atlas_ndim == 4:
                     # 4D probabilistic atlas - use nilearn resampling
                     atlas_results = self._aggregate_4d_atlas(
                         source_img, atlas_img, labels, voxel_volume_mm3
@@ -1049,7 +1053,7 @@ class ParcelAggregation(BaseAnalysis):
                 else:
                     self.logger.warning(
                         f"Skipping parcellation '{parcellation_name}': "
-                        f"unexpected dimensions {atlas_data.ndim}D"
+                        f"unexpected dimensions {atlas_ndim}D"
                     )
                     continue
 
@@ -1079,6 +1083,53 @@ class ParcelAggregation(BaseAnalysis):
         self.logger.success(f"Aggregation complete ({len(all_results)} results)")
         return all_results
 
+    def _labels_on_source_grid(
+        self, atlas_img: nib.Nifti1Image, source_img: nib.Nifti1Image
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The atlas's integer labels on the source's voxel grid.
+
+        Returns ``(grid_labels, atlas_ids, present_ids)``: the label volume
+        on the source grid, the region ids of the atlas itself, and the ids
+        still present on the grid (all excluding background 0).
+
+        Nearest-neighbour resampling (what nilearn's ``NiftiLabelsMasker``
+        does with ``resampling_target="data"``), skipped when the grids
+        already match. Cached per atlas image and grid: subjects of one run
+        share a grid, so each atlas is resampled once, not once per subject.
+        """
+        shape = tuple(source_img.shape[:3])
+        key = (id(atlas_img), shape, source_img.affine.tobytes())
+        cached = self._label_grid_cache.get(key)
+        # the entry keeps its atlas image alive, so the id cannot be reused
+        if cached is not None and cached[0] is atlas_img:
+            return cached[1]
+        atlas_data = np.asarray(atlas_img.dataobj)
+        atlas_ids = np.unique(np.rint(atlas_data).astype(np.int64))
+        atlas_ids = atlas_ids[atlas_ids > 0]
+        if tuple(atlas_img.shape[:3]) == shape and np.allclose(atlas_img.affine, source_img.affine):
+            data = atlas_data
+        else:
+            from nilearn.image import resample_img
+
+            data = np.asarray(
+                resample_img(
+                    atlas_img,
+                    target_affine=source_img.affine,
+                    target_shape=shape,
+                    interpolation="nearest",
+                    force_resample=True,
+                    copy_header=True,
+                ).dataobj
+            )
+        # Round to integer labels: resampling or a float-typed atlas file can
+        # carry values like 2.9999999.
+        grid_labels = np.rint(data).astype(np.int64)
+        present = np.unique(grid_labels)
+        present = present[present > 0]
+        entry = (grid_labels, atlas_ids, present)
+        self._label_grid_cache[key] = (atlas_img, entry)
+        return entry
+
     def _aggregate_3d_atlas(
         self,
         source_img: nib.Nifti1Image,
@@ -1087,12 +1138,16 @@ class ParcelAggregation(BaseAnalysis):
         voxel_volume_mm3: float,
     ) -> dict[str, float]:
         """
-        Aggregate source data for 3D integer-labeled atlas using nilearn.
+        Aggregate source data within each region of a 3D integer-labeled atlas.
 
-        Uses nilearn's NiftiLabelsMasker for robust extraction with automatic
-        resampling, masking, and efficient computation.
-
-        Note: Suppresses nilearn's verbose label removal warnings when verbose is False.
+        Matches nilearn's ``NiftiLabelsMasker`` (``resampling_target="data"``,
+        ``keep_masked_labels=False``) value for value: the atlas is resampled
+        to the source grid with nearest-neighbour interpolation, non-finite
+        source values count as 0, every region present on that grid gets
+        ``scipy.ndimage.<strategy>`` of its voxels, and a region lost in
+        resampling is left out. Computing this directly avoids the masker's
+        per-call lookup-table generation and garbage collection, which made
+        it ~0.5 s per atlas per subject.
 
         Parameters
         ----------
@@ -1110,132 +1165,69 @@ class ParcelAggregation(BaseAnalysis):
         dict[str, float]
             Mapping from region name to aggregated value
         """
-        import warnings
+        from scipy import ndimage
 
-        # Suppress nilearn's verbose label removal warnings unless in verbose mode
-        # These warnings come from sklearn's set_output and are too verbose for standard use
-        if not self.verbose:
-            warnings.filterwarnings(
-                "ignore",
-                message=".*following labels were removed.*",
-                category=UserWarning,
-                module="sklearn",
-            )
-
-        # Map our aggregation methods to nilearn strategies
         strategy_map = {
-            "mean": "mean",
-            "sum": "sum",
-            "median": "median",
-            "std": "standard_deviation",
-            "percent": "mean",  # Will multiply by 100
-            "volume": "sum",  # Will multiply by voxel_volume_mm3
+            "mean": ndimage.mean,
+            "sum": ndimage.sum,
+            "median": ndimage.median,
+            "std": ndimage.standard_deviation,
+            "percent": ndimage.mean,  # Will multiply by 100
+            "volume": ndimage.sum,  # Will multiply by voxel_volume_mm3
         }
-
         if self.aggregation not in strategy_map:
             raise ValueError(f"Unknown aggregation method: {self.aggregation}")
+        reduce = strategy_map[self.aggregation]
 
-        strategy = strategy_map[self.aggregation]
-
-        # Create label names list (NiftiLabelsMasker expects ordered list)
-        # Background (0) should not be included
-        atlas_data = atlas_img.get_fdata()
-
-        # Round atlas values to ensure integer labels
-        # This handles edge cases where resampling or data type conversion
-        # might introduce small floating point values
-        atlas_data_rounded = np.round(atlas_data).astype(int)
-
-        region_ids = np.unique(atlas_data_rounded)
-        region_ids = region_ids[
-            region_ids > 0
-        ]  # Exclude background        # Build ordered list of label names
-        label_names = [labels.get(int(rid), f"Region{int(rid)}") for rid in sorted(region_ids)]
-
-        # Initialize NiftiLabelsMasker with appropriate settings
-        masker = NiftiLabelsMasker(
-            labels_img=atlas_img,
-            labels=label_names,
-            background_label=0,
-            strategy=strategy,
-            resampling_target="data",  # Resample atlas to match source data
-            standardize=None,  # Don't normalize for static maps (None, not False:
-            # nilearn deprecates boolean `standardize` in 0.15)
-            detrend=False,  # No detrending for static maps
-            memory=None,  # No caching for now
-            verbose=0,
-            keep_masked_labels=False,  # Remove empty region signals (future nilearn default)
-        )
-
-        # nilearn's masker expects 4D input. Parcel aggregation produces one value
-        # per parcel, so the source must be a single 3D volume: wrap a 3D map (or a
-        # 4D map with a singleton volume) as (X, Y, Z, 1). A genuinely multi-volume
-        # source can't be represented as one-value-per-parcel — reject it clearly
-        # rather than crashing later on float(<array>).
+        # Parcel aggregation produces one value per parcel, so the source must
+        # be a single 3D volume (or a 4D map with a singleton volume). A
+        # genuinely multi-volume source can't be represented as
+        # one-value-per-parcel — reject it clearly.
         if source_img.ndim == 3:
-            source_data_4d = source_img.get_fdata()[..., np.newaxis]
-            source_img_4d = nib.Nifti1Image(source_data_4d, source_img.affine)
+            source_data = np.asarray(source_img.get_fdata())
         elif source_img.ndim == 4 and source_img.shape[3] == 1:
-            source_img_4d = source_img
+            source_data = np.asarray(source_img.get_fdata())[..., 0]
         else:
             raise ValueError(
                 f"Parcel aggregation requires a single 3D map (one value per parcel), "
                 f"but got a {source_img.ndim}D source with shape {tuple(source_img.shape)}. "
                 "Select or aggregate a single volume before parcellating."
             )
+        if not np.all(np.isfinite(source_data)):
+            source_data = np.where(np.isfinite(source_data), source_data, 0.0)
 
-        # Transform: returns (n_timepoints, n_regions) array
-        try:
-            region_values = masker.fit_transform(source_img_4d)
-        except ValueError as exc:
-            # nilearn >= 0.14 raises "No label left after resampling the labels
-            # image" when the atlas, resampled to the data grid, retains no
-            # regions — i.e. the data grid overlaps none of the atlas regions.
-            # That is a valid degenerate case (every region has zero overlap),
-            # not an error, so report zero for all regions instead of crashing.
-            if "No label left after resampling" not in str(exc):
-                raise
+        grid_labels, atlas_ids, present = self._labels_on_source_grid(atlas_img, source_img)
+        if present.size == 0:
+            # The source grid overlaps none of the atlas regions: every region
+            # has zero overlap, a valid degenerate case rather than an error.
             self.logger.warning(
                 "No atlas region overlaps the data grid after resampling; "
                 "reporting zero for all regions."
             )
-            return dict.fromkeys(label_names, 0.0)
-
-        # Squeeze to get (n_regions,) for single timepoint
-        if region_values.shape[0] == 1:
-            region_values = region_values.squeeze(axis=0)
-
-        # Apply post-processing based on aggregation type
-        if self.aggregation == "percent":
-            # Convert mean (0-1) to percentage (0-100)
-            region_values = region_values * 100
-        elif self.aggregation == "volume":
-            # Convert count to volume (mm³)
-            region_values = region_values * voxel_volume_mm3
-
-        # Map values to labels. Normally region_values aligns 1:1 with the
-        # sorted atlas labels. If nilearn dropped an empty region during
-        # resampling (keep_masked_labels=False), the positional mapping would
-        # mis-assign every subsequent label — so recover the surviving labels,
-        # in output-column order, from the fitted masker instead.
-        surviving_labels = label_names
-        if len(region_values) != len(label_names):
-            region_names = getattr(masker, "region_names_", None)
-            if isinstance(region_names, dict):
-                surviving_labels = [region_names[k] for k in sorted(region_names)]
-            elif region_names is not None:
-                surviving_labels = list(region_names)
+            return {labels.get(int(rid), f"Region{int(rid)}"): 0.0 for rid in atlas_ids}
+        dropped = len(set(atlas_ids.tolist()) - set(present.tolist()))
+        if dropped:
             self.logger.warning(
-                f"{len(label_names) - len(region_values)} atlas region(s) were dropped "
-                "during resampling to the data grid; mapping values to surviving regions."
+                f"{dropped} atlas region(s) were dropped during resampling to the "
+                "data grid; mapping values to surviving regions."
             )
 
-        results = {}
-        for i, value in enumerate(region_values):
-            label_name = surviving_labels[i] if i < len(surviving_labels) else f"Region{i}"
-            results[label_name] = float(value)
+        # scipy computes its per-label intermediates for every label number up
+        # to the largest, so gaps in the numbering (e.g. 1, 2, 5) divide 0 by
+        # 0 internally; those entries are never returned.
+        with np.errstate(invalid="ignore", divide="ignore"):
+            values = np.asarray(reduce(source_data, labels=grid_labels, index=present), dtype=float)
+        if self.aggregation == "percent":
+            # Convert mean (0-1) to percentage (0-100)
+            values = values * 100
+        elif self.aggregation == "volume":
+            # Convert count to volume (mm³)
+            values = values * voxel_volume_mm3
 
-        return results
+        return {
+            labels.get(int(rid), f"Region{int(rid)}"): float(value)
+            for rid, value in zip(present, values, strict=True)
+        }
 
     def _aggregate_4d_atlas(
         self,

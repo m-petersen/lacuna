@@ -7,15 +7,10 @@ import numpy as np
 import pytest
 
 from lacuna.analysis.parcel_aggregation import ParcelAggregation
-from lacuna.utils.logging import ConsoleLogger
 
 
 def _pa():
-    obj = ParcelAggregation.__new__(ParcelAggregation)
-    obj.aggregation = "mean"
-    obj.verbose = False
-    obj.logger = ConsoleLogger(verbose=False)
-    return obj
+    return ParcelAggregation(aggregation="mean")
 
 
 def _atlas():
